@@ -276,38 +276,43 @@ the full 630 nm field of TS_69_2 at 5 Å per voxel: a covering volume of
 368 × 2360 × 1416 voxels solved in seven strips
 ([Solving in strips](#solving-in-strips)) with `smoothness=3` for 20
 iterations. Each half-dose series was fitted and scored against the other,
-under Rytov with the correct defocus hand, Rytov with the wrong hand, and
-the flat CTF model with one defocus per image. The table gives the
-cross-validated Fourier ring correlation over the whole field and over the
-third of the field farthest from the tilt axis (210 to 315 nm from it).
+under Rytov with the correct defocus hand, Rytov with the wrong hand, the
+flat CTF model with one defocus per image, and the projection model, which
+is nonlinear in the phase but, like the flat model, has no depth. The table
+gives the cross-validated Fourier ring correlation over the whole field and
+over the third of the field farthest from the tilt axis (210 to 315 nm from
+it).
 
 | Field | Model | 150–80 Å | 80–50 Å | 50–30 Å | 30–20 Å | 20–14 Å | 14–10 Å |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Whole | Rytov, correct hand | 0.1860 | 0.1674 | 0.1515 | 0.0692 | 0.0287 | 0.0208 |
-| Whole | Flat CTF | 0.1903 | 0.1686 | 0.1517 | 0.0694 | 0.0285 | 0.0205 |
-| Whole | Rytov, wrong hand | 0.1846 | 0.1667 | 0.1512 | 0.0691 | 0.0276 | 0.0193 |
-| Farthest third | Rytov, correct hand | 0.1776 | 0.1623 | 0.1412 | 0.0644 | 0.0283 | 0.0201 |
-| Farthest third | Flat CTF | 0.1835 | 0.1626 | 0.1410 | 0.0639 | 0.0268 | 0.0164 |
-| Farthest third | Rytov, wrong hand | 0.1732 | 0.1590 | 0.1399 | 0.0624 | 0.0230 | 0.0140 |
+| Whole | Rytov, correct hand | 0.1907 | 0.1686 | 0.1515 | 0.0693 | 0.0287 | 0.0208 |
+| Whole | Flat CTF | 0.1910 | 0.1688 | 0.1518 | 0.0695 | 0.0285 | 0.0205 |
+| Whole | Projection | 0.1906 | 0.1684 | 0.1515 | 0.0693 | 0.0284 | 0.0205 |
+| Whole | Rytov, wrong hand | 0.1903 | 0.1680 | 0.1513 | 0.0692 | 0.0277 | 0.0193 |
+| Farthest third | Rytov, correct hand | 0.1845 | 0.1631 | 0.1415 | 0.0645 | 0.0284 | 0.0201 |
+| Farthest third | Flat CTF | 0.1845 | 0.1629 | 0.1411 | 0.0640 | 0.0269 | 0.0164 |
+| Farthest third | Projection | 0.1841 | 0.1627 | 0.1409 | 0.0639 | 0.0268 | 0.0164 |
+| Farthest third | Rytov, wrong hand | 0.1828 | 0.1607 | 0.1400 | 0.0624 | 0.0231 | 0.0140 |
 
 The differences from the flat model, as a percentage of its correlation,
 with 95% intervals from a bootstrap over the 31 tilts:
 
 | Field | Model | 150–80 Å | 30–20 Å | 20–14 Å | 14–10 Å |
 | --- | --- | --- | --- | --- | --- |
-| Whole | Rytov, correct hand | −2.2 (−2.7, −1.8) | −0.3 (−0.4, −0.1) | +0.9 (+0.3, +1.5) | +1.6 (+0.5, +2.8) |
-| Whole | Rytov, wrong hand | −3.0 (−3.3, −2.6) | −0.4 (−0.6, −0.3) | −2.9 (−3.9, −2.0) | −5.8 (−7.7, −4.0) |
-| Farthest third | Rytov, correct hand | −3.2 (−4.6, −2.0) | +0.8 (+0.0, +1.6) | +5.9 (+2.4, +9.9) | +22.6 (+12.8, +34.7) |
-| Farthest third | Rytov, wrong hand | −5.6 (−7.6, −3.8) | −2.4 (−3.7, −1.4) | −14.1 (−19.9, −9.0) | −14.7 (−22.2, −7.5) |
+| Whole | Rytov, correct hand | −0.2 (−0.2, −0.1) | −0.3 (−0.4, −0.2) | +0.7 (+0.2, +1.4) | +1.4 (+0.3, +2.5) |
+| Whole | Rytov, wrong hand | −0.4 (−0.4, −0.3) | −0.4 (−0.6, −0.3) | −3.0 (−4.0, −2.0) | −5.8 (−7.8, −4.1) |
+| Farthest third | Rytov, correct hand | −0.0 (−0.4, +0.4) | +0.8 (+0.1, +1.6) | +5.7 (+2.2, +9.8) | +22.2 (+12.5, +34.3) |
+| Farthest third | Rytov, wrong hand | −0.9 (−1.5, −0.5) | −2.5 (−3.7, −1.5) | −14.2 (−19.9, −9.1) | −14.7 (−22.2, −7.4) |
 
 With the correct hand the position-dependent defocus is measurable at 5 Å
-per voxel. It raises the correlation at 14 to 10 Å by 23% in the third of
-the field farthest from the tilt axis and by 10% in the middle third, and
-changes nothing in the third nearest the axis (−0.4%, with an interval of
-−1.4% to +0.5%). Over the whole field the gain is 1.6%. With the wrong hand
-Rytov is below the flat model in every band. At 150 to 80 Å Rytov is 2% to
-3% below the flat model over the whole field with either hand, for a reason
-that has not been identified.
+per voxel. It raises the correlation at 14 to 10 Å by 22% in the third of
+the field farthest from the tilt axis and by 9.5% in the middle third
+(+4.8% to +15.2%), and changes nothing in the third nearest the axis
+(−0.7%, with an interval of −1.6% to +0.1%). Over the whole field the gain
+is 1.4%. With the wrong hand Rytov is below the flat model in every band.
+The projection model stays within 0.4% of the flat model in every band and
+region, so the gain comes from the defocus each voxel's depth implies and
+not from the nonlinearity of the phase.
 
 AreTomo3's weighted backprojection of the same half-dose series, with its
 tilt-strip CTF correction, was scored by the same judge: registered to the

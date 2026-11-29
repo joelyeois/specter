@@ -23,6 +23,7 @@ from ._aretomo3 import (
 )
 from ._geometry import (
     apply_volume_cosine_taper,
+    beam_tilt_angles,
     estimate_max_allowed_nxy,
     estimate_max_allowed_tilt_deg,
     estimate_required_extent,
@@ -41,6 +42,7 @@ __all__ = [
     "estimate_max_allowed_tilt_deg",
     "estimate_required_extent",
     "estimate_required_nxy",
+    "beam_tilt_angles",
     "infer_max_tilt_from_inputs",
     "nz_tilt_for_pose",
     "pad_volume_xy_for_tilt",

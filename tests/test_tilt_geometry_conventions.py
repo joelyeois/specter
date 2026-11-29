@@ -203,3 +203,21 @@ def test_aretomo_ctf_file_gives_the_ctf_parameters_and_the_defocus_hand(
     assert aretomo3_defocus_hand(1) == "negative"
     with pytest.raises(ValueError, match="dfHand"):
         aretomo3_defocus_hand(0)
+
+
+def test_max_tilt_of_poses_is_the_beam_tilt_not_the_rotation_angle() -> None:
+    """A 30 degree tilt composed with a 180 degree in-plane rotation is a
+    rotation of about 180 degrees but tilts the slab by 30, which is what
+    sizes a tilt series' coverage."""
+    import math
+
+    import roma
+
+    from specter.tilt import infer_max_tilt_from_inputs
+
+    tilt = roma.rotvec_to_unitquat(torch.tensor([[0.0, math.radians(30.0), 0.0]]))
+    turn = roma.rotvec_to_unitquat(torch.tensor([[0.0, 0.0, math.pi]]))
+    for q in (roma.quat_product(tilt, turn), roma.quat_product(turn, tilt)):
+        assert infer_max_tilt_from_inputs(quaternions=q) == pytest.approx(
+            30.0, abs=1e-4
+        )

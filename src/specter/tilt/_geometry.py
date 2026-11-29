@@ -49,17 +49,49 @@ def estimate_max_allowed_tilt_deg(
     return float(thetas_deg[valid][-1].item())
 
 
+def beam_tilt_angles(quaternions: torch.Tensor) -> torch.Tensor:
+    """
+    The angle between each pose's beam and the volume's z axis, in radians.
+
+    This is the tilt that foreshortens a slab, ``arccos |R_zz|`` for the
+    pose's rotation matrix ``R``. It differs from the rotation's total angle
+    whenever the pose also turns the image in plane: a tilt of 30 degrees
+    composed with a 180 degree in-plane rotation is a rotation of about 180
+    degrees, but tilts the slab by 30. ``R_zz`` is the same for a rotation
+    and its inverse, so the result does not depend on which way the poses
+    map between the beam and the volume.
+
+    Parameters
+    ----------
+    quaternions : torch.Tensor
+        Poses of shape (..., 4), roma's (x, y, z, w) order.
+
+    Returns
+    -------
+    torch.Tensor
+        Angles of shape (...), in [0, pi / 2].
+    """
+    rot = roma.unitquat_to_rotmat(torch.as_tensor(quaternions))
+    # atan2 rather than arccos(|R_zz|), which loses precision near zero tilt
+    # (3e-4 rad in float32 for an untilted pose). The beam's in-plane
+    # component is the norm of R's last column without R_zz.
+    return torch.atan2(torch.linalg.norm(rot[..., :2, 2], dim=-1), rot[..., 2, 2].abs())
+
+
 def infer_max_tilt_from_inputs(
     angles: torch.Tensor | Sequence[float] | None = None,
     quaternions: torch.Tensor | None = None,
 ) -> float:
-    """Infer max tilt magnitude in degrees from provided poses."""
+    """
+    Infer max tilt magnitude in degrees from provided poses.
+
+    For quaternions this is the largest beam tilt (`beam_tilt_angles`), not
+    the largest rotation angle, which an in-plane rotation would inflate.
+    """
     if angles is not None:
         return float(torch.as_tensor(angles).abs().max())
     if quaternions is not None:
-        rotvecs = roma.unitquat_to_rotvec(torch.as_tensor(quaternions))
-        max_angle_rad = torch.linalg.norm(rotvecs, dim=-1).max()
-        return float(max_angle_rad * (180.0 / torch.pi))
+        return float(beam_tilt_angles(quaternions).max() * (180.0 / torch.pi))
     return 0.0
 
 

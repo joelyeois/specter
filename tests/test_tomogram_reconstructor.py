@@ -972,3 +972,62 @@ def test_pipeline_takes_the_defocus_hand_and_warns_without_one() -> None:
     assert set_.propagation.scattering_model == "rytov"
     with pytest.raises(ValueError, match="defocus_hand"):
         TomogramGhostbuster(**kwargs, defocus_hand="left")
+
+
+@pytest.mark.parametrize("in_plane_deg", [90.0, 180.0, -175.0])
+def test_fov_mask_ignores_an_in_plane_rotation(in_plane_deg: float) -> None:
+    """A tilt composed with an in-plane rotation foreshortens the slab by
+    the tilt alone. The mask once read the tilt as the pose's total rotation
+    angle, which an in-plane turn of 175 degrees inflates to nearly 180, and
+    kept almost no pixels."""
+    from specter.tilt import beam_tilt_angles
+
+    angles = torch.tensor([-40.0, -20.0, 0.0, 25.0, 45.0])
+    kwargs = _series_kwargs(angles)
+    turn = roma.rotvec_to_unitquat(
+        torch.tensor([[0.0, 0.0, math.radians(in_plane_deg)]]).expand(len(angles), 3)
+    )
+    turned = roma.quat_product(kwargs["quaternions"], turn)
+    assert torch.allclose(
+        beam_tilt_angles(turned), torch.deg2rad(angles.abs()), atol=1e-5
+    )
+    prop = Propagation(scattering_model="projection")
+    plain = TomogramReconstructor(torch.zeros(8, 32, 32), **kwargs, propagation=prop)
+    kwargs["quaternions"] = turned
+    rotated = TomogramReconstructor(torch.zeros(8, 32, 32), **kwargs, propagation=prop)
+    assert rotated._fov_pads() == plain._fov_pads()
+
+
+def test_a_solve_releases_its_nufft_plans() -> None:
+    """Plans are cached per grid shape and never evicted, so fitting volumes
+    of several shapes in one process once kept every pair alive and ran a
+    46 GB device out of memory. A finished solve now releases its own."""
+    from specter import nufft
+    from specter.ghostbuster._tomogram_solver import solve_tilt_series
+
+    angles = torch.tensor([-30.0, 0.0, 30.0])
+    kwargs = _series_kwargs(angles)
+    prop = Propagation(scattering_model="rytov", oversample=1)
+    images = torch.full((3, 16, 16), 5.0 * 4.0**2)
+    for width in (16, 18, 20):
+        model = TomogramReconstructor(
+            torch.zeros(6, 16, width),
+            **kwargs,
+            image_size=16,
+            propagation=prop,
+            lr=0.1,
+            smoothness=1e-3,
+        )
+        solve_tilt_series(model, images, 2, tilt_batch=3)
+        assert not [k for k in nufft._PLANS if not k[3]], "plans left after a solve"
+
+
+def test_clearing_one_devices_plans_leaves_the_others() -> None:
+    from specter import nufft
+
+    nufft._PLANS[("fake", (1,), False, True, 7)] = object()
+    try:
+        nufft.clear_plan_cache("cpu")
+        assert ("fake", (1,), False, True, 7) in nufft._PLANS
+    finally:
+        nufft._PLANS.pop(("fake", (1,), False, True, 7), None)

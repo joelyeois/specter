@@ -161,9 +161,37 @@ class GridTransform:
         return torch.exp(-2j * math.pi * (q @ self._centre)).to(self.complex_dtype)
 
 
-def clear_plan_cache() -> None:
-    """Release the NUFFT plans `sample_transform` keeps, and the device memory they hold."""
-    _PLANS.clear()
+def clear_plan_cache(device: torch.device | str | None = None) -> None:
+    """
+    Release the NUFFT plans `sample_transform` keeps, and the memory they hold.
+
+    Plans are cached per grid shape and never evicted, so a caller that
+    transforms grids of many shapes (the strips or sub-fields of a
+    tomogram) accumulates one pair per shape: about 1 GiB for a
+    128 x 512 x 500 grid in single precision, measured. A plan's memory is
+    returned when the plan object is collected, which is forced here.
+
+    Parameters
+    ----------
+    device : torch.device or str, optional
+        Release only the plans on this device, leaving those that other
+        threads use on other devices. Default every plan.
+    """
+    if device is None:
+        _PLANS.clear()
+    else:
+        dev = torch.device(device)
+        gpu = dev.type == "cuda"
+        index = (
+            (dev.index if dev.index is not None else torch.cuda.current_device())
+            if gpu
+            else None
+        )
+        # A snapshot of the keys: another thread may add a plan meanwhile.
+        for key in list(_PLANS):
+            if key[3] == gpu and key[4] == index:
+                _PLANS.pop(key, None)
+    gc.collect()
 
 
 #: Device memory one stacked plan's oversampled grids may take (see `_stack_size`).

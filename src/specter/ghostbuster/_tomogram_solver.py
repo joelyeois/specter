@@ -51,6 +51,9 @@ import torch
 
 from specter import logger
 
+from .. import nufft
+from ..imaging._engines import aberration_engine, scattering_engine
+
 from ..constants import interaction_parameter
 
 if TYPE_CHECKING:
@@ -328,12 +331,31 @@ def solve_tilt_series(
         from ._helpers import _apply_kmask_inplace
 
         _apply_kmask_inplace(V, model._kmask_half())
+    _release_caches(V.device)
     return log
 
 
 # --------------------------------------------------------------------------- #
 # Strip-wise solve
 # --------------------------------------------------------------------------- #
+
+
+def _release_caches(device: torch.device) -> None:
+    """
+    Drop the per-grid-size caches a solve fills on `device`.
+
+    The NUFFT plans are cached per grid shape and never evicted, and the
+    scattering and transfer-function engines keep their grids for the last
+    eight propagation sizes. A process that fits volumes of several shapes
+    (strips of different widths, sub-fields, half-dose series) would keep
+    all of them: measured, about 1 GiB of plans per 128 x 512 x 500 grid
+    and 0.35 GiB of engine grids per 576 px propagation size. The engine
+    caches are shared by every device, so clearing them costs other threads
+    only a rebuild.
+    """
+    nufft.clear_plan_cache(device)
+    scattering_engine.cache_clear()
+    aberration_engine.cache_clear()
 
 
 def _smoothstep(u: torch.Tensor, centre: float, half: float) -> torch.Tensor:
@@ -631,6 +653,13 @@ def _strip_model(
     return strip.to(device)
 
 
+def _release(device: torch.device) -> None:
+    """Free what a finished strip held on `device`, torch's cached blocks included."""
+    _release_caches(device)
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+
+
 def _run_on_devices(
     jobs: int,
     devices: Sequence[torch.device],
@@ -743,8 +772,7 @@ def solve_tilt_series_in_strips(
         )
         parts[i] = strip.V.detach().to(volume.device, copy=True)
         del strip
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        _release(device)
 
     _run_on_devices(count, targets, solve)
     _stitch(plan, parts, volume)
@@ -861,8 +889,7 @@ def predict_tilt_series(
                 with lock:
                     out[n * tilt_batch : n * tilt_batch + len(idx)] += images * share
         del strip
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        _release(device)
 
     _run_on_devices(len(plan.starts), targets, predict)
     return out

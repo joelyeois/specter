@@ -646,9 +646,9 @@ class TomogramReconstructor(_BaseReconstructor):
         pads: list[int | None] = []
         # The volume's width across the tilt axis, which the tilt foreshortens.
         width = self.V.shape[-2] if self.tilt_axis == "x" else self.V.shape[-1]
-        for Q in self.quaternions:
-            rotvec = roma.unitquat_to_rotvec(Q.unsqueeze(0))[0]
-            theta = rotvec.norm()  # radians (scalar tensor)
+        # The beam's tilt from the volume's z axis, which an in-plane rotation
+        # composed into a pose leaves unchanged (`beam_tilt_angles`).
+        for theta in tilt_geometry.beam_tilt_angles(self.quaternions):
             cos_t = torch.cos(theta)
             sin_t = torch.sin(theta)
             real_fov = int((width * cos_t - self.nz * sin_t).clamp(min=1).item())

@@ -157,6 +157,7 @@ nav:
           - specter simulate: api/cli/simulate.md
           - specter build: api/cli/build.md
           - specter reconstruct: api/cli/reconstruct.md
+          - specter refine: api/cli/refine.md
           - specter match: api/cli/match.md
           - specter align: api/cli/align.md
           - specter convert: api/cli/convert.md
@@ -170,6 +171,7 @@ nav:
           - specter.atom: api/atom.md
           - specter.ctf: api/ctf.md
           - specter.ghostbuster: api/ghostbuster.md
+          - specter.refine: api/refine.md
           - specter.ice: api/ice.md
           - specter.imaging: api/imaging.md
           - specter.inelastic: api/inelastic.md

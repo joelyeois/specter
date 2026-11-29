@@ -22,7 +22,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from .._defaults import LR_DECAY, SCHEDULER
 from ..io import read_mrc
 from .. import nufft
-from ..imaging import CTF, Exposure, Poses, Specimen
+from ..imaging import CTF, Exposure, ExitWave, Poses, Specimen
 from ..fsc import MAP_TO_MODEL_FSC_THRESHOLD, FSCCurve, fsc_curve
 from ..symmetries import apply_symmetry, get_rotation_matrices
 from ._base_reconstructor import _BaseReconstructor
@@ -509,18 +509,64 @@ class Reconstructor(_BaseReconstructor):
         torch.Tensor
             Simulated images, shape (B, H, W).
         """
+        return self.images_from_waves(self.exit_waves(idx), idx)
+
+    def exit_waves(self, idx: torch.Tensor | int | slice) -> ExitWave:
+        """
+        The exit waves of the given particles, before the transfer function.
+
+        The first half of `forward`. A caller that images the same particles
+        under several transfer functions (`specter.refine`) scatters once and
+        calls `images_from_waves` for each.
+
+        Parameters
+        ----------
+        idx : torch.Tensor, int, or slice
+            Indices into the stored rotations/translations.
+
+        Returns
+        -------
+        specter.imaging.ExitWave
+            One exit wave per particle.
+        """
         quaternions = self.rotations[idx]
         shifts = self.translations[idx]
         if quaternions.ndim < 2:
             quaternions, shifts = quaternions.unsqueeze(0), shifts.unsqueeze(0)
         poses = Poses(quaternions, shifts, torch.arange(len(quaternions)))
         V = self.V if self.support is None else self.V * self.support
-        waves = Specimen(V, self.voxel_size).scatter(
+        return Specimen(V, self.voxel_size).scatter(
             poses, voltage=self.voltage, **asdict(self.propagation)
         )
+
+    def images_from_waves(
+        self, waves: ExitWave, idx: torch.Tensor | int | slice, ctf: CTF | None = None
+    ) -> torch.Tensor:
+        """
+        Image exit waves through the transfer function and detector model.
+
+        The second half of `forward`.
+
+        Parameters
+        ----------
+        waves : specter.imaging.ExitWave
+            Exit waves from `exit_waves` for the same ``idx``.
+        idx : torch.Tensor, int, or slice
+            Indices into the stored CTF parameters, B-factors and
+            anisotropic magnification.
+        ctf : CTF, optional
+            Transfer-function terms to use in place of the stored ones, one
+            row per index. Default: the stored parameters with the current
+            defocus offset.
+
+        Returns
+        -------
+        torch.Tensor
+            Simulated images, shape (B, H, W).
+        """
         bfactor = self.bfactor_per_particle
         waves = waves.apply_ctf(
-            self._ctf(idx),
+            self._ctf(idx) if ctf is None else ctf,
             bfactor=None if bfactor is None else bfactor[idx],
             backend=self.optics.aberration_backend,
             lpp_params=self.optics.lpp_params,

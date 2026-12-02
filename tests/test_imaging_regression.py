@@ -879,7 +879,8 @@ def test_a_clean_volume_streams_when_it_does_not_fit(small_volume, monkeypatch):
     The clean volume is a whole second canvas, and its upload used to be an
     unconditional ``.to(device)`` beside the main volume's guarded one, so a
     run that had just fallen back to streaming the specimen then OOM'd on
-    its ice-free twin. It goes through the same fallback.
+    its ice-free twin. A host volume is now streamed from the host without
+    an upload at all, so an upload that would fail is never attempted.
     """
     torch.manual_seed(0)
     sample = _clean_sample(small_volume)
@@ -894,8 +895,8 @@ def test_a_clean_volume_streams_when_it_does_not_fit(small_volume, monkeypatch):
         return original_to(tensor_self, *args, **kw)
 
     monkeypatch.setattr(torch.Tensor, "to", fake_to)
-    with pytest.warns(UserWarning, match="do not fit"):
-        got = sample.clean().scatter(voltage=VOLTAGE, device="cuda")
+    assert clean.device.type == "cpu"
+    got = sample.clean().scatter(voltage=VOLTAGE, device="cuda")
     assert torch.equal(got.pixels().cpu(), want)
 
 

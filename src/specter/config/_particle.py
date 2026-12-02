@@ -427,6 +427,19 @@ class ParticleStackConfig:
     # and accepts the aliasing. Exposed so a caller can make the other choice.
     klim: float | None = klim_setting()  # fraction of Nyquist
     oversample: int = oversample_setting()
+    slice_thickness: float | None = setting(
+        None,
+        help=(
+            "Multislice slice thickness in A, rounded to whole voxels: each "
+            "group of voxel slices is projected into one slice and propagated "
+            "over its depth, as MULTEM and Parakeet build their slices. Unset "
+            "(the default) is one voxel. On noise-free particle images the "
+            "image moves by about 0.2-0.35% of its standard deviation per A of "
+            "slice and its power spectrum by under 0.2% to 0.9 Nyquist; 2.2 A "
+            "slices run a thick-ice multislice 1.7x faster."
+        ),
+        check="positive",
+    )
     # Unset pairs the mode with scattering_model (Propagation.rotation):
     # surface for the single-scatter models on a bare template, exact for
     # multislice, kinematic and any template with crowding, ice or damage.

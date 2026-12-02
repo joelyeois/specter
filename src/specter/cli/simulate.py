@@ -126,6 +126,7 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
             "crowd_max_distance_z",
             "pad_fft",
             "oversample",
+            "slice_thickness",
             "scattering_factors",
             "potential_method",
             "rcut",

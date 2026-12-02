@@ -34,6 +34,7 @@ def scattering_engine(
     alpha: float,
     uniform_absorption: float,
     device: str,
+    slice_voxels: int = 1,
 ) -> Scattering:
     """A `Scattering` returning the wave on its propagation grid, on `device`."""
     return Scattering(
@@ -49,6 +50,7 @@ def scattering_engine(
         alpha=alpha,
         uniform_absorption=uniform_absorption,
         progressbars=False,
+        slice_voxels=slice_voxels,
     ).to(device)
 
 

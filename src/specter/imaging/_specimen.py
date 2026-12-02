@@ -417,9 +417,11 @@ class Specimen:
         if self.icemaker is not None:
             assert self.ice is not None
             steps.append(f"solvate: {self.ice.model} ice, {nz * self.voxel_size:.0f} A")
+        k = p.slice_voxels(self.voxel_size)
         steps.append(
             f"scatter: {p.scattering_model} at {voltage:g} kV, "
             f"oversample {p.oversample}, alpha {p.alpha}"
+            + (f", {k}-voxel slices" if k > 1 else "")
         )
         return steps
 
@@ -520,6 +522,7 @@ class Specimen:
             p.alpha,
             uniform,
             str(device),
+            p.slice_voxels(self.voxel_size),
         )
         if p.rotate_mode == "surface":
             self._check_surface(objective_aperture)

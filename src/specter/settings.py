@@ -175,6 +175,18 @@ class Propagation:
         and for a micrograph of level, uniform ice, on for a tilt series
         (whose two edges cross a tilted slab at different depths) and for a
         micrograph whose ice profile varies across the field.
+    slice_thickness : float or None
+        Multislice slice thickness in Angstrom, rounded to a whole number of
+        voxels: each group of that many voxel slices is projected (summed)
+        into one slice, transmitted once and propagated over the group's
+        depth, as MULTEM and Parakeet build their slices. None (the default)
+        is one voxel per slice. Measured against one voxel on noise-free
+        particle images (8b0x at 0.731 A in 1250 A of ice; the shipped
+        256 px particle at 1 A), the image moves by about 0.2-0.35% of its
+        standard deviation per Angstrom of slice, its power spectrum by under
+        0.2% at every frequency to 0.9 Nyquist, and the 3.7 A ice ring by
+        under 0.05%; 2.2 A slices run the thick-ice multislice 1.7x faster.
+        Multislice only.
     rotate_mode : PoseMode or None
         How a pose is applied: ``"exact"`` rotates the volume into the beam
         frame without interpolation, evaluating its transform at the rotated
@@ -207,6 +219,7 @@ class Propagation:
     oversample: int = 2
     pad_fft: bool | None = None
     rotate_mode: PoseMode | None = None
+    slice_thickness: float | None = None
 
     def __post_init__(self) -> None:
         if not 0.0 <= self.alpha <= 1.0:
@@ -242,6 +255,16 @@ class Propagation:
             )
         if not isinstance(self.oversample, int) or self.oversample < 1:
             raise ValueError(f"oversample={self.oversample!r} must be an integer >= 1")
+        if self.slice_thickness is not None:
+            if not self.slice_thickness > 0.0:
+                raise ValueError(
+                    f"slice_thickness={self.slice_thickness} must be positive"
+                )
+            if self.scattering_model != "multislice":
+                raise ValueError(
+                    "slice_thickness applies to scattering_model='multislice' "
+                    f"only, not {self.scattering_model!r}"
+                )
         if self.rotate_mode == "surface":
             if self.scattering_model not in SURFACE_MODELS:
                 raise ValueError(
@@ -260,6 +283,12 @@ class Propagation:
     def pads(self, default: bool) -> bool:
         """`pad_fft`, or the imaging path's `default` when it is None."""
         return default if self.pad_fft is None else self.pad_fft
+
+    def slice_voxels(self, voxel_size: float) -> int:
+        """Voxel slices per multislice slice: `slice_thickness` in voxels, at least 1."""
+        if self.slice_thickness is None:
+            return 1
+        return max(1, round(self.slice_thickness / voxel_size))
 
     def rotation(self, *, surface: bool = True) -> PoseMode:
         """

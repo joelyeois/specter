@@ -68,7 +68,7 @@ _BUNDLED_FIELDS = {
     ("ParticleStackConfig", "Envelopes", ""): ['cc', 'convergence_angle', 'deltaI_I', 'deltaV_V', 'dose_envelope', 'dose_envelope_target', 'energy_spread', 'temporal_coherence'],
     ("ParticleStackConfig", "Crowding", "crowd_"): ['chunk_size', 'max_distance_xy', 'max_distance_z', 'method', 'min_distance', 'n_points', 'seed'],
     ("ParticleStackConfig", "Ice", "ice_"): ['cache_dir', 'model', 'motion_variance', 'relax_steps', 'thickness'],
-    ("ParticleStackConfig", "Propagation", ""): ['absorption_model', 'alpha', 'ews_curvature_sign', 'inelastic_mfp_solvent', 'inelastic_mfp_specimen', 'klim', 'oversample', 'pad_fft', 'rotate_mode', 'scattering_model'],
+    ("ParticleStackConfig", "Propagation", ""): ['absorption_model', 'alpha', 'ews_curvature_sign', 'inelastic_mfp_solvent', 'inelastic_mfp_specimen', 'klim', 'oversample', 'pad_fft', 'rotate_mode', 'scattering_model', 'slice_thickness'],
     ("MicrographConfig", "Camera", ""): ['detector_model', 'n_frames', 'noise_model'],
     ("MicrographConfig", "Envelopes", ""): ['cc', 'convergence_angle', 'deltaI_I', 'deltaV_V', 'dose_envelope', 'dose_envelope_target', 'energy_spread', 'temporal_coherence'],
     ("MicrographConfig", "Crowding", "crowd_"): ['chunk_size', 'max_distance_z', 'min_distance'],

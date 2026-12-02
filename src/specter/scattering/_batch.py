@@ -72,6 +72,7 @@ class Scattering(DeviceModule):
         progressbars: bool = True,
         oversample: int = 1,
         crop: bool = True,
+        slice_voxels: int = 1,
     ):
         """
         A scattering module to compute the 2D exitwave from a 3D scattering
@@ -148,6 +149,12 @@ class Scattering(DeviceModule):
             shell in 2000 A of ice. First Born and kinematic return the
             volume grid either way (nothing above Nyquist to keep); the
             imager interpolates those before the transfer function.
+        slice_voxels : int, optional
+            Multislice only: voxel slices projected into one slice. Each
+            group of this many adjacent slices (the last may be thinner) is
+            summed, transmitted once and propagated over its depth, so the
+            recursion takes that many times fewer steps. Default 1, one slice
+            per voxel.
 
         References
         ----------
@@ -164,7 +171,10 @@ class Scattering(DeviceModule):
         super().__init__()
         if not isinstance(oversample, int) or oversample < 1:
             raise ValueError(f"oversample={oversample!r} must be an integer >= 1")
+        if not isinstance(slice_voxels, int) or slice_voxels < 1:
+            raise ValueError(f"slice_voxels={slice_voxels!r} must be an integer >= 1")
         self.oversample = oversample
+        self.slice_voxels = slice_voxels
         self.crop = crop
         self.nxy = nxy
         self.nz = nz
@@ -369,7 +379,9 @@ class Scattering(DeviceModule):
             Complex exit wave, ``(B, Y, X)`` on the propagation grid, cropped
             to `nxy` when ``crop``.
         """
-        step = _kernels._MULTISLICE_SLICE_CHUNK
+        k = int(self.slice_voxels)
+        # Chunks hold whole groups of `k` slices, aligned to z = 0.
+        step = _kernels._MULTISLICE_SLICE_CHUNK * k
         if checkpoint is None:
             checkpoint = torch.is_grad_enabled() and self.checkpoint_segments
         if segment is None:
@@ -383,6 +395,18 @@ class Scattering(DeviceModule):
         # __init__), so the reassociation from (psi_k * F) * kmask to
         # psi_k * (F * kmask) is exact; a soft/apodised mask would not be.
         Fk = F * self.kmask
+        thick: dict[int, torch.Tensor] = {}
+        if k > 1:
+            k_ms = frequency_grid(
+                self.nxy * self.oversample, self.pixel_size / self.oversample
+            ).to(Fk.device)
+            for n_slices in {k, nz % k} - {0}:
+                thick[n_slices] = (
+                    fresnel_propagator(
+                        k_ms**2, self.wavelength, self.pixel_size * n_slices
+                    ).to(Fk.dtype)
+                    * self.kmask
+                )
         # A positive Ewald-sphere sign traverses the slices in reverse (the
         # beam enters at the last slice): the segments are walked backwards
         # and each chunk is flipped as it is consumed, never the volume.
@@ -414,6 +438,17 @@ class Scattering(DeviceModule):
                 chunk = chunks[i].to(self.device)
                 if absorption_chunks is not None:
                     chunk = torch.complex(chunk, absorption_chunks[i].to(self.device))
+                propagators: list[torch.Tensor] | None = None
+                if k > 1:
+                    # Project each group of k slices (the last group of the
+                    # volume may be thinner) and propagate over its depth.
+                    groups = chunk.split(k, dim=1)
+                    groups_depth = [range(g.shape[1]) for g in groups]
+                    chunk = torch.stack([g.sum(1) for g in groups], dim=1)
+                    propagators = [thick[g.shape[1]] for g in groups]
+                    del groups
+                    if reverse:
+                        propagators = propagators[::-1]
                 if reverse:
                     chunk = chunk.flip(1)
                 # Interpolate BEFORE the exponential: the nonlinearity is
@@ -429,14 +464,32 @@ class Scattering(DeviceModule):
                     # exponential, so it is a scalar attenuation per slice
                     # rather than a field: exp(i sigma dz (V + i c)) =
                     # exp(i sigma dz V) exp(-sigma dz c).
-                    t_chunk = t_chunk * math.exp(
-                        -self.sigma * self.pixel_size * self.uniform_absorption
-                    )
-                for t in t_chunk.unbind(1):
+                    if k == 1:
+                        t_chunk = t_chunk * math.exp(
+                            -self.sigma * self.pixel_size * self.uniform_absorption
+                        )
+                    else:
+                        depths = [len(g) for g in groups_depth]
+                        if reverse:
+                            depths = depths[::-1]
+                        t_chunk = t_chunk * torch.tensor(
+                            [
+                                math.exp(
+                                    -self.sigma
+                                    * self.pixel_size
+                                    * d
+                                    * self.uniform_absorption
+                                )
+                                for d in depths
+                            ],
+                            device=t_chunk.device,
+                        ).view(1, -1, 1, 1)
+                for j, t in enumerate(t_chunk.unbind(1)):
                     # unit incident wave on the first slice
                     wv = t if exitwave is None else t * exitwave
                     # propagate to the next slice; also applies the bandlimit
-                    exitwave = ifft2(fft2(wv) * Fk)
+                    P = Fk if propagators is None else propagators[j]
+                    exitwave = ifft2(fft2(wv) * P)
                 del t_chunk
             assert exitwave is not None
             return exitwave

@@ -194,3 +194,41 @@ def test_the_streamed_estimate_drops_the_full_depth_canvas() -> None:
     assert streamed < 0.7 * whole
     per_particle = estimate_peak_bytes(2, *args, streamed=True) - streamed
     assert 0 < per_particle < 1709 * 1024**2 * 4
+
+
+@pytest.mark.parametrize("sign", ["negative", "positive"])
+def test_thick_slices_project_their_voxels(sign: str) -> None:
+    """
+    A slice of k voxels transmits their summed potential and propagates over
+    their depth. On a weak, uncorrelated random potential (rougher in depth
+    than any molecule or ice) the wave moves by a few percent of its
+    contrast; a uniform absorber attenuates by the same total depth either
+    way, the thinner remainder group included (45 slices in groups of 4).
+    """
+    g = torch.Generator().manual_seed(0)
+    V = torch.rand(1, 45, 24, 24, generator=g) * 0.5
+    kwargs = dict(
+        ews_curvature_sign=sign,
+        oversample=2,
+        progressbars=False,
+        uniform_absorption=0.4,
+    )
+    thin = Scattering(24, 1.0, VOLTAGE, **kwargs).multislice(V)
+    thick = Scattering(24, 1.0, VOLTAGE, slice_voxels=4, **kwargs).multislice(V)
+    one = Scattering(24, 1.0, VOLTAGE, slice_voxels=1, **kwargs).multislice(V)
+    assert torch.equal(one, thin)
+    assert thick.abs().mean() == pytest.approx(float(thin.abs().mean()), rel=1e-5)
+    rel = float((thick - thin).norm() / (thin - thin.mean()).norm())
+    assert 0 < rel < 0.05
+
+
+def test_slice_thickness_rounds_to_voxels_and_is_multislice_only() -> None:
+    from specter.settings import Propagation
+
+    assert Propagation().slice_voxels(0.731) == 1
+    assert Propagation(slice_thickness=2.2).slice_voxels(0.731) == 3
+    assert Propagation(slice_thickness=0.2).slice_voxels(0.731) == 1
+    with pytest.raises(ValueError, match="multislice"):
+        Propagation(scattering_model="rytov", slice_thickness=2.0)
+    with pytest.raises(ValueError, match="positive"):
+        Propagation(slice_thickness=0.0)

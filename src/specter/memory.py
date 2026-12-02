@@ -127,9 +127,8 @@ _FIXED_OVERHEAD_BYTES = 350_000_000
 #: `_STREAMED_ICE_COLUMN_COPIES` columns plus `_STREAMED_SPLAT_BYTES`.
 #: Measured on an L40 (dev/perf: 8b0x at 0.731 A, crowded, damaged,
 #: inelastic absorption, 128-512 px, box-deep to 1250 A of ice, batch 1 and
-#: 4): the model is 0.93-2.3x the measured peak, high everywhere but one
-#: point (384 px in 1250 A of ice, at 0.93), most at small boxes, which the
-#: saturation bound decides anyway.
+#: 4): the model is 1.05-2.4x the measured peak, above it at every point
+#: and furthest at small boxes, where the saturation bound decides anyway.
 _STREAMED_TEMPLATE_COPIES_PER_PARTICLE = 3.0
 _STREAMED_SLAB_COPIES = 5.0
 _STREAMED_SLAB_SLICES = 64

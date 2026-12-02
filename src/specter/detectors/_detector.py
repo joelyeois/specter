@@ -43,6 +43,50 @@ from specter.options import AberrationModel, NoiseModel
 # arriving electron. Sparse frames and tiny radii retain the sorting path.
 _COINCIDENCE_MAX_DENSE_CELLS = 2**20
 
+
+#: Frame keys are drawn below this bound, so that a key plus the per-electron
+#: fields stays inside int64.
+_FRAME_KEY_BOUND = 2**62
+
+#: Signed int64 spellings of the splitmix64 constants (Steele et al. 2014).
+_SPLITMIX_GAMMA = 0x9E3779B97F4A7C15 - 2**64
+_SPLITMIX_M1 = 0xBF58476D1CE4E5B9 - 2**64
+_SPLITMIX_M2 = 0x94D049BB133111EB - 2**64
+
+
+def _shift_right(x: torch.Tensor, k: int) -> torch.Tensor:
+    """Logical right shift of int64 `x` (torch's ``>>`` is arithmetic)."""
+    return (x >> k) & ((1 << (64 - k)) - 1)
+
+
+def _splitmix64(x: torch.Tensor) -> torch.Tensor:
+    """The splitmix64 output function on int64, wrapping like uint64."""
+    x = x + _SPLITMIX_GAMMA
+    x = (x ^ _shift_right(x, 30)) * _SPLITMIX_M1
+    x = (x ^ _shift_right(x, 27)) * _SPLITMIX_M2
+    return x ^ _shift_right(x, 31)
+
+
+def _electron_hash(
+    frame_key: int, pixel: torch.Tensor, rank: torch.Tensor, stream: int
+) -> torch.Tensor:
+    """
+    A 64-bit hash of each electron's identity in its frame.
+
+    An electron is named by its frame, the pixel it was counted in and its
+    rank among that pixel's arrivals, so its random numbers do not depend on
+    how many electrons any other pixel received. `stream` separates the
+    draws one electron needs (fields of 4 bits, ranks of 16).
+    """
+    key = (pixel << 20) | (rank << 4) | stream
+    return _splitmix64(_splitmix64(key ^ frame_key))
+
+
+def _hash_uniform(h: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """Uniform [0, 1) from the top 24 bits of a hash."""
+    return _shift_right(h, 40).to(dtype) * (1.0 / 2**24)
+
+
 #: Cost of one anisomag group's 2D transform relative to one image of the
 #: batched 3D transform: a group's setpts-and-execute costs ~3 ms however few
 #: images it holds, the 3D transform ~1 ms per image (300 px, H100). A batch
@@ -571,6 +615,7 @@ class Detector(DeviceModule):
         dose_per_angstrom_sq_per_frame: float,
         coinc_radius_pixels: float = 0.6,
         generator: torch.Generator | None = None,
+        frame_key: int | None = None,
     ) -> torch.Tensor:
         """
         Simulates a single frame of a Direct Electron Detector (DED), using a
@@ -589,8 +634,20 @@ class Detector(DeviceModule):
             Effective coincidence exclusion radius in pixels -- see
             :meth:`apply_coincidence` for the definition and calibration.
         generator : torch.Generator, optional
-            RNG for every draw in the frame, on `intensity_map`'s device.
-            Default the global RNG.
+            RNG the frame's key is drawn from when `frame_key` is not given,
+            on `intensity_map`'s device. Default the global RNG.
+        frame_key : int, optional
+            The frame's own key in ``[0, 2**62)``. Every draw of the frame
+            derives from it: the grid's size and shift and the counts from a
+            generator seeded with it, and each electron's sub-pixel jitter
+            and its place in the coincidence order from a hash of the key,
+            its pixel and its rank there. A count that changes in one pixel
+            (the forward pass is not bit-reproducible, and a Poisson draw
+            rounds that to whole counts) therefore changes the draws of that
+            pixel's electrons alone, not of every electron after it. On CUDA
+            the Poisson draw is per element, so the counts of the other
+            pixels are unchanged too; the CPU's draw is sequential and moves
+            the counts after the flip.
 
         Notes
         -----
@@ -611,6 +668,13 @@ class Detector(DeviceModule):
         the high dose rates it was calibrated against.
         """
         device = intensity_map.device
+        if frame_key is None:
+            frame_key = int(
+                torch.randint(
+                    _FRAME_KEY_BOUND, (1,), device=device, generator=generator
+                ).item()
+            )
+        generator = torch.Generator(device=device).manual_seed(frame_key)
 
         if coinc_radius_pixels <= 0.0:
             # No coincidence cells: the frame is its Poisson draw alone. Also
@@ -646,6 +710,15 @@ class Detector(DeviceModule):
         # expected electrons per pixel
         lambda_map = intensity_map * total_expected
 
+        # The frame's fixed-size draws come first, so that none of them
+        # depends on how many electrons arrive.
+        # A slight randomization of the cell size mimics detector variation.
+        cell_size = cell_size_nominal * (
+            1 + 0.05 * torch.randn(1, device=device, generator=generator)
+        ).clamp(0.8, 1.2)
+        # A random shift keeps the grid from "locking" onto specific pixels.
+        shift = (torch.rand(2, device=device, generator=generator) - 0.5) * cell_size
+
         # sample electrons per pixel
         counts = torch.poisson(lambda_map, generator=generator)
 
@@ -658,23 +731,27 @@ class Detector(DeviceModule):
         if n_e == 0:
             return torch.zeros_like(intensity_map)[pad:-pad, pad:-pad]
 
-        # repeat pixel coordinates
+        # Each electron's pixel and its rank among that pixel's arrivals:
+        # its identity in the frame, which its random numbers are hashed from.
+        pixel = (iy * det_w + ix).repeat_interleave(n_per_pixel, output_size=n_e)
+        first_of_pixel = (n_per_pixel.cumsum(0) - n_per_pixel).repeat_interleave(
+            n_per_pixel, output_size=n_e
+        )
+        rank = torch.arange(n_e, device=device) - first_of_pixel
         ix = ix.repeat_interleave(n_per_pixel, output_size=n_e)
         iy = iy.repeat_interleave(n_per_pixel, output_size=n_e)
 
         coords = torch.stack([ix.float(), iy.float()], dim=1)
 
-        # add subpixel jitter
-        coords += torch.rand((n_e, 2), device=device, generator=generator)
-
-        # 3. Assign electrons to coincidence grid cells
-        # Introduce a slight randomization to the cell size to mimic detector variation
-        cell_size = cell_size_nominal * (
-            1 + 0.05 * torch.randn(1, device=device, generator=generator)
-        ).clamp(0.8, 1.2)
-
-        # Random shift to prevent the grid from "locking" onto specific pixels
-        shift = (torch.rand(2, device=device, generator=generator) - 0.5) * cell_size
+        # 3. sub-pixel jitter, and assignment to coincidence grid cells
+        jitter = torch.stack(
+            [
+                _hash_uniform(_electron_hash(frame_key, pixel, rank, s), coords.dtype)
+                for s in (0, 1)
+            ],
+            dim=1,
+        )
+        coords += jitter
         shifted_coords = coords + shift
 
         # Calculate cell coordinates
@@ -687,31 +764,36 @@ class Detector(DeviceModule):
         grid_w = math.ceil(det_w / (cell_size_nominal * 0.8)) + 2
         grid_h = math.ceil(det_h / (cell_size_nominal * 0.8)) + 2
         n_cells = grid_w * grid_h
-        perm = torch.randperm(n_e, device=device, generator=generator)
+        # Which of a cell's arrivals is recorded: the one with the lowest
+        # priority, a random 64-bit key per electron, which picks uniformly
+        # among them as a random permutation would. Two equal keys in one
+        # cell (odds ~n^2 / 2**64) would both be kept.
+        priority = _electron_hash(frame_key, pixel, rank, 2)
         if n_cells <= min(_COINCIDENCE_MAX_DENSE_CELLS, 4 * n_e):
             cell_id = (cell_y + 1) * grid_w + (cell_x + 1)
-            permuted_cells = cell_id[perm]
-            order = torch.arange(n_e, device=device)
-            first = torch.full((n_cells,), n_e, dtype=torch.long, device=device)
-            first.scatter_reduce_(
-                0, permuted_cells, order, reduce="amin", include_self=True
+            lowest = torch.full(
+                (n_cells,), torch.iinfo(torch.long).max, dtype=torch.long, device=device
             )
-            # The minimum shuffled rank is exactly the first entry a stable
-            # sort by cell would retain. Deposit zero for rejected arrivals
-            # to avoid a dynamic boolean gather and its CUDA synchronization.
-            weights = (first[permuted_cells] == order).to(intensity_map.dtype)
-            coords_kept = coords[perm]
+            lowest.scatter_reduce_(
+                0, cell_id, priority, reduce="amin", include_self=True
+            )
+            # Deposit zero for rejected arrivals to avoid a dynamic boolean
+            # gather and its CUDA synchronization.
+            weights = (lowest[cell_id] == priority).to(intensity_map.dtype)
+            coords_kept = coords
         else:
             # Memory scales with arrivals here, even when tiny radii imply
-            # billions of mostly empty cells. Keep the original stable sort.
+            # billions of mostly empty cells: sort by priority, then stably
+            # by cell, and keep each cell's first.
             cx_min, cy_min = cell_x.min(), cell_y.min()
             occupied_grid_w = (cell_x.max() - cx_min) + 1
             cell_id = (cell_y - cy_min) * occupied_grid_w + (cell_x - cx_min)
-            sort_idx = torch.argsort(cell_id[perm], stable=True)
-            sorted_cell_id = cell_id[perm][sort_idx]
+            by_priority = torch.argsort(priority)
+            sort_idx = by_priority[torch.argsort(cell_id[by_priority], stable=True)]
+            sorted_cell_id = cell_id[sort_idx]
             is_first = torch.ones(n_e, dtype=torch.bool, device=device)
             is_first[1:] = sorted_cell_id[1:] != sorted_cell_id[:-1]
-            coords_kept = coords[perm][sort_idx][is_first]
+            coords_kept = coords[sort_idx][is_first]
             weights = torch.ones(
                 len(coords_kept), dtype=intensity_map.dtype, device=device
             )
@@ -873,6 +955,11 @@ class Detector(DeviceModule):
         # potential), and B-factor attenuation is treated consistently across
         # both paths.
 
+        # One key per frame, drawn together: the frames' own draws then cannot
+        # shift one another's.
+        frame_keys = torch.randint(
+            _FRAME_KEY_BOUND, (n_frames,), device=img.device, generator=generator
+        ).tolist()
         final_image = torch.zeros_like(img)
         accum_k = None
         for i in track(
@@ -886,7 +973,7 @@ class Detector(DeviceModule):
                 self.pixel_size,
                 dose_effective / n_frames,
                 coinc_radius_pixels=coincidence_radius,
-                generator=generator,
+                frame_key=frame_keys[i],
             )
             if weights is None:
                 final_image += frame

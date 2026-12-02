@@ -463,3 +463,27 @@ def test_low_frequency_noise_power_gives_the_exclusion_area() -> None:
     low = power[(k > 0) & (k < 0.03)].mean().item()
     assert low == pytest.approx(1 - math.pi * radius**2 * counts_per_frame, abs=0.07)
     assert power[k > 0.4].mean().item() == pytest.approx(1.0, abs=0.03)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_a_flipped_count_stays_in_its_pixel() -> None:
+    """
+    A seeded image whose intensity moves by the forward pass's own float
+    noise (2e-5) keeps all but the few pixels whose counts flip: each
+    frame draws from its own key and each electron from a hash of its
+    pixel and rank, so one flip does not reshuffle every later draw. With
+    one shared stream it moved 83% of the pixels of a 40-frame image.
+    """
+    det = Detector(
+        pixel_size=1.0, n_frames=40, noise_model="poisson", progressbars=False
+    )
+    g = torch.Generator().manual_seed(3)
+    img = ((1 + 0.3 * torch.rand(256, 256, generator=g)) * 20.0).cuda()
+
+    def draw(x: torch.Tensor) -> torch.Tensor:
+        generator = torch.Generator(device="cuda").manual_seed(11)
+        return det._apply_coincidence(x, 2.0, None, generator=generator)
+
+    a, b, c = draw(img), draw(img * (1 + 2e-5)), draw(img)
+    assert torch.equal(a, c)
+    assert float((a != b).float().mean()) < 1e-3

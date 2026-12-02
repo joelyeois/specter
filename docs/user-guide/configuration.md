@@ -56,6 +56,7 @@ Eight commands each have their own config dataclass, and all but
 | `specter build ice` | `IceCacheConfig` | `configs/ice.toml` |
 | `specter build potential` | `PotentialConfig` | `configs/potential.toml` |
 | `specter reconstruct particle` | `ReconstructionConfig` | `configs/reconstruct.toml` |
+| `specter reconstruct tomogram` | `TomogramReconstructionConfig` | `configs/reconstruct_tomogram.toml` |
 | `specter match particles` | `MatchConfig` | none |
 
 Every field a command accepts, along with its default and a one-line

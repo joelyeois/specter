@@ -12,6 +12,7 @@
 | [`specter build potential`](build.md#specter-build-potential) | Render the electrostatic potential of one atomic model (--pdb_source, an accession code or a local .cif/.pdb) and save it as .mrc, in volts, with the voxel size in the header: the model alone, in... |
 | [`specter reconstruct`](reconstruct.md#specter-reconstruct) | Reconstruct 3D volumes from experimental images |
 | [`specter reconstruct particle`](reconstruct.md#specter-reconstruct-particle) | Reconstruct a 3D volume from an experimental single-particle stack, by fitting the same physics-based forward model `specter simulate particles` generates with. |
+| [`specter reconstruct tomogram`](reconstruct.md#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. |
 | [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset |
 | [`specter match particles`](match.md#specter-match-particles) | Derive a simulation config that matches a real particle set. |
 | [`specter align`](align.md#specter-align) | Align a map to its symmetry axes, or to another map. |

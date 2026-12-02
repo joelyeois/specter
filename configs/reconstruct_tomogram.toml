@@ -1,0 +1,54 @@
+# Canonical default config for `specter reconstruct tomogram`.
+# Any field can be overridden on the command line, e.g.:
+#   specter reconstruct tomogram --config configs/reconstruct_tomogram.toml --voxel_size 5
+
+# Full field docs: docs/user-guide/tomogram-reconstruction.md.
+
+# Like `specter reconstruct particle`, this one has no runnable default: the
+# paths under [data] are placeholders for an AreTomo3-aligned tilt series. The
+# example values are those of CZII dataset 10440, run TS_69_2.
+
+[data]
+tilt_series = "path/to/TS_69_2.mrc"            # one image per tilt, as the .aln's SEC column indexes them
+aln_file = "path/to/TS_69_2.aln"               # AreTomo3 alignment; poses and shifts are held fixed
+ctf_file = "path/to/TS_69_2_CTF.txt"           # per-tilt defocus, CTFFIND columns + dfHand
+pixel_size = 1.54                              # Angstrom, of the tilt series
+image_units = "counts"                         # counts | normalized
+# dose_per_angstrom = 3.87                     # e-/A^2 per tilt; unset reads it off each tilt's mean counts
+voltage = 300.0                                # kV
+cs = 2.7                                       # mm
+defocus_hand = "auto"                          # auto (from dfHand) | negative | positive
+
+[volume]
+voxel_size = 10.0                              # Angstrom; the tilt series is Fourier-binned to it
+thickness = 1840.0                             # Angstrom: the specimen plus a margin
+extend = true                                  # hold every ray that reaches the detector
+
+[prior_and_solver]
+smoothness = 1.0                               # choose per dataset by half-dose cross-validation
+tv_weight = 0.0                                # edge-preserving prior; removes fine detail
+tv_delta = 0.02                                # volts per voxel
+iterations = 100                               # a maximum: the solve stops when it stalls
+
+[large_volumes]
+strips = 1                                     # solve in strips along the tilt axis
+# max_voxels = 240e6                           # or: as many strips as keep each under this
+
+[sanity_check]
+test_run = false
+bin_factor = 4
+
+[compute]
+device = "cuda"                                # cpu | cuda | cuda:1 | 0,1 (one strip per device)
+tilt_batch = 8                                 # tilts per forward pass; memory, not the result
+
+[job]
+# project = "my-project"
+# job_id = "J001"
+# output_dir defaults to the project root found by walking up from cwd for a
+# .specter marker; the run lands in [<project>/]tomogram_reconstructions/J00N/.
+
+[advanced]
+scattering_model = "rytov"                     # rytov | firstborn | projection | ctf
+alpha = 0.07                                   # amplitude contrast
+flat_field = 600.0                             # Angstrom; 0 disables

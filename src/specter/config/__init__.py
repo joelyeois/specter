@@ -32,6 +32,10 @@ from ._reconstruction import (
 from ._scalar_range import ScalarOrRange, parse_scalar_or_range
 from ._tiltseries import TILT_SERIES_HELP, TiltSeriesConfig
 from ._tomogram import TOMOGRAM_HELP, TomogramConfig
+from ._tomogram_reconstruction import (
+    TOMOGRAM_RECONSTRUCTION_HELP,
+    TomogramReconstructionConfig,
+)
 from ._validation import validate_config
 
 __all__ = [
@@ -49,6 +53,7 @@ __all__ = [
     "PROJECT_MARKER",
     "TILT_SERIES_HELP",
     "TOMOGRAM_HELP",
+    "TOMOGRAM_RECONSTRUCTION_HELP",
     "ConfigT",
     "IceCacheConfig",
     "MicrographConfig",
@@ -58,6 +63,7 @@ __all__ = [
     "ScalarOrRange",
     "TiltSeriesConfig",
     "TomogramConfig",
+    "TomogramReconstructionConfig",
     "apply_overrides",
     "cryosparc_ref_for_halfset",
     "default_output_dir",

@@ -15,7 +15,10 @@ import pytest
 from specter.cli._click_options import build_config_options
 from specter.cli.build import _ICE_GROUPS, _POTENTIAL_GROUPS, _TOMOGRAM_GROUPS
 from specter.cli.match import _MATCH_PARTICLE_GROUPS
-from specter.cli.reconstruct import _RECONSTRUCT_PARTICLE_GROUPS
+from specter.cli.reconstruct import (
+    _RECONSTRUCT_PARTICLE_GROUPS,
+    _RECONSTRUCT_TOMOGRAM_GROUPS,
+)
 from specter.cli.simulate import (
     _MICROGRAPH_GROUPS,
     _PARTICLE_STACK_GROUPS,
@@ -30,6 +33,7 @@ from specter.config import (
     ReconstructionConfig,
     TiltSeriesConfig,
     TomogramConfig,
+    TomogramReconstructionConfig,
 )
 
 #: (config dataclass, its CLI group list). `build ice` has no "Advanced"
@@ -43,6 +47,7 @@ GROUPED_CONFIGS = [
     (IceCacheConfig, _ICE_GROUPS),
     (PotentialConfig, _POTENTIAL_GROUPS),
     (ReconstructionConfig, _RECONSTRUCT_PARTICLE_GROUPS),
+    (TomogramReconstructionConfig, _RECONSTRUCT_TOMOGRAM_GROUPS),
     (MatchConfig, _MATCH_PARTICLE_GROUPS),
 ]
 

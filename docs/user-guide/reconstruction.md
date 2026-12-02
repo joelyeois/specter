@@ -14,10 +14,9 @@ particle`: the two names run the same command, so it answers to whichever
 one you or the docs use.
 
 This covers single-particle reconstruction. Cryo-ET tilt-series
-reconstruction (`TomogramGhostbuster`/`TomogramReconstructor`) is available
-from the Python API and is described in
-[Reconstruct a tomogram](tomogram-reconstruction.md); it is not yet wired
-into the CLI as `specter reconstruct tomogram`.
+reconstruction (`specter reconstruct tomogram`, and
+`TomogramGhostbuster`/`TomogramReconstructor` in the Python API) is described
+in [Reconstruct a tomogram](tomogram-reconstruction.md).
 
 ## Basic usage
 

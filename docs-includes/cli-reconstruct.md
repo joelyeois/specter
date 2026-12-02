@@ -11,6 +11,7 @@ specter reconstruct [OPTIONS] COMMAND [ARGS]...
 | Command | Description |
 | --- | --- |
 | [`particle`](#specter-reconstruct-particle) | Reconstruct a 3D volume from an experimental single-particle stack, by fitting the same physics-based forward model `specter simulate particles` generates with. |
+| [`tomogram`](#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. |
 
 ## `specter reconstruct particle` { #specter-reconstruct-particle }
 
@@ -112,6 +113,88 @@ specter reconstruct particle [OPTIONS]
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2 damping high-resolution signal in the forward model. |
 | `--klim` | `FLOAT` | _none_ | Hard frequency cutoff (1/Angstrom) applied to the simulated images. |
 | `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice and kinematic; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
+
+## `specter reconstruct tomogram` { #specter-reconstruct-tomogram }
+
+Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. Takes the tilt series, its .aln alignment and its per-tilt CTF file; the poses and defocus are held fixed. Writes the part of the volume under the images, with the tilt axis turned onto x, into a numbered run directory. Choose the prior's weight per dataset; start with --test_run. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+
+```text
+specter reconstruct tomogram [OPTIONS]
+```
+
+**Config**{ #specter-reconstruct-tomogram-config }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
+
+**Data**{ #specter-reconstruct-tomogram-data }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--tilt_series` | `TEXT` | _none_ | Tilt series (.mrc/.st), one image per tilt, in the section order the .aln file's SEC column indexes. |
+| `--aln_file` | `TEXT` | _none_ | AreTomo3 .aln alignment of the tilt series: tilt angles, tilt-axis angle and shifts. Its RawSize line sets the pixel its shifts are in. |
+| `--ctf_file` | `TEXT` | _none_ | Per-tilt defocus in CTFFIND's column layout, as AreTomo3 writes it (*_CTF.txt), one row per section of the tilt series. Its last column, dfHand, sets the defocus hand when defocus_hand is auto. |
+| `--pixel_size` | `FLOAT` | _none_ | Pixel size of the tilt series in Angstrom. |
+| `--image_units` | `normalized` \| `counts` | `counts` | What the tilt series' values are: 'counts' (electrons per pixel, as a motion-corrected stack holds them) or 'normalized' (zero mean and unit variance per image, mapped back to counts from dose_per_angstrom). |
+| `--dose_per_angstrom` | `FLOAT` | _none_ | Electron dose per tilt in e-/Angstrom^2. Unset: each tilt's dose is read off its own mean counts, which makes the reconstructed potential relative to the specimen's mean and needs no dose calibration. Required with image_units 'normalized'. |
+| `--voltage` | `FLOAT` | `300.0` | Accelerating voltage in kV. |
+| `--cs` | `FLOAT` | `2.7` | Spherical aberration in mm. |
+| `--defocus_hand` | `auto` \| `negative` \| `positive` | `auto` | Which way the defocus runs with depth: auto reads it from the CTF file's dfHand column (-1 is positive); negative or positive set it. The wrong hand scores below a model with no depth at all. |
+
+**Volume**{ #specter-reconstruct-tomogram-volume }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--voxel_size` | `FLOAT` | _none_ | Voxel size of the reconstruction in Angstrom; the tilt series is Fourier-binned to it. Unset: the tilt series' own pixel size. |
+| `--thickness` | `FLOAT` | _none_ | Depth of the reconstructed slab in Angstrom: the specimen's thickness plus a margin. |
+| `--extend` | `True` \| `False` | `True` | Reconstruct a volume wide enough to hold every ray that reaches the detector, rather than one as wide as the images with the loss masked to what it explains. The written volume is the part under the images either way. |
+
+**Prior and solver**{ #specter-reconstruct-tomogram-prior-and-solver }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--smoothness` | `FLOAT` | `1.0` | Weight of the quadratic gradient prior. The data alone do not determine a tomogram; choose the weight per dataset by fitting one half of the dose and scoring the other (3 suited CZII 10440 at 10 A per voxel, 0.3 the lower-dose EMPIAR-10988 at 5 A). |
+| `--tv_weight` | `FLOAT` | `0.0` | Weight of the edge-preserving total-variation prior. It restores part of the missing wedge and suppresses solvent noise, and removes fine detail: at 5 A per voxel it halved the 20-10 A signal. 0 disables it. |
+| `--tv_delta` | `FLOAT` | `0.02` | Gradient, in volts per voxel, below which the total-variation prior is quadratic and above which it grows linearly. |
+| `--iterations` | `INTEGER` | `100` | Conjugate-gradient iterations, a maximum: the solve stops once it no longer lowers its objective. About 20 suffice with the quadratic prior alone; the total-variation prior needs 150-200. |
+
+**Large volumes**{ #specter-reconstruct-tomogram-large-volumes }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--strips` | `INTEGER` | `1` | Solve the volume in this many strips along the tilt axis, for a volume too large for one device. With several devices the strips run one per device. |
+| `--max_voxels` | `FLOAT` | _none_ | Choose the number of strips so that none holds more than this many voxels (240e6 fits a 46 GB device under Rytov). Overrides strips. |
+
+**Sanity check**{ #specter-reconstruct-tomogram-sanity-check }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--test_run` | `True` \| `False` | `False` | Run a short fit on images binned by bin_factor, to check the inputs and geometry before the full run. Writes nothing. |
+| `--bin_factor` | `INTEGER` | `4` | Binning of the test run. |
+
+**Compute**{ #specter-reconstruct-tomogram-compute }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--device` | `TEXT` | `cuda` | Where to fit: 'cuda', 'cuda:&lt;i&gt;', a comma-separated list of GPU indices (several devices take one strip each), or 'cpu'. |
+| `--tilt_batch` | `INTEGER` | `8` | Tilts predicted per forward pass. The result does not depend on it; device memory grows with it. |
+
+**Output & job tracking**{ #specter-reconstruct-tomogram-output-job-tracking }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--output_dir` | `TEXT` | _none_ | The directory this run writes under, the root of the numbered job tree ([&lt;project&gt;/]tomogram_reconstructions/J00N/). Defaults to the project root found by walking up from cwd for a .specter marker. |
+| `--project` | `TEXT` | _none_ | Name for a group of jobs. Optional: every run is numbered and gets a job.json regardless; this only adds a project segment to the path. |
+| `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
+
+**Advanced**{ #specter-reconstruct-tomogram-advanced }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--scattering_model` | `rytov` \| `firstborn` \| `projection` \| `ctf` | `rytov` | Forward model. rytov follows each voxel's defocus through the specimen and across the tilted field; projection and ctf give each image one defocus. Multislice is not offered: it matched rytov to 0.2% on a 180 nm specimen and is far slower. |
+| `--alpha` | `FLOAT` | `0.07` | Amplitude contrast. 0.07 reproduced the inelastic loss of a 1000 A ice slab on CZII 10440. |
+| `--flat_field` | `FLOAT` | `600.0` | Divide each tilt by a Gaussian-smoothed copy of itself of this width in Angstrom, then restore its mean, so that uneven illumination is not reconstructed as density. 0 disables it. Only with image_units 'counts'. |
 
 ## `specter ghostbuster` { #specter-ghostbuster }
 

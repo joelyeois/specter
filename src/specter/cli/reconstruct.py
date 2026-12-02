@@ -6,7 +6,9 @@ import rich_click as click
 
 from specter.config import (
     RECONSTRUCTION_HELP,
+    TOMOGRAM_RECONSTRUCTION_HELP,
     ReconstructionConfig,
+    TomogramReconstructionConfig,
 )
 
 from ._click_options import CONTEXT_SETTINGS, build_config_command, load_cli_config
@@ -65,11 +67,43 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
 ]
 
 
+_RECONSTRUCT_TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
+    (
+        "Data",
+        [
+            "tilt_series",
+            "aln_file",
+            "ctf_file",
+            "pixel_size",
+            "image_units",
+            "dose_per_angstrom",
+            "voltage",
+            "cs",
+            "defocus_hand",
+        ],
+    ),
+    ("Volume", ["voxel_size", "thickness", "extend"]),
+    ("Prior and solver", ["smoothness", "tv_weight", "tv_delta", "iterations"]),
+    ("Large volumes", ["strips", "max_voxels"]),
+    ("Sanity check", ["test_run", "bin_factor"]),
+    ("Compute", ["device", "tilt_batch"]),
+    ("Output & job tracking", ["output_dir", "project", "job_id"]),
+    ("Advanced", ["scattering_model", "alpha", "flat_field"]),
+]
+
+
 def _particle_callback(config: str | None, **_overrides_raw: object) -> None:
     """Handle `specter reconstruct particle`."""
     from specter.pipelines import run_reconstruction
 
     run_reconstruction(load_cli_config(ReconstructionConfig, config))
+
+
+def _tomogram_callback(config: str | None, **_overrides_raw: object) -> None:
+    """Handle `specter reconstruct tomogram`."""
+    from specter.pipelines import run_tomogram_reconstruction
+
+    run_tomogram_reconstruction(load_cli_config(TomogramReconstructionConfig, config))
 
 
 def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
@@ -121,6 +155,25 @@ def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
             "(--lr_R/--lr_T/--lr_D) are validated against ground truth with the "
             "map held fixed, not alongside map refinement. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every "
             "flag below is optional and, if given, overrides one field of it.",
+        )
+    )
+    group.add_command(
+        build_config_command(
+            "tomogram",
+            TomogramReconstructionConfig,
+            TOMOGRAM_RECONSTRUCTION_HELP,
+            _RECONSTRUCT_TOMOGRAM_GROUPS,
+            _tomogram_callback,
+            help="Reconstruct a tomogram from an AreTomo3-aligned tilt series, by "
+            "fitting the same physics-based forward model `specter simulate "
+            "tiltseries` generates with. Takes the tilt series, its .aln "
+            "alignment and its per-tilt CTF file; the poses and defocus are held "
+            "fixed. Writes the part of the volume under the images, with the "
+            "tilt axis turned onto x, into a numbered run directory. Choose the "
+            "prior's weight per dataset; start with --test_run. A TOML config "
+            "(--config) is loaded first when given, otherwise every setting takes "
+            "its built-in default -- every flag below is optional and, if given, "
+            "overrides one field of it.",
         )
     )
     return group

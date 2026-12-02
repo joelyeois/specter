@@ -1,12 +1,52 @@
 # Reconstruct a tomogram
 
-`TomogramGhostbuster` reconstructs a 3D scattering potential from a cryo-ET
-tilt series with the forward model `specter simulate tiltseries` uses. It
-takes the tilt images, their poses and their defocus as given, and solves for
-the volume. It is available from the Python API; there is no
-`specter reconstruct tomogram` command yet.
+`specter reconstruct tomogram` and its Python counterpart,
+`TomogramGhostbuster`, reconstruct a 3D scattering potential from a cryo-ET
+tilt series with the forward model `specter simulate tiltseries` uses. They
+take the tilt images, their poses and their defocus as given, and solve for
+the volume.
 
-## Basic usage
+## Command line
+
+The command reads a tilt series aligned by AreTomo3 (Zheng et al. 2022): the
+stack, its `.aln` alignment and its per-tilt CTF file.
+
+```bash
+specter reconstruct tomogram \
+    --tilt_series TS_69_2.mrc --aln_file TS_69_2.aln --ctf_file TS_69_2_CTF.txt \
+    --pixel_size 1.54 --voxel_size 10 --thickness 1840 --smoothness 3
+```
+
+or, with every setting in a file, `specter reconstruct tomogram --config
+configs/reconstruct_tomogram.toml`. The command
+
+1. keeps the sections the `.aln` file aligns, with their rows of the CTF file,
+   and scales the `.aln` shifts from the pixel of its `RawSize` images to that
+   of the stack;
+2. flat-fields each tilt (`flat_field`, in Å) and Fourier-bins the series to
+   `voxel_size`, rescaling counts by the pixel area so that the Poisson
+   statistics are kept;
+3. takes the defocus hand from the CTF file's `dfHand` column unless
+   `defocus_hand` sets it ([Defocus hand](#defocus-hand));
+4. turns the volume frame about z so that the tilt axis lies along x
+   (`turn_to_tilt_axis`), and solves.
+
+The run is numbered and tracked under
+`[<project>/]tomogram_reconstructions/J00N/`. It holds `volume.mrc`, the part
+of the volume under the images in the turned frame, `metrics.json`, the
+solver's log, and `job.json`, which records the configuration, the voxel size
+reached, the hand used and the turn as `tilt_axis_turn_deg`. `--test_run true`
+fits images binned by `bin_factor` for a few iterations and writes only
+`job.json`. On TS_69_2 of CZII dataset 10440 the full 630 nm field at 10 Å
+per voxel took one minute on an NVIDIA L40. The volume agreed with a
+reconstruction of the same series from independently prepared inputs to a
+correlation of 0.97 to 0.99 between 150 and 20 Å.
+
+The command uses the full-batch solver with the Rytov model by default and
+no oversampling. The Python API below also offers multislice, the Adam solver
+and a starting volume.
+
+## Python API
 
 ```python
 import torch

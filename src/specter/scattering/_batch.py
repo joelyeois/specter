@@ -5,11 +5,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from typing import ClassVar
 
 from .._device_module import DeviceModule
 import math
 
 import torch
+from torch.utils.checkpoint import checkpoint as _gradient_checkpoint
 
 from ..constants import energy_to_wavelength, interaction_parameter
 from ..fft import fft2, ifft2
@@ -25,8 +27,37 @@ from ._kernels import (
 )
 from specter.options import EwaldSphereSign, ScatteringModel
 
+#: A segment of a volume's slices, ``(V, V_absorption or None)``, each
+#: ``(B, Z, Y, X)`` and real; see :meth:`Scattering.multislice_stream`.
+Slab = tuple[torch.Tensor, "torch.Tensor | None"]
+SlabSource = Callable[[int, int], Slab]
+
+#: Slices per segment when a volume is built as it is consumed
+#: (:meth:`Scattering.multislice_stream`) and no gradient is taken. Sets the
+#: size of the slabs a caller holds; the propagation itself does not depend
+#: on it.
+_STREAM_SEGMENT_SLICES = 64
+
+#: Slices per checkpointed segment with gradients. The backward pass keeps
+#: one wave per segment and, while it recomputes a segment, every slice's
+#: transmission function and wave in it, so the memory is least near
+#: sqrt(nz) segments.
+_CHECKPOINT_SEGMENT_SLICES = 32
+
 
 class Scattering(DeviceModule):
+    #: Checkpoint the multislice recursion per segment when a gradient is
+    #: taken (:meth:`multislice_stream`), keeping one wave per segment
+    #: instead of every slice's transmission function and wave. A class
+    #: switch: it changes only what the backward pass keeps (the gradients
+    #: agree to float rounding). Off by default: measured on an L40, a
+    #: forward and backward pass takes 4-5x less memory with it (box 384,
+    #: batch 2: 32.1 against 5.7 GiB; box 432 fits at batch 2 only with it)
+    #: but 13-25% more time per particle at the same batch, and the converged
+    #: solver's batch prediction, fit from small probes, then overshoots its
+    #: budget (tests/test_converged_solver.py).
+    checkpoint_segments: ClassVar[bool] = False
+
     def __init__(
         self,
         nxy: int,
@@ -265,77 +296,166 @@ class Scattering(DeviceModule):
                     "elastic and absorption potentials must be real and share "
                     "shape, dtype and device"
                 )
-        F = self._F_step_real + 1j * self._F_step_imag
 
+        def slab(start: int, end: int) -> Slab:
+            return V[:, start:end], (
+                None
+                if absorption_potential is None
+                else absorption_potential[:, start:end]
+            )
+
+        needs_grad = V.requires_grad or (
+            absorption_potential is not None and absorption_potential.requires_grad
+        )
+        return self.multislice_stream(
+            slab,
+            V.shape[1],
+            V.shape[-1],
+            checkpoint=torch.is_grad_enabled()
+            and needs_grad
+            and self.checkpoint_segments,
+        )
+
+    def multislice_stream(
+        self,
+        slab: SlabSource,
+        nz: int,
+        nxy: int,
+        *,
+        segment: int | None = None,
+        checkpoint: bool | None = None,
+    ) -> torch.Tensor:
+        """
+        :meth:`multislice` over a volume built a z-range at a time.
+
+        ``slab(start, end)`` returns the potential of slices ``start`` to
+        ``end`` and their absorption potential (or None), each ``(B, end -
+        start, Y, X)`` and real, as :meth:`multislice` would read them off a
+        whole volume. It is called once per segment, in the order the beam
+        meets the segments, so the volume never exists whole: a caller that
+        builds each segment just before it is consumed holds one segment at a
+        time instead of the full depth.
+
+        The exit wave is the one :meth:`multislice` gives for the volume the
+        slabs make up, bit for bit: the slices are transmitted in the same
+        ``_MULTISLICE_SLICE_CHUNK`` groups, aligned to ``z = 0`` whatever the
+        segment, and in the same order.
+
+        Parameters
+        ----------
+        slab : callable
+            ``slab(start, end) -> (V, V_absorption or None)``.
+        nz : int
+            Number of slices.
+        nxy : int
+            Lateral size of the volume's grid (the exit wave is cropped back
+            to it when ``crop``).
+        segment : int, optional
+            Slices per call to `slab`, rounded up to a multiple of
+            ``_MULTISLICE_SLICE_CHUNK``. Default `_STREAM_SEGMENT_SLICES`
+            without gradients and `_CHECKPOINT_SEGMENT_SLICES` with them.
+        checkpoint : bool, optional
+            Run each segment under gradient checkpointing, keeping only the
+            wave entering it for the backward pass and recomputing the
+            segment's slices (and calling `slab` again) there. Default: when
+            gradients are enabled and `checkpoint_segments` is set. Without
+            it autograd keeps every slice's
+            transmission function and wave, which is what bounds a
+            multislice reconstruction's batch.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex exit wave, ``(B, Y, X)`` on the propagation grid, cropped
+            to `nxy` when ``crop``.
+        """
+        step = _kernels._MULTISLICE_SLICE_CHUNK
+        if checkpoint is None:
+            checkpoint = torch.is_grad_enabled() and self.checkpoint_segments
+        if segment is None:
+            segment = (
+                _CHECKPOINT_SEGMENT_SLICES if checkpoint else _STREAM_SEGMENT_SLICES
+            )
+        segment = max(step, -(-segment // step) * step)
+        F = self._F_step_real + 1j * self._F_step_imag
         # Fold the bandlimit into the propagator once, rather than once per
         # slice. Bitwise-exact only because kmask is binary (0.0/1.0, see
         # __init__), so the reassociation from (psi_k * F) * kmask to
         # psi_k * (F * kmask) is exact; a soft/apodised mask would not be.
         Fk = F * self.kmask
+        # A positive Ewald-sphere sign traverses the slices in reverse (the
+        # beam enters at the last slice): the segments are walked backwards
+        # and each chunk is flipped as it is consumed, never the volume.
+        reverse = self.ews_curvature_sign == "positive"
+        starts = list(range(0, nz, segment))
+        if reverse:
+            starts = starts[::-1]
+
+        def run(exitwave: torch.Tensor | None, start: int) -> torch.Tensor:
+            end = min(start + segment, nz)
+            V, absorption = slab(start, end)
+            # The transmission functions are independent, so they are
+            # evaluated `step` slices at a time and consumed via unbind; the
+            # chunks start at multiples of `step` from z = 0, as a whole
+            # volume's `split(step)` makes them, so the rounding of the
+            # fine-grid resampling (which depends on the chunk's size) is
+            # the whole-volume path's.
+            chunks: Sequence[torch.Tensor] = V.split(step, dim=1)
+            absorption_chunks = (
+                absorption.split(step, dim=1) if absorption is not None else None
+            )
+            if reverse:
+                chunks = chunks[::-1]
+                if absorption_chunks is not None:
+                    absorption_chunks = absorption_chunks[::-1]
+            for i in range(len(chunks)):
+                # .to() here rather than per slice keeps a volume that lives
+                # off the compute device streaming in bounded-size blocks.
+                chunk = chunks[i].to(self.device)
+                if absorption_chunks is not None:
+                    chunk = torch.complex(chunk, absorption_chunks[i].to(self.device))
+                if reverse:
+                    chunk = chunk.flip(1)
+                # Interpolate BEFORE the exponential: the nonlinearity is
+                # what puts content above the volume's Nyquist, and the fine
+                # grid is there to hold it. Linear in the (complex)
+                # potential, so it commutes with the amplitude-contrast
+                # factor.
+                chunk = _kernels.fine_grid_potential(chunk, self.oversample, self.alpha)
+                t_chunk = torch.exp(1j * self.sigma * self.pixel_size * chunk)
+                del chunk
+                if self.uniform_absorption:
+                    # A constant imaginary potential factorises out of the
+                    # exponential, so it is a scalar attenuation per slice
+                    # rather than a field: exp(i sigma dz (V + i c)) =
+                    # exp(i sigma dz V) exp(-sigma dz c).
+                    t_chunk = t_chunk * math.exp(
+                        -self.sigma * self.pixel_size * self.uniform_absorption
+                    )
+                for t in t_chunk.unbind(1):
+                    # unit incident wave on the first slice
+                    wv = t if exitwave is None else t * exitwave
+                    # propagate to the next slice; also applies the bandlimit
+                    exitwave = ifft2(fft2(wv) * Fk)
+                del t_chunk
+            assert exitwave is not None
+            return exitwave
 
         exitwave: torch.Tensor | None = None
-
-        # Iterate across z-planes of 3D potentials. The recursion is inherently
-        # sequential (each slice transmits the previous slice's wave), but the
-        # transmission functions themselves are independent, so they are
-        # evaluated a chunk at a time and consumed via unbind. This is purely a
-        # performance restructuring -- output and gradients are bitwise
-        # identical to the per-slice form. See _kernels._MULTISLICE_SLICE_CHUNK.
-        #
-        # A positive Ewald-sphere sign traverses the slices in reverse (the beam enters at the last slice). That is
-        # done by walking the chunks backwards and flipping each one as it is
-        # consumed, not by `torch.flip(V, dims=(1,))` up front: the whole-volume
-        # flip is a full copy of the padded volume (6 GB for three 512-pixel
-        # boxes), for a slice order the loop can produce for free.
-        chunk_size = _kernels._MULTISLICE_SLICE_CHUNK
-        chunks: Sequence[torch.Tensor] = V.split(chunk_size, dim=1)
-        absorption_chunks = (
-            absorption_potential.split(chunk_size, dim=1)
-            if absorption_potential is not None
-            else None
-        )
-        reverse = self.ews_curvature_sign == "positive"
-        if reverse:
-            chunks = chunks[::-1]
-            if absorption_chunks is not None:
-                absorption_chunks = absorption_chunks[::-1]
-        for i in track(
-            range(len(chunks)),
+        for start in track(
+            starts,
             description="Multislicing",
             transient=True,
             disable=not (self.progressbars),
         ):
-            # transmission functions for the whole chunk, in one kernel.
-            # .to() here rather than per slice keeps a volume that lives off
-            # the compute device streaming in bounded-size blocks.
-            chunk = chunks[i].to(self.device)
-            if absorption_chunks is not None:
-                chunk = torch.complex(chunk, absorption_chunks[i].to(self.device))
-            if reverse:
-                chunk = chunk.flip(1)
-            # Interpolate BEFORE the exponential: the nonlinearity is what
-            # puts content above the volume's Nyquist, and the fine grid is
-            # there to hold it. Linear in the (complex) potential, so it
-            # commutes with the amplitude-contrast factor.
-            chunk = _kernels.fine_grid_potential(chunk, self.oversample, self.alpha)
-            t_chunk = torch.exp(1j * self.sigma * self.pixel_size * chunk)
-            if self.uniform_absorption:
-                # A constant imaginary potential factorises out of the
-                # exponential, so it is a scalar attenuation per slice rather
-                # than a field: exp(i sigma dz (V + i c)) = exp(i sigma dz V)
-                # exp(-sigma dz c).
-                t_chunk = t_chunk * math.exp(
-                    -self.sigma * self.pixel_size * self.uniform_absorption
+            if checkpoint:
+                exitwave = _gradient_checkpoint(
+                    run, exitwave, start, use_reentrant=False, preserve_rng_state=False
                 )
-
-            for t in t_chunk.unbind(1):
-                # multiply with incident wave (unit incident wave on the first slice)
-                wv = t if exitwave is None else t * exitwave
-
-                # propagate wave to next slice, also applies Kirkland's 0.66 bandlimit
-                exitwave = ifft2(fft2(wv) * Fk)
+            else:
+                exitwave = run(exitwave, start)
         assert exitwave is not None, "V must have at least one z-slice"
-        return fourier_crop_xy(exitwave, V.shape[-1]) if self.crop else exitwave
+        return fourier_crop_xy(exitwave, nxy) if self.crop else exitwave
 
     @property
     def F_real(self) -> torch.Tensor:

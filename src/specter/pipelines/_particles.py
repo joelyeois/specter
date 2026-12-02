@@ -680,6 +680,40 @@ def _build_icemaker(
     return icemaker
 
 
+def _streams(config: ParticleStackConfig, run: _ParticleRun) -> bool:
+    """
+    Whether the run's specimens are built a segment at a time under
+    multislice (`Specimen._slabs`), which sizes its memory differently.
+
+    The config-level reading of `Specimen._slabs`' conditions: either a
+    damaged specimen in ice or among neighbours, posed exactly, with one dose
+    for every image (`Specimen._can_pose_fields`; the pipeline always has a
+    seed), or a bare specimen. An objective aperture under
+    ``inelastic_mfp`` filters the whole volume and keeps it whole.
+    """
+    if config.scattering_model != "multislice" or not Specimen.stream_multislice:
+        return False
+    if config.objective_aperture is not None and (
+        config.absorption_model == "inelastic_mfp"
+    ):
+        return False
+    ice = _ice_model(config) is not None
+    crowd = _crowd_min_distance(config.crowd_min_distance, run.max_diameter) is not None
+    damaged = _Microscope.from_config(config).damages_specimen
+    if not (ice or crowd or damaged):
+        return not (
+            config.absorption_model == "inelastic_mfp"
+            and config.inelastic_mfp_specimen is not None
+        )
+    dose = torch.as_tensor(run.exposure.dose).reshape(-1)
+    return (
+        damaged
+        and (ice or crowd)
+        and config.rotate_mode in (None, "exact")
+        and bool((dose == dose[0]).all())
+    )
+
+
 def _resolve_batchsize(
     config: ParticleStackConfig, run: _ParticleRun, devices: tuple[str, ...], n: int
 ) -> int:
@@ -693,6 +727,7 @@ def _resolve_batchsize(
     nz = compute_nz(config.n_pixels, config.ice_thickness, run.pixel_size)
     pad_nxy = padded_nxy(config.n_pixels, config.pad_fft)
     ice = _ice_model(config) is not None
+    streamed = _streams(config, run)
     sizing_device = min(devices, key=available_memory_bytes)
     batchsize = recommend_batchsize(
         config.n_pixels,
@@ -703,6 +738,7 @@ def _resolve_batchsize(
         oversample=config.oversample,
         ice=ice,
         rotate_mode=config.rotate_mode,
+        streamed=streamed,
     )
     peak_gib = (
         estimate_peak_bytes(
@@ -714,6 +750,7 @@ def _resolve_batchsize(
             ice,
             config.rotate_mode,
             sizing_device,
+            streamed,
         )
         / 1024**3
     )

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, cast
 
@@ -43,6 +44,7 @@ from ..potential import (
 from ..random_seed import derive_seeds
 from ..rotations import VolumeRotator, translate_coordinates
 from ..scattering import surface_slice_sum
+from ..scattering._batch import SlabSource
 from ..settings import Crowding, Ice, Optics, Propagation
 from . import _stages as stages
 from ._data import Exposure, Poses, settings_group
@@ -243,6 +245,14 @@ class Specimen:
     #: it changes only how the same volumes are computed, and False keeps the
     #: per-image path for comparison.
     pose_template_fields: ClassVar[bool] = True
+
+    #: Under multislice, build each segment of the volume just before the
+    #: beam reaches it and free it after (:meth:`_slabs`), so the posed
+    #: specimen, its absorption field, its free fraction and the padded ice
+    #: are never held over the full depth. The exit wave is the whole-volume
+    #: path's, bit for bit. A class switch for the same reason as
+    #: `pose_template_fields`; False keeps the whole-volume path.
+    stream_multislice: ClassVar[bool] = True
 
     @classmethod
     def from_atoms(
@@ -526,11 +536,20 @@ class Specimen:
             wave = scattering.from_slice_sum(spectrum, self.nz)
             del spectrum
         else:
-            V, v_ab = self._volume(
+            streamed = self._slabs(
                 poses, voltage, exposure, seed, objective_aperture, p
             )
-            wave = scattering(V, absorption_potential=v_ab)
-            del V, v_ab
+            if streamed is not None:
+                slab, cap = streamed
+                with cap():
+                    wave = scattering.multislice_stream(slab, self.nz, pad_nxy)
+                del slab
+            else:
+                V, v_ab = self._volume(
+                    poses, voltage, exposure, seed, objective_aperture, p
+                )
+                wave = scattering(V, absorption_potential=v_ab)
+                del V, v_ab
         linear = p.scattering_model == "ctf"
         has_depth = p.scattering_model not in ("projection", "ctf")
         return ExitWave(
@@ -737,6 +756,243 @@ class Specimen:
                         V, self.voxel_size, objective_aperture, voltage
                     )
         return V, v_ab
+
+    def _slabs(
+        self,
+        poses: Poses,
+        voltage: float,
+        exposure: Exposure | None,
+        seed: int | None,
+        objective_aperture: float | None,
+        p: Propagation,
+    ) -> tuple[SlabSource, Callable[[], contextlib.AbstractContextManager[Any]]] | None:
+        """
+        The volume :meth:`_volume` builds, as a source of z-slabs, or None.
+
+        For :meth:`Scattering.multislice_stream
+        <specter.scattering.Scattering.multislice_stream>`: each slab is
+        built from what the full depth needs only once (the posed template's
+        fields in the template's own box, each image's crowd placements and
+        its ice canvas), so the padded volume, its absorption field and its
+        free fraction exist one slab at a time. Two of :meth:`_volume`'s
+        paths are built this way: :meth:`_posed_fields` and its ice, and a
+        bare specimen (nothing but the posed template, as a reconstruction
+        scatters it, with gradients). Every voxel is computed by the same
+        operations as there, so the exit wave is the same bit for bit. The
+        per-image filters of the other paths (the dose envelope, the
+        occupancy blur, an objective aperture) act across the full depth,
+        and those paths return None.
+
+        Returns
+        -------
+        tuple or None
+            ``slab(start, end) -> (V, V_absorption or None)``, and a factory
+            of the CPU thread cap the propagation runs under, since the slabs'
+            crowd stamping happens inside it.
+        """
+        if not self.stream_multislice or p.scattering_model != "multislice":
+            return None
+        if p.rotate_mode == "surface":
+            return None
+        stages.check_objective_aperture(p, objective_aperture)
+        if (self.damaged or self._filters_solvent) and exposure is None:
+            raise ValueError("damage() and Ice(motion_variance=...) need an exposure")
+        if self.absorbs and objective_aperture is not None:
+            return None
+        rates = (
+            stages.resolve_removal_mfps(p, Optics(), voltage) if self.absorbs else None
+        )
+        n = len(poses)
+        doses = None if exposure is None else exposure.doses(n)
+        template, device = self.potential, self.potential.device
+        nz_t, ny_t, nx_t = template.shape
+        rotator = VolumeRotator(
+            nz_t, ny_t, nx_t, origin="relion", mode=cast(RotateMode, p.rotate_mode)
+        ).to(device)
+        pads = p.pads(False)
+        if self._can_pose_fields(p, seed, exposure, doses):
+            assert exposure is not None and doses is not None
+            small_ops = self.crowding is not None or self.icemaker is not None
+            cap = (
+                limited_cpu_threads
+                if template.is_cuda and small_ops
+                else contextlib.nullcontext
+            )
+            with cap():
+                slab = self._posed_slabs(
+                    poses, p, rotator, rates, exposure, doses, voltage, seed
+                )
+            return slab, cap
+        bare = (
+            self.crowding is None
+            and self.icemaker is None
+            and not self.damaged
+            and (rates is None or rates.inelastic_specimen is None)
+        )
+        if not bare:
+            return None
+        if self.atoms is None:
+            R = roma.unitquat_to_rotmat(poses.quaternions.to(device))
+            T = rotations.translations_angstrom_to_torch(
+                poses.shifts.to(device), self.nxy, self.voxel_size
+            )
+            X = rotator(template, rotations.build_affine_matrix(R, T))
+        else:
+            X = self._render_atoms(poses, device)
+
+        def bare_slab(start: int, end: int) -> tuple[torch.Tensor, None]:
+            return self._padded_rows(X, start, end, pads), None
+
+        return bare_slab, contextlib.nullcontext
+
+    def _padded_rows(
+        self, X: torch.Tensor, start: int, end: int, pad_fft: bool
+    ) -> torch.Tensor:
+        """
+        Slices ``start`` to ``end`` of :func:`~specter.arrays.pad_volume`'s
+        canvas for the posed box `X`, ``(B, end - start, Y, X)``.
+
+        The same zeros and copies `pad_volume` makes, through ``F.pad`` so
+        that gradients reach `X`.
+        """
+        thickness = None if self.ice is None else self.ice.thickness
+        front = (self.nz - self.nxy) // 2 if thickness is not None else 0
+        off = self.nxy // 2 if pad_fft else 0
+        lo, hi = max(start, front), min(end, front + X.shape[1])
+        if lo >= hi:
+            size = self.pad_nxy(pad_fft)
+            return X.new_zeros(X.shape[0], end - start, size, size)
+        return torch.nn.functional.pad(
+            X[:, lo - front : hi - front],
+            (off, off, off, off, lo - start, end - hi),
+        )
+
+    def _posed_slabs(
+        self,
+        poses: Poses,
+        p: Propagation,
+        rotator: VolumeRotator,
+        rates: stages.RemovalMFPs | None,
+        exposure: Exposure,
+        doses: torch.Tensor,
+        voltage: float,
+        seed: int | None,
+    ) -> SlabSource:
+        """
+        :meth:`_posed_fields` followed by the ice, a slab at a time.
+
+        The template's fields are posed in the template's box and each
+        image's crowd placements drawn, field by field in
+        :meth:`_posed_fields`'s order and from the same seeds; each image's
+        ice is drawn and exposure-filtered whole (:func:`stages.draw_exposed_ice
+        <specter.imaging._stages.draw_exposed_ice>`). A slab then pads its
+        rows of each posed field, stamps the copies' rows into them
+        (:meth:`CrowdWithDuplicates.stamp_rows
+        <specter.crowding.CrowdWithDuplicates.stamp_rows>`) and blends in its
+        rows of ice, all elementwise from there.
+        """
+        device = self.potential.device
+        pre = exposure.pre_exposure
+        pre_f = 0.0 if pre is None else float(torch.as_tensor(pre).reshape(-1)[0])
+        absorbs = rates is not None and rates.inelastic_specimen is not None
+        full = template_occupancy_reference(
+            self.potential, self.voxel_size, self.molecular_mass
+        )
+        damaged, occupancy, damaged_occupancy = self._template_fields(
+            exposure,
+            float(doses[0]),
+            pre_f,
+            voltage,
+            float(torch.full((1,), full).reshape(-1)[0]),
+            need_occupancy=absorbs,
+            need_free=self.icemaker is not None,
+        )
+        R = roma.unitquat_to_rotmat(poses.quaternions.to(device))
+        T = rotations.translations_angstrom_to_torch(
+            poses.shifts.to(device), self.nxy, self.voxel_size
+        )
+        affine = rotations.build_affine_matrix(R, T)
+        pads = p.pads(False)
+        n = len(poses)
+        crowd_seeds = (
+            None
+            if self.crowding is None
+            else derive_seeds(seed, poses.ids, stages.SEED_STAGE_CROWD)
+        )
+        Posed = tuple[torch.Tensor, CrowdWithDuplicates | None, list[Any]]
+
+        def pose(crop: torch.Tensor) -> Posed:
+            field = self._uncropped(crop)
+            X = rotator(field, affine)
+            del field
+            crowd = self._build_crowd(pads, template=crop)
+            placed = (
+                [] if crowd is None else stages.crowd_placements(crowd, crowd_seeds, n)
+            )
+            return X, crowd, placed
+
+        with torch.no_grad():
+            occ = None if not absorbs else pose(cast(torch.Tensor, occupancy))
+            fre = None if damaged_occupancy is None else pose(damaged_occupancy)
+            dam = pose(damaged)
+            ices = None
+            if self.icemaker is not None:
+                assert self.ice is not None
+                ices = stages.draw_exposed_ice(
+                    self.icemaker,
+                    pixel_size=self.voxel_size,
+                    nxy=self.nxy,
+                    nz=self.nz,
+                    relax_steps=self.ice.relax_steps,
+                    seeds=derive_seeds(seed, poses.ids, stages.SEED_STAGE_ICE),
+                    n=n,
+                    device=device,
+                    exposure_filter=self._solvent_exposure_filter(exposure, doses),
+                )
+
+        def build(posed: Posed, start: int, end: int) -> torch.Tensor:
+            X, crowd, placed = posed
+            out = self._padded_rows(X, start, end, pads)
+            if crowd is not None:
+                for i in range(len(out)):
+                    crowd.stamp_rows(out[i], start, placed[i])
+            return out
+
+        def slab(start: int, end: int) -> tuple[torch.Tensor, torch.Tensor | None]:
+            with torch.no_grad():
+                v_ab = None
+                if occ is not None:
+                    assert rates is not None
+                    v_ab = stages.mfp_absorption_from_occupancy(
+                        build(occ, start, end).clamp_(0.0, 1.0),
+                        rates,
+                        has_solvent=self.icemaker is not None,
+                    )
+                free = None
+                if fre is not None:
+                    free = (
+                        build(fre, start, end)
+                        .neg_()
+                        .add_(1.0)
+                        .clamp_(0.0, 1.0)
+                        .to(torch.float16)
+                    )
+                V = build(dam, start, end)
+                if ices is not None:
+                    assert free is not None
+                    stages.solvate_slab(
+                        V,
+                        ices,
+                        start,
+                        pixel_size=self.voxel_size,
+                        nxy=self.nxy,
+                        pad=self.nxy // 2 if pads else 0,
+                        free=free,
+                    )
+                del free
+            return V, v_ab
+
+        return slab
 
     def _can_pose_fields(
         self,

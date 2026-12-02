@@ -480,6 +480,130 @@ def crowd_into(
             crowd.packing_seed = packing_seed
 
 
+def crowd_placements(
+    crowd: CrowdWithDuplicates, seeds: list[int] | None, n: int
+) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None]:
+    """
+    Each item's crowd placements (:meth:`CrowdWithDuplicates.placements`).
+
+    Drawn as :func:`crowd_into` draws them, item by item under the same seeds,
+    so :meth:`CrowdWithDuplicates.stamp_rows` with these stamps the copies
+    :func:`crowd_into` would.
+
+    Parameters
+    ----------
+    crowd : CrowdWithDuplicates
+        The crowding stage.
+    seeds : list of int or None
+        One seed per item, or None for the global RNG.
+    n : int
+        Number of items.
+
+    Returns
+    -------
+    list
+        One placement (or None, for no copies) per item.
+    """
+    placed: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None] = []
+    with torch.no_grad(), limited_cpu_threads():
+        if seeds is None:
+            return [crowd.placements() for _ in range(n)]
+        packing_seed = crowd.packing_seed
+        try:
+            for item_seed in seeds:
+                crowd.packing_seed = packer_seed(item_seed, packing_seed)
+                with seeded_rng(item_seed):
+                    placed.append(crowd.placements())
+        finally:
+            crowd.packing_seed = packing_seed
+    return placed
+
+
+def draw_exposed_ice(
+    icemaker: IceBank | RandomIcemaker,
+    *,
+    pixel_size: float,
+    nxy: int,
+    nz: int,
+    relax_steps: int,
+    seeds: list[int] | None,
+    n: int,
+    device: torch.device,
+    exposure_filter: Callable[[torch.Tensor], None] | None = None,
+) -> list[torch.Tensor]:
+    """
+    Each item's unweighted ice canvas, ``(1, nz, nxy, nxy)``, as :func:`solvate` draws it.
+
+    Drawn and exposure-filtered whole, since the ice library's tiling and the
+    filter act across the full depth; :func:`solvate_slab` then blends a
+    z-range of it at a time.
+    """
+    ices = []
+    for b in range(n):
+        ice = draw_ice(
+            icemaker,
+            nxy,
+            nz,
+            pixel_size,
+            relax_steps,
+            None if seeds is None else seeds[b],
+        ).to(device)
+        if exposure_filter is not None:
+            exposure_filter(ice)
+        ices.append(ice)
+    return ices
+
+
+def solvate_slab(
+    V: torch.Tensor,
+    ices: list[torch.Tensor],
+    start: int,
+    *,
+    pixel_size: float,
+    nxy: int,
+    pad: int,
+    free: torch.Tensor,
+) -> torch.Tensor:
+    """
+    :func:`solvate` for slices ``start`` to ``start + V.shape[1]`` of a volume.
+
+    `V` and `free` hold only those slices. The free fraction is given, so the
+    blend is elementwise and each voxel receives what :func:`solvate` gives
+    it.
+
+    Parameters
+    ----------
+    V : torch.Tensor
+        ``(B, Z, Y, X)`` slab, modified in place.
+    ices : list of torch.Tensor
+        :func:`draw_exposed_ice`'s canvases, one per item.
+    start : int
+        The slab's first slice.
+    pixel_size, nxy, pad
+        As for :func:`solvate`.
+    free : torch.Tensor
+        The slab's free fraction, ``(B, Z, Y, X)``.
+
+    Returns
+    -------
+    torch.Tensor
+        `V`.
+    """
+    ridx = reflect_index(nxy, pad, V.device) if pad else None
+    end = start + V.shape[1]
+    for b, ice in enumerate(ices):
+        slab = ice[:, start:end]
+        if ridx is not None:
+            slab = slab.index_select(-2, ridx).index_select(-1, ridx)
+        else:
+            slab = slab.clone()
+        IceSlabBlender(pixel_size).add(
+            V[b : b + 1], slab, 0, end - start, free=free[b : b + 1]
+        )
+        del slab
+    return V
+
+
 def free_fraction(
     V: torch.Tensor, pixel_size: float, full: torch.Tensor
 ) -> torch.Tensor:

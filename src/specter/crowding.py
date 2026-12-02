@@ -16,6 +16,7 @@ import roma
 import torch
 
 from .arrays import insert_particles_into_micrograph
+from .arrays._padding import clip_insert_bounds
 from .coords import poisson_disk_neighbors, poisson_disk_neighbors_3d
 from .progress import track
 
@@ -852,6 +853,94 @@ class CrowdWithDuplicates(DeviceModule):
             self._rotation_template_cache = cached
         return cached[1]
 
+    def placements(
+        self,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        """
+        Draw the duplicates' positions and orientations, as :meth:`forward` does.
+
+        Returns
+        -------
+        tuple of torch.Tensor, or None
+            The template the copies are rotated from
+            (:meth:`_rotation_template`), their affines with the sub-voxel
+            part of each position folded in, ``(N, 3, 4)``, and their
+            positions rounded to whole voxels, ``(N, 3)`` in Angstrom (see
+            :func:`~specter.rotations.fold_subvoxel_offsets`); None when no
+            position was drawn.
+        """
+        self.generate_coordinates()
+        self.generate_affine_matrices()
+        if len(self.coords) == 0:
+            return None
+        # Each duplicate is stamped at a whole voxel and the sub-voxel rest of
+        # its position rides on the rotation's own resample. Folded once for
+        # all N, so the chunk loop gains no per-chunk host transfer.
+        template = self._rotation_template()
+        theta, whole = fold_subvoxel_offsets(
+            self.theta.to(template.device), self.coords, self.dx, template.shape
+        )
+        return template, theta, whole
+
+    def stamp_rows(
+        self,
+        into: torch.Tensor,
+        z_start: int,
+        placed: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None,
+    ) -> torch.Tensor:
+        """
+        Add the duplicates' share of slices ``z_start`` onwards to `into`.
+
+        `into` holds slices ``z_start`` to ``z_start + len(into)`` of the
+        ``(nz_out, nxy_out, nxy_out)`` canvas :meth:`forward` stamps; each
+        copy is rotated over the rows that land there only. Every voxel
+        receives the values and additions :meth:`forward` gives it, in the
+        same order, so the slabs of a canvas stamped this way make up the
+        canvas :meth:`forward` returns, bit for bit.
+
+        Parameters
+        ----------
+        into : torch.Tensor
+            ``(Z, nxy_out, nxy_out)`` slab, modified in place.
+        z_start : int
+            Its first slice in the canvas.
+        placed : tuple or None
+            :meth:`placements`.
+
+        Returns
+        -------
+        torch.Tensor
+            `into`.
+        """
+        if placed is None:
+            return into
+        template, theta, whole = placed
+        canvas = (self.nz_out, self.nxy_out, self.nxy_out)
+        z_end = z_start + into.shape[0]
+        # As insert_particles_into_micrograph places them.
+        centres = (whole.to(template.device) / self.dx).round().long().cpu().tolist()
+        for i, (px, py, pz) in enumerate(centres):
+            bounds = clip_insert_bounds(
+                (canvas[0] // 2 + pz, canvas[1] // 2 + py, canvas[2] // 2 + px),
+                tuple(template.shape),
+                canvas,
+            )
+            if bounds is None:
+                continue
+            dst, src = bounds
+            lo, hi = max(dst[0].start, z_start), min(dst[0].stop, z_end)
+            if lo >= hi:
+                continue
+            rows = slice(
+                src[0].start + lo - dst[0].start, src[0].start + hi - dst[0].start
+            )
+            copy = rotations.rotate_volume(
+                template, theta[i : i + 1], padding_mode="zeros", z_rows=rows
+            )[0]
+            into[lo - z_start : hi - z_start, dst[1], dst[2]] += copy[:, src[1], src[2]]
+            del copy
+        return into
+
     def forward(self, into: torch.Tensor | None = None) -> torch.Tensor:
         """
         Full pipeline: generate coordinates, random rotations, rotate volumes,
@@ -875,9 +964,8 @@ class CrowdWithDuplicates(DeviceModule):
             nxy_out) -- ``into`` itself when given. All-zeros (or ``into``
             unchanged) if no candidate positions were generated.
         """
-        self.generate_coordinates()
-        self.generate_affine_matrices()
-        if len(self.coords) == 0:
+        placed = self.placements()
+        if placed is None:
             if into is not None:
                 return into
             return torch.zeros(
@@ -899,13 +987,7 @@ class CrowdWithDuplicates(DeviceModule):
             micrograph = torch.zeros(
                 self.nz_out, self.nxy_out, self.nxy_out, device=accumulator_device
             )
-        # Each duplicate is stamped at a whole voxel and the sub-voxel rest of
-        # its position rides on the rotation's own resample. Folded once for
-        # all N, so the chunk loop gains no per-chunk host transfer.
-        template = self._rotation_template()
-        theta, whole = fold_subvoxel_offsets(
-            self.theta.to(template.device), self.coords, self.dx, template.shape
-        )
+        template, theta, whole = placed
         for start in track(
             range(0, self.N, self.chunk_size),
             description="Rotating duplicates and insert into micrograph",

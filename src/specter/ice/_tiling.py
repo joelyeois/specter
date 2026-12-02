@@ -26,9 +26,12 @@ if TYPE_CHECKING:
 
 
 #: Molecules splatted per call when a canvas is built a slab at a time (here
-#: and in `_blend_ice_slabwise`); bounds the splat's transient index set to
-#: ~130 MB.
-_SLAB_SPLAT_ATOMS = 2**22
+#: and in `_blend_ice_slabwise`). Bounds the splat's transient index set and
+#: the sort behind its deterministic accumulation: 0.75 GB at 2**20, where
+#: 2**22 held 3 GB beside a 1.7 GB canvas (a 1250 A column at 512 px). The
+#: canvas is the same bit for bit at either size (``index_put_`` accumulates
+#: in index order across calls as within one), and no slower.
+_SLAB_SPLAT_ATOMS = 2**20
 
 
 class _IceTiling:

@@ -117,6 +117,25 @@ _TEMPLATE_COPIES = 4.0
 #: Everything that scales with neither: CUDA context, model buffers, k-grids.
 _FIXED_OVERHEAD_BYTES = 350_000_000
 
+#: The streamed path (:meth:`specter.imaging.Specimen._slabs`): what a
+#: particle holds across the whole multislice pass is its three posed fields
+#: in the template's box (`_STREAMED_TEMPLATE_COPIES_PER_PARTICLE` unpadded
+#: template volumes), its unpadded ice column, and the slabs of the segment
+#: being built (`_STREAMED_SLAB_COPIES` padded slabs of
+#: `_STREAMED_SLAB_SLICES` slices). The ice draw's working set (the deltas
+#: canvas, the exposure filter's transform and the splat) is paid once, as
+#: `_STREAMED_ICE_COLUMN_COPIES` columns plus `_STREAMED_SPLAT_BYTES`.
+#: Measured on an L40 (dev/perf: 8b0x at 0.731 A, crowded, damaged,
+#: inelastic absorption, 128-512 px, box-deep to 1250 A of ice, batch 1 and
+#: 4): the model is 0.93-2.3x the measured peak, high everywhere but one
+#: point (384 px in 1250 A of ice, at 0.93), most at small boxes, which the
+#: saturation bound decides anyway.
+_STREAMED_TEMPLATE_COPIES_PER_PARTICLE = 3.0
+_STREAMED_SLAB_COPIES = 5.0
+_STREAMED_SLAB_SLICES = 64
+_STREAMED_ICE_COLUMN_COPIES = 3.0
+_STREAMED_SPLAT_BYTES = 800_000_000
+
 #: float32 -- the dtype the potential/ice volumes are built in.
 _BYTES_PER_ELEMENT = 4
 
@@ -178,6 +197,7 @@ def estimate_peak_bytes(
     ice: bool = True,
     rotate_mode: PoseMode | None = "real",
     device: str | torch.device | None = None,
+    streamed: bool = False,
 ) -> int:
     """
     Estimate peak memory for one forward pass of the particle pipeline.
@@ -212,6 +232,11 @@ def estimate_peak_bytes(
         The device the forward runs on, whose memory sets the exact
         rotation's upsampling factor and so its plan's size. Default: the
         current CUDA device when there is one, else the CPU.
+    streamed : bool, optional
+        Whether the volume is built a segment at a time as the beam reaches
+        it (:meth:`specter.imaging.Specimen._slabs`), so that no padded
+        canvas of the full depth exists; see `_STREAMED_SLAB_COPIES` for the
+        model. Default False.
 
     Returns
     -------
@@ -239,6 +264,32 @@ def estimate_peak_bytes(
         from .rotations._exact import plan_bytes
 
         plan = plan_bytes((nxy, nxy, nxy), device)
+    if streamed:
+        column = nz * nxy**2 * _BYTES_PER_ELEMENT if ice else 0
+        slab = _STREAMED_SLAB_SLICES * pad_nxy**2 * _BYTES_PER_ELEMENT
+        chunk = (
+            _FINE_GRID_COMPLEX_COPIES
+            * _MULTISLICE_SLICE_CHUNK
+            * (oversample * pad_nxy) ** 2
+            * 2
+            * _BYTES_PER_ELEMENT
+        )
+        per_particle = (
+            _STREAMED_TEMPLATE_COPIES_PER_PARTICLE * template_volume
+            + column
+            + _STREAMED_SLAB_COPIES * slab
+            + chunk
+        )
+        once = (
+            _STREAMED_ICE_COLUMN_COPIES * column + _STREAMED_SPLAT_BYTES if ice else 0
+        )
+        return int(
+            plan
+            + batchsize * per_particle
+            + once
+            + _TEMPLATE_COPIES * template_volume
+            + _FIXED_OVERHEAD_BYTES
+        )
     return int(
         plan
         + _PADDED_COPIES_PER_PARTICLE * batchsize * padded_volume
@@ -291,6 +342,7 @@ def recommend_batchsize(
     oversample: int = 1,
     ice: bool = True,
     rotate_mode: PoseMode | None = "real",
+    streamed: bool = False,
 ) -> int:
     """
     Largest batch size worth running on `device`, given the free memory there.
@@ -326,7 +378,7 @@ def recommend_batchsize(
         *smallest*-free device: every rank builds the same-sized batch.
     n_particles : int, optional
         Total particles in the run. A batch never needs to exceed this.
-    oversample, ice, rotate_mode
+    oversample, ice, rotate_mode, streamed
         As in :func:`estimate_peak_bytes`.
 
     Returns
@@ -344,7 +396,7 @@ def recommend_batchsize(
     )
     budget = free_bytes * fraction
 
-    args = (nxy, nz, pad_nxy, oversample, ice, rotate_mode, device)
+    args = (nxy, nz, pad_nxy, oversample, ice, rotate_mode, device, streamed)
     overhead = estimate_peak_bytes(0, *args)
     per_particle = estimate_peak_bytes(1, *args) - overhead
     batchsize = int(math.floor((budget - overhead) / per_particle))

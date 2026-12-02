@@ -429,12 +429,6 @@ class Sample:
                 "exposure. Draw another."
             )
         device = torch.device(device) if device is not None else self.volume.device
-        sample = self.placed(device)
-        if self.series is not None:
-            if exposure is None or dose is None:
-                raise ValueError("a damaged sample needs the exposure it is imaged at")
-            self.series.render(sample.volume, exposure, dose, 0.0, voltage)
-        nxy, nz = self.nxy, self.nz
         # Opposite edges of a profile that varies across the field differ,
         # and the unpadded FFT joins them: a 200-800 A wedge was 16% off
         # within 200 px of its edges without padding, 0.6% with it.
@@ -442,6 +436,24 @@ class Sample:
             self.profile is not None
             and (self.profile.mode != "flat" or self.profile.tilt != 0.0)
         )
+        # A host volume is propagated from the host, a slice at a time, when
+        # nothing has to act on it whole on the device: copying it there first
+        # moves the same bytes once instead of per slice, so it buys no time
+        # (2048 px, 500 A of ice: 19.6 s either way) and holds the whole volume
+        # on the device (31 GiB at 4096 px). A damage series renders into the
+        # volume, and padding would copy it four times over on the host.
+        streams = (
+            self.series is None
+            and not pad_fft
+            and self.volume.device.type == "cpu"
+            and device.type != "cpu"
+        )
+        sample = self if streams else self.placed(device)
+        if self.series is not None:
+            if exposure is None or dose is None:
+                raise ValueError("a damaged sample needs the exposure it is imaged at")
+            self.series.render(sample.volume, exposure, dose, 0.0, voltage)
+        nxy, nz = self.nxy, self.nz
         pad_nxy = padded_nxy(nxy, pad_fft)
         # Every view of one sample sees the same specimen, so it is propagated
         # once and the wave shared between the images.

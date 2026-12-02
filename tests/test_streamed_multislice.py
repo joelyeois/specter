@@ -232,3 +232,21 @@ def test_slice_thickness_rounds_to_voxels_and_is_multislice_only() -> None:
         Propagation(scattering_model="rytov", slice_thickness=2.0)
     with pytest.raises(ValueError, match="positive"):
         Propagation(slice_thickness=0.0)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_a_host_sample_streams_the_device_resident_wave() -> None:
+    """A micrograph volume left on the host is propagated a slice at a time
+    from there; the wave is the one the device-resident volume gives."""
+    from specter.imaging import Sample
+
+    g = torch.Generator().manual_seed(0)
+    volume = torch.rand(1, 40, 64, 64, generator=g) * 2.0
+    absorption = torch.rand(1, 40, 64, 64, generator=g) * 0.1
+    host = Sample(volume, 1.0, absorption=absorption)
+    device = Sample(volume.cuda(), 1.0, absorption=absorption.cuda())
+    kwargs = dict(voltage=VOLTAGE, device="cuda", oversample=2)
+    streamed = host.scatter(**kwargs).array
+    resident = device.scatter(**kwargs).array
+    assert host.volume.device.type == "cpu"
+    assert torch.equal(streamed, resident)

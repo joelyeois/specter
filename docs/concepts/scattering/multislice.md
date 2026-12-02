@@ -29,8 +29,9 @@ transmission through that slice is
 t_i = \exp\!\big(i\,\sigma\,\Delta z\, V_i\big)
 \]
 
-where \(\Delta z\) is the slice thickness (`Scattering` assumes
-\(\Delta z = \) `pixel_size`, i.e. a cubic voxel) and \(\sigma\) is the
+where \(\Delta z\) is the slice thickness (one voxel of a cubic grid
+unless `slice_thickness` is set; see
+[Slice thickness](#slice-thickness-slice_thickness)) and \(\sigma\) is the
 [interaction parameter](index.md#two-numbers-set-the-whole-propagation-problem).
 The wave is then Fresnel-propagated one slice forward before the next
 transmission:
@@ -142,6 +143,39 @@ cost of one fine-grid exponential per image rather than per slice. `firstborn`
 and `ctf` are linear throughout and need nothing; `kinematic` exponentiates
 each slice separately and its harmonics are hundreds of times smaller, so it
 is left on the volume grid.
+
+## Slice thickness: `slice_thickness`
+
+By default each slice is one voxel thick, so \(\Delta z\) equals the voxel size and the
+recursion takes one step per Z-voxel. `Propagation(slice_thickness=...)` (the
+`slice_thickness` setting of `specter simulate particles`) takes thicker steps instead. The
+thickness, in Å, is rounded to a whole number \(m\) of voxels; each group of \(m\) adjacent
+voxel slices is replaced by its projected potential,
+
+\[
+t_j = \exp\!\Big(i\,\sigma\,\Delta z_0 \sum_{i \in \text{group } j} V_i\Big),
+\]
+
+with \(\Delta z_0\) the voxel size, and the wave is propagated by the group's full depth
+\(m\,\Delta z_0\) after it. This is the slice construction of Kirkland (2010, Ch. 6), in which a
+slice is a projection of the potential over its thickness. The last group of a volume whose
+depth is not a multiple of \(m\) is thinner and is propagated by its own depth, and a uniform
+absorption potential attenuates each slice in proportion to its depth, so the total
+propagation distance and the total absorption are those of the voxel-thick recursion. The
+setting applies to `Scattering`, which propagates particle stacks; `IterativeScattering`
+(micrographs and tilt series) keeps one voxel per slice.
+
+A thicker slice neglects the propagation inside the slice, so the image moves away from the
+voxel-thick result. Measured on noise-free particle images (contrast transfer, detector
+response and coincidence loss included) of the 70S ribosome at 0.731 Å per voxel in 1250 Å of
+ice, and of the shipped 256-pixel particle at 1 Å per voxel, the RMS change grows about
+linearly with the slice thickness, by 0.2–0.35% of the image's standard deviation per Å:
+0.35% at 1.5 Å and 0.72% at 2.2 Å in the thick-ice case, 0.44% at 2 Å in the thin one. The
+radially averaged power spectrum stays within 0.2% of the voxel-thick spectrum in every shell
+to 0.9 of Nyquist at slices up to 3 Å, and the 3.7 Å ice ring changes by less than 0.05%. The
+recursion takes \(m\) times fewer steps; in 1250 Å of ice, where the recursion dominates the
+run, 2.2 Å slices make the forward model 1.7 times faster. In thin ice the other stages
+dominate and the gain is small.
 
 ## Ewald sphere curvature and the traversal order
 

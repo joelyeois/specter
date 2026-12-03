@@ -992,3 +992,38 @@ def test_run_tilt_series_images_a_widened_tomogram_at_its_field_of_view(
     assert shape == specter.tilt.volume_shape_for_tilt((24, 48, 48), 30.0, "x")
     with mrcfile.open(tmp_path / "tilt_series.mrcs", header_only=True) as mrc:
         assert (int(mrc.header.ny), int(mrc.header.nx)) == (48, 48)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_a_gpu_tilt_series_blends_its_ice_on_the_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    The tilt series hands the series an ice library on the compute device,
+    so its host volume is blended slab by slab there. Resolved on the host,
+    the library ran the whole canvas on the CPU: 521 of the 784 s of a
+    61-tilt series at 5 A.
+    """
+    from specter.ice import _blend
+
+    calls: list[int] = []
+    slabwise = _blend._blend_ice_slabwise
+    monkeypatch.setattr(
+        _blend,
+        "_blend_ice_slabwise",
+        lambda *a, **k: calls.append(1) or slabwise(*a, **k),
+    )
+    volume_path = tmp_path / "volume.pt"
+    torch.save(torch.rand(8, 24, 24) * 0.01, volume_path)
+    config = TiltSeriesConfig(
+        volume_path=str(volume_path),
+        voxel_size=4.0,
+        n_tilts=2,
+        ice_model="gd",
+        noise_model="none",
+        device="cuda",
+        output_dir=str(tmp_path / "out"),
+        filename="ts",
+    )
+    run_tilt_series(config)
+    assert calls

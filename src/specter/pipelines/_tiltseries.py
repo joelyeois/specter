@@ -25,6 +25,7 @@ from specter.config import (
     validate_config,
 )
 from specter.config import parse_scalar_or_range
+from specter.ice import resolve_icemaker
 from specter.imaging import CTF, Exposure, Poses, RigidBodies, Sample, TiltSeries
 from specter.imaging._stages import SEED_STAGE_SPECIMEN, read_dose_weights
 from specter.random_seed import derive_seed
@@ -252,6 +253,22 @@ def run_tilt_series(
     ice = bundle_from_config(
         Ice, config, prefix="ice_", parameterization=config.bulk_scattering_factors
     )
+    # The ice library on the compute device, as the micrograph pipeline
+    # builds it: with the volume on the host, `blend_ice_into_volume` then
+    # tiles, splats, convolves and blends the ice on the device a z-slab at
+    # a time. Resolved on the host it ran all of that on the CPU over the
+    # whole canvas: 521 of the 784 s of a 61-tilt series at 5 A (300 x 1200 x
+    # 1200), at 84 GiB of host memory.
+    icemaker = resolve_icemaker(
+        ice.model,
+        dx,
+        nxy=(int(volume.shape[-2]), int(volume.shape[-1])),
+        nz=int(volume.shape[-3]),
+        ice_cache_dir=ice.cache_dir,
+        parameterization=ice.parameterization,
+    )
+    if icemaker is not None and torch.device(device_target).type != "cpu":
+        icemaker = icemaker.to(device_target)
     microscope = _Microscope.from_config(config)
     weights, weights_max_frequency = read_dose_weights(microscope.camera)
     exposure = Exposure.tilt_series(
@@ -271,6 +288,7 @@ def run_tilt_series(
         voltage=config.voltage,
         micrograph_size=micrograph_size,
         ice=ice,
+        icemaker=icemaker,
         damaged=microscope.damages_specimen,
         tilt=tilt,
         deformation=deformation,

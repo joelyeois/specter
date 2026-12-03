@@ -657,6 +657,7 @@ def _blend_ice_slabwise(
     slab_voxels: int = 2**27,
     absorption: AbsorptionTarget | None = None,
     ice_filter: Callable[[torch.Tensor], None] | None = None,
+    slab_molecules: int = 2**26,
 ) -> torch.Tensor:
     """
     :func:`blend_ice_into_volume` for one host-resident volume, slab by slab
@@ -684,6 +685,9 @@ def _blend_ice_slabwise(
     slab_voxels : int, optional
         Voxels per slab core; the working canvases are a few times this.
         Default ``2**27`` (0.5 GB of float32).
+    slab_molecules : int, optional
+        Molecules per slab core, the other bound on a slab: its coordinates
+        are moved to the device whole. Default ``2**26`` (0.8 GB).
     absorption, ice_filter
         As for :func:`blend_ice_into_volume`. A filter needs the whole ice
         canvas at once, which this path otherwise never holds: the ice slabs
@@ -706,7 +710,6 @@ def _blend_ice_slabwise(
         dx, full_potential=full_potential, sigma_angstrom=sigma_angstrom
     )
     halo = max(kr, blender.halo) + 1
-    chunk = max(1, min(slab_voxels // (ny * n), nz))
 
     # Every molecule of the canvas, bucketed by slab and parked on the host:
     # a micrograph canvas holds ~3e8 of them (3 GB of float32), and a slab
@@ -717,6 +720,12 @@ def _blend_ice_slabwise(
     pos = bank.big_ice_positions(
         (ny, n), dx, nz, relax_steps=relax_steps, device=device, to_host=True
     )
+    # A slab is bounded by its molecules as well as its voxels: a voxel holds
+    # 0.03 waters at 1 A but 4 at 5 A, where a 6000 x 6000 x 1500 A
+    # tomogram's 1.8e9 molecules put 7 GB of coordinates in a slab of 2**27
+    # voxels. At 1 A the voxel bound is the smaller.
+    per_slice = max(1.0, len(pos) / nz)
+    chunk = max(1, min(slab_voxels // (ny * n), nz, int(slab_molecules / per_slice)))
     zv = pos[:, 2] / dx + nz // 2  # voxel z index, as the splat computes it
     n_buckets = -(-nz // chunk)
     key = (zv / chunk).floor().clamp_(0, n_buckets - 1).to(torch.int16).numpy()

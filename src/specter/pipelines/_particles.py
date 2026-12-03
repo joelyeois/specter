@@ -685,10 +685,11 @@ def _streams(config: ParticleStackConfig, run: _ParticleRun) -> bool:
     Whether the run's specimens are built a segment at a time under
     multislice (`Specimen._slabs`), which sizes its memory differently.
 
-    The config-level reading of `Specimen._slabs`' conditions: either a
-    damaged specimen in ice or among neighbours, posed exactly, with one dose
-    for every image (`Specimen._can_pose_fields`; the pipeline always has a
-    seed), or a bare specimen. An objective aperture under
+    The config-level reading of `Specimen._slabs`' conditions: a damaged
+    specimen in ice or among neighbours, posed exactly, with one dose for
+    every image (`Specimen._can_pose_fields`; the pipeline always has a
+    seed); an undamaged one in a column deeper than its box; or a bare
+    specimen. An objective aperture under
     ``inelastic_mfp`` filters the whole volume and keeps it whole.
     """
     if config.scattering_model != "multislice" or not Specimen.stream_multislice:
@@ -700,15 +701,23 @@ def _streams(config: ParticleStackConfig, run: _ParticleRun) -> bool:
     ice = _ice_model(config) is not None
     crowd = _crowd_min_distance(config.crowd_min_distance, run.max_diameter) is not None
     damaged = _Microscope.from_config(config).damages_specimen
+    field = (
+        config.absorption_model == "inelastic_mfp"
+        and config.inelastic_mfp_specimen is not None
+    )
     if not (ice or crowd or damaged):
-        return not (
-            config.absorption_model == "inelastic_mfp"
-            and config.inelastic_mfp_specimen is not None
+        return not field
+    if not damaged:
+        # The undamaged path streams in a column deeper than the box.
+        nz = compute_nz(config.n_pixels, config.ice_thickness, run.pixel_size)
+        return (
+            not field
+            and config.ews_curvature_sign == "negative"
+            and nz > config.n_pixels
         )
     dose = torch.as_tensor(run.exposure.dose).reshape(-1)
     return (
-        damaged
-        and (ice or crowd)
+        (ice or crowd)
         and config.rotate_mode in (None, "exact")
         and bool((dose == dose[0]).all())
     )

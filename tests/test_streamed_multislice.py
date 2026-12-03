@@ -250,3 +250,43 @@ def test_a_host_sample_streams_the_device_resident_wave() -> None:
     resident = device.scatter(**kwargs).array
     assert host.volume.device.type == "cpu"
     assert torch.equal(streamed, resident)
+
+
+@pytest.mark.parametrize("thickness", [150.0, 300.0])
+def test_an_undamaged_specimen_in_ice_streams_to_the_same_wave(
+    thickness, monkeypatch
+) -> None:
+    """
+    Crowded and in exposure-filtered library ice, undamaged: the shipped
+    particle config's path, whose ice blend reads an occupancy blurred
+    across chunk edges from rows it has already iced. It streams in a column
+    deeper than the box (two and three chunks here); box-deep it keeps the
+    whole volume, which is faster there and holds no more.
+    """
+    poses = _poses(2)
+    specimen = (
+        Specimen(_template(), PIXEL, molecular_mass=2.0e5)
+        .crowd(min_distance=40.0)
+        .solvate(model="gd", thickness=thickness, motion_variance=0.38)
+    )
+    kwargs = dict(
+        poses=poses,
+        voltage=VOLTAGE,
+        exposure=Exposure(40.0, n_frames=8),
+        seed=7,
+        rotate_mode="exact",
+        pad_fft=True,
+    )
+    calls = []
+    blended = Specimen._blended_slabs
+
+    def spy(self, *args, **kw):
+        calls.append(1)
+        return blended(self, *args, **kw)
+
+    monkeypatch.setattr(Specimen, "_blended_slabs", spy)
+    with torch.no_grad():
+        whole = _scatter(specimen, False, **kwargs)
+        streamed = _scatter(specimen, True, **kwargs)
+    assert calls, "the streamed path was not taken"
+    assert torch.equal(streamed, whole)

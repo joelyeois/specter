@@ -30,6 +30,7 @@ from ..crowding import (
     zero_outside_sphere_,
 )
 from ..ice import IceBank, RandomIcemaker, resolve_icemaker
+from ..ice._blend import IceSlabBlender
 from ..options import ConvBackend, PotentialMethod, RotateMode, ScatteringFactors
 from ..pdb import DEFAULT_PDB_CACHE_DIR, PDB
 from ..potential import (
@@ -826,13 +827,12 @@ class Specimen:
                     poses, p, rotator, rates, exposure, doses, voltage, seed
                 )
             return slab, cap
-        bare = (
-            self.crowding is None
-            and self.icemaker is None
-            and not self.damaged
-            and (rates is None or rates.inelastic_specimen is None)
-        )
-        if not bare:
+        no_field = rates is None or rates.inelastic_specimen is None
+        if self.damaged or not no_field:
+            return None
+        if self.icemaker is not None and p.ews_curvature_sign != "negative":
+            # The blend runs upwards from z = 0 (`_blended_slabs`), and a
+            # positive sign asks for the top slab first.
             return None
         if self.atoms is None:
             R = roma.unitquat_to_rotmat(poses.quaternions.to(device))
@@ -842,11 +842,142 @@ class Specimen:
             X = rotator(template, rotations.build_affine_matrix(R, T))
         else:
             X = self._render_atoms(poses, device)
+        if self.crowding is None and self.icemaker is None:
 
-        def bare_slab(start: int, end: int) -> tuple[torch.Tensor, None]:
-            return self._padded_rows(X, start, end, pads), None
+            def bare_slab(start: int, end: int) -> tuple[torch.Tensor, None]:
+                return self._padded_rows(X, start, end, pads), None
 
-        return bare_slab, contextlib.nullcontext
+            return bare_slab, contextlib.nullcontext
+        if self.nz <= nz_t:
+            # A box-deep column holds nothing the template's own box does not,
+            # and building it a chunk at a time costs a few percent (shipped
+            # 256 px particle: 0.099 against 0.095 s, same memory); a deeper
+            # one is where the full-depth canvas is (512 px in 1250 A of ice:
+            # 13.0 against 7.1 GiB, 1.7% more time).
+            return None
+        cap = limited_cpu_threads if template.is_cuda else contextlib.nullcontext
+        with cap(), torch.no_grad():
+            slab = self._blended_slabs(X, poses, p, exposure, doses, seed)
+        return slab, cap
+
+    def _blended_slabs(
+        self,
+        X: torch.Tensor,
+        poses: Poses,
+        p: Propagation,
+        exposure: Exposure | None,
+        doses: torch.Tensor | None,
+        seed: int | None,
+    ) -> SlabSource:
+        """
+        :meth:`_volume`'s undamaged path (the posed template, its neighbours
+        and its ice), a slab at a time, upwards from ``z = 0``.
+
+        The whole-volume blend (:func:`stages.solvate
+        <specter.imaging._stages.solvate>`) weights each 64-slice chunk of
+        ice by an occupancy blurred over a halo of the chunks beside it,
+        reading the rows below from the volume it has already iced and
+        subtracting the ice it added there (`IceSlabBlender`'s tail). Each
+        image's blender is handed here a window of exactly those rows: the
+        iced rows it would read below the chunk, kept from the chunk before,
+        and the chunk and the halo above it built afresh. Every operand is
+        then the whole-volume blend's, so the slabs make up its volume bit
+        for bit. The calls must come in ascending order.
+        """
+        n, nz, nxy = len(poses), self.nz, self.nxy
+        pads = p.pads(False)
+        device = self.potential.device
+        crowd = self._build_crowd(pads)
+        placed = (
+            []
+            if crowd is None
+            else stages.crowd_placements(
+                crowd, derive_seeds(seed, poses.ids, stages.SEED_STAGE_CROWD), n
+            )
+        )
+        full = torch.full(
+            (1, 1, 1, 1),
+            template_occupancy_reference(
+                self.potential, self.voxel_size, self.molecular_mass
+            ),
+            device=device,
+        )
+        ices: list[torch.Tensor] = []
+        blenders: list[IceSlabBlender] = []
+        if self.icemaker is not None:
+            assert self.ice is not None
+            ices = stages.draw_exposed_ice(
+                self.icemaker,
+                pixel_size=self.voxel_size,
+                nxy=nxy,
+                nz=nz,
+                relax_steps=self.ice.relax_steps,
+                seeds=derive_seeds(seed, poses.ids, stages.SEED_STAGE_ICE),
+                n=n,
+                device=device,
+                exposure_filter=self._solvent_exposure_filter(exposure, doses),
+            )
+            blenders = [
+                IceSlabBlender(self.voxel_size, full_potential=full) for _ in range(n)
+            ]
+        chunk = stages.solvate_chunk_slices(self.pad_nxy(pads))
+        halo = blenders[0].halo if blenders else 0
+        ridx = stages.reflect_index(nxy, nxy // 2, device) if pads else None
+
+        def pristine(lo: int, hi: int) -> torch.Tensor:
+            out = self._padded_rows(X, lo, hi, pads)
+            if crowd is not None:
+                for i in range(n):
+                    crowd.stamp_rows(out[i], lo, placed[i])
+            return out
+
+        made = 0  # slices built so far
+        below = X.new_zeros(n, 0, *([self.pad_nxy(pads)] * 2))  # iced rows under `made`
+        ready: list[torch.Tensor] = []  # built, not yet handed out
+
+        def build_chunk() -> None:
+            nonlocal made, below
+            a, b = made, min(made + chunk, nz)
+            if not blenders:
+                ready.append(pristine(a, b))
+                made = b
+                return
+            lo, hi = max(0, a - halo), min(nz, b + halo)
+            window = pristine(a, hi)
+            if a > lo:
+                window = torch.cat([below[:, below.shape[1] - (a - lo) :], window], 1)
+            for i, (ice, blender) in enumerate(zip(ices, blenders)):
+                slab = ice[:, a:b]
+                if ridx is not None:
+                    slab = slab.index_select(-2, ridx).index_select(-1, ridx)
+                else:
+                    slab = slab.clone()
+                blender.add(window[i : i + 1], slab, a - lo, b - lo)
+            iced = window[:, a - lo : b - lo]
+            if halo <= b - a:
+                below = iced[:, (b - a) - halo :]
+            else:
+                below = torch.cat([below, iced], 1)[:, -halo:]
+            ready.append(iced)
+            made = b
+
+        handed = 0
+
+        def slab(start: int, end: int) -> tuple[torch.Tensor, None]:
+            nonlocal handed
+            if start != handed:
+                raise RuntimeError("the blended slabs must be read in ascending order")
+            with torch.no_grad():
+                while made < end:
+                    build_chunk()
+                rows = ready[0] if len(ready) == 1 else torch.cat(ready, 1)
+                first = made - rows.shape[1]
+                out = rows[:, start - first : end - first]
+                ready[:] = [rows[:, end - first :]] if made > end else []
+            handed = end
+            return out, None
+
+        return slab
 
     def _padded_rows(
         self, X: torch.Tensor, start: int, end: int, pad_fft: bool

@@ -407,6 +407,22 @@ class Scattering(DeviceModule):
                     ).to(Fk.dtype)
                     * self.kmask
                 )
+        if self.uniform_absorption:
+            # A constant imaginary potential factorises out of the
+            # exponential, exp(i sigma dz (V + i c)) = exp(i sigma dz V)
+            # exp(-sigma dz c): a scalar per slice (per projected group of
+            # n slices, n dz deep), which commutes with the propagation and
+            # so rides on the propagator rather than on every slice.
+            def attenuation(n_slices: int) -> float:
+                return math.exp(
+                    -self.sigma * self.pixel_size * n_slices * self.uniform_absorption
+                )
+
+            Fk = Fk * attenuation(1)
+            thick = {n: P * attenuation(n) for n, P in thick.items()}
+        fine_nxy = self.nxy * self.oversample
+        scale = self.sigma * self.pixel_size
+        scratch: dict[tuple[object, ...], torch.Tensor] = {}
         # A positive Ewald-sphere sign traverses the slices in reverse (the
         # beam enters at the last slice): the segments are walked backwards
         # and each chunk is flipped as it is consumed, never the volume.
@@ -443,7 +459,6 @@ class Scattering(DeviceModule):
                     # Project each group of k slices (the last group of the
                     # volume may be thinner) and propagate over its depth.
                     groups = chunk.split(k, dim=1)
-                    groups_depth = [range(g.shape[1]) for g in groups]
                     chunk = torch.stack([g.sum(1) for g in groups], dim=1)
                     propagators = [thick[g.shape[1]] for g in groups]
                     del groups
@@ -453,44 +468,25 @@ class Scattering(DeviceModule):
                     chunk = chunk.flip(1)
                 # Interpolate BEFORE the exponential: the nonlinearity is
                 # what puts content above the volume's Nyquist, and the fine
-                # grid is there to hold it. Linear in the (complex)
-                # potential, so it commutes with the amplitude-contrast
-                # factor.
-                chunk = _kernels.fine_grid_potential(chunk, self.oversample, self.alpha)
-                t_chunk = torch.exp(1j * self.sigma * self.pixel_size * chunk)
+                # grid is there to hold it. The transmission functions are
+                # formed a few slices at a time (`transmission_group`), so
+                # that each group is consumed while it is still in the L2
+                # cache; the grouping changes nothing but the speed.
+                group = _kernels.transmission_group(fine_nxy, chunk.shape[0])
+                j = 0
+                for part in chunk.split(group, dim=1):
+                    t_part = _kernels.transmission(
+                        part, self.oversample, scale, self.alpha, scratch=scratch
+                    )
+                    for t in t_part.unbind(1):
+                        # unit incident wave on the first slice
+                        wv = t if exitwave is None else t * exitwave
+                        # propagate to the next slice; also applies the bandlimit
+                        P = Fk if propagators is None else propagators[j]
+                        exitwave = ifft2(fft2(wv) * P)
+                        j += 1
+                    del t_part
                 del chunk
-                if self.uniform_absorption:
-                    # A constant imaginary potential factorises out of the
-                    # exponential, so it is a scalar attenuation per slice
-                    # rather than a field: exp(i sigma dz (V + i c)) =
-                    # exp(i sigma dz V) exp(-sigma dz c).
-                    if k == 1:
-                        t_chunk = t_chunk * math.exp(
-                            -self.sigma * self.pixel_size * self.uniform_absorption
-                        )
-                    else:
-                        depths = [len(g) for g in groups_depth]
-                        if reverse:
-                            depths = depths[::-1]
-                        t_chunk = t_chunk * torch.tensor(
-                            [
-                                math.exp(
-                                    -self.sigma
-                                    * self.pixel_size
-                                    * d
-                                    * self.uniform_absorption
-                                )
-                                for d in depths
-                            ],
-                            device=t_chunk.device,
-                        ).view(1, -1, 1, 1)
-                for j, t in enumerate(t_chunk.unbind(1)):
-                    # unit incident wave on the first slice
-                    wv = t if exitwave is None else t * exitwave
-                    # propagate to the next slice; also applies the bandlimit
-                    P = Fk if propagators is None else propagators[j]
-                    exitwave = ifft2(fft2(wv) * P)
-                del t_chunk
             assert exitwave is not None
             return exitwave
 

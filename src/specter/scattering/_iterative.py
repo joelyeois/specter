@@ -22,13 +22,12 @@ from ..progress import track
 from ..rotations import VolumeRotator, build_affine_matrix
 from ._kernels import (
     bandlimit_mask,
-    fine_grid_potential,
     fourier_crop_xy,
-    fourier_upsample_xy,
     oversampled_exp,
     frequency_grid,
     fresnel_propagator,
     phase_scale,
+    transmission,
 )
 from specter.options import (
     EwaldSphereSign,
@@ -596,6 +595,7 @@ class IterativeScattering(DeviceModule):
 
         fine = canvas * self.oversample
         exitwave = torch.ones(B, fine, fine, device=device, dtype=torch.complex64)
+        scratch: dict[tuple[object, ...], torch.Tensor] = {}
 
         if checkpoint_chunks is None:
             for _, _, slice_sample in self._iter_slices(
@@ -605,10 +605,13 @@ class IterativeScattering(DeviceModule):
                 "Multislice (Iterative)",
                 roi_size=roi_size,
             ):
-                slice_complex = fine_grid_potential(
-                    slice_sample, self.oversample, self.alpha
+                t = transmission(
+                    slice_sample,
+                    self.oversample,
+                    self.sigma * self.pixel_size,
+                    self.alpha,
+                    scratch=scratch,
                 )
-                t = torch.exp(1j * self.sigma * self.pixel_size * slice_complex)
                 exitwave = ifft2(fft2(t * exitwave) * Fk)
         else:
             nz_new, rotator, is_identity = self._resolve_tilt_setup(V, theta_matrix)
@@ -687,6 +690,7 @@ class IterativeScattering(DeviceModule):
         wave = torch.ones(
             V.shape[0], fine, fine, device=self.device, dtype=torch.complex64
         )
+        scratch: dict[tuple[object, ...], torch.Tensor] = {}
         elastic_slices = self._iter_slices(
             V, theta_matrix, slice_batchsize, "Elastic slices", roi_size
         )
@@ -708,12 +712,14 @@ class IterativeScattering(DeviceModule):
                 imaginary = apply_filter(raw)
             if imaginary.shape != elastic.shape:
                 raise ValueError("filtered absorption must match the propagation slice")
-            transmission = torch.exp(
-                self.sigma
-                * self.pixel_size
-                * fourier_upsample_xy(1j * elastic - imaginary, self.oversample)
+            t = transmission(
+                torch.complex(elastic, imaginary),
+                self.oversample,
+                self.sigma * self.pixel_size,
+                self.alpha,
+                scratch=scratch,
             )
-            return ifft2(fft2(transmission * psi) * Fk)
+            return ifft2(fft2(t * psi) * Fk)
 
         def advance_chunk(psi, elastic_block, source_block):
             for elastic, raw in zip(
@@ -814,8 +820,9 @@ class IterativeScattering(DeviceModule):
                 dev,
                 roi_size=roi_size,
             )[:, 0]
-            sc = fine_grid_potential(s, self.oversample, self.alpha)
-            t = torch.exp(1j * self.sigma * self.pixel_size * sc)
+            t = transmission(
+                s, self.oversample, self.sigma * self.pixel_size, self.alpha
+            )
             exitwave = ifft2(fft2(t * exitwave) * Fk)
         return exitwave
 

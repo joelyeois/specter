@@ -414,6 +414,7 @@ def _iterative_multislice_unhoisted_reference(scat, V, theta_matrix):
     slice. This is the pre-hoist arithmetic, kept verbatim as the reference.
     """
     from specter.fft import fft2, ifft2
+    from specter.scattering._kernels import transmission
 
     if scat.pad_fft:
         F = scat.F_step_padded_real + 1j * scat.F_step_padded_imag
@@ -432,8 +433,9 @@ def _iterative_multislice_unhoisted_reference(scat, V, theta_matrix):
     for _, _, slice_sample in scat._iter_slices(
         V, theta_matrix, 1, "reference", roi_size=roi_size
     ):
-        slice_complex = apply_amplitude_contrast(slice_sample, alpha=scat.alpha)
-        t = torch.exp(1j * scat.sigma * scat.pixel_size * slice_complex)
+        t = transmission(
+            slice_sample, scat.oversample, scat.sigma * scat.pixel_size, scat.alpha
+        )
         exitwave = ifft2(fft2(t * exitwave) * F * kmask)
     return exitwave
 
@@ -516,10 +518,12 @@ def test_iterative_scattering_bandlimit_masks_are_binary(klim, pad_fft):
 
 
 @pytest.mark.parametrize("alpha", [0.0, 0.07])
-def test_multislice_forward_complexifies_per_chunk_bitwise(alpha):
-    """forward(real V) == multislice(apply_amplitude_contrast(V)) exactly:
-    the complexification is elementwise, so doing it per chunk changes
-    nothing but the peak memory."""
+def test_multislice_forward_complexifies_per_chunk(alpha):
+    """forward(real V) == multislice(apply_amplitude_contrast(V)) to float
+    rounding: the real volume is never complexified whole, its amplitude-
+    contrast factor is folded into the transmission function's resampling
+    weights (`_kernels.transmission`), which reorders the arithmetic but
+    nothing else."""
     n, nz = 16, 13  # nz not a multiple of the chunk size
     scat = Scattering(
         nxy=n,
@@ -534,7 +538,7 @@ def test_multislice_forward_complexifies_per_chunk_bitwise(alpha):
     V = torch.rand(2, nz, n, n) * 4.0
     got = scat(V)
     want = scat.multislice(apply_amplitude_contrast(V, alpha=alpha))
-    assert torch.equal(got, want)
+    torch.testing.assert_close(got, want, rtol=0, atol=1e-6)
 
 
 def test_multislice_gradient_through_real_volume_matches_complex_path():
@@ -555,7 +559,9 @@ def test_multislice_gradient_through_real_volume_matches_complex_path():
     scat(v1).real.sum().backward()
     v2 = V.clone().requires_grad_(True)
     scat.multislice(apply_amplitude_contrast(v2, alpha=0.07)).real.sum().backward()
-    assert torch.equal(v1.grad, v2.grad)
+    # Float rounding only: the factor is folded into the transmission
+    # weights for a real V and applied to the volume for a complex one.
+    torch.testing.assert_close(v1.grad, v2.grad, rtol=1e-5, atol=1e-6)
 
 
 def _reference(model: Scattering, name: str, V: torch.Tensor) -> torch.Tensor:

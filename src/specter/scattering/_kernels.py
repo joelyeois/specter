@@ -6,19 +6,26 @@ from __future__ import annotations
 
 import torch
 
-from ..arrays._resample import fourier_crop_xy, fourier_upsample_xy
+import functools
+
+from ..arrays._resample import (
+    _nyquist_weights,
+    fourier_crop_xy,
+    fourier_upsample_xy,
+    pad_spectrum_xy,
+)
 from ..potential import apply_amplitude_contrast
 
-# Number of z-slices whose transmission functions are evaluated per batched
-# torch.exp call in Scattering.multislice. Purely a performance knob: output
-# and gradients are bitwise identical for any value, so it is deliberately not
-# exposed as a constructor argument.
+# Number of z-slices Scattering.multislice reads from the volume at a time,
+# and the most whose transmission functions are formed together; chunks are
+# aligned to z = 0, so a streamed volume is transmitted in the same groups as
+# a whole one. How many of a chunk's slices share one call is
+# `transmission_group`, set by the slice's size. Purely a performance knob,
+# deliberately not exposed as a constructor argument.
 #
-# 8 is the knee of the measured curve. Going 1 -> 8 is worth 16-60% (box
-# 64-256, batch 1-16); going 8 -> 64 is <= 11% and inside run-to-run noise,
-# while forward peak memory grows linearly in the chunk size (+3% at 8, +118%
-# unchunked). Backward peak memory is flat in it, since autograd retains every
-# slice's transmission function either way. Measured on an L40.
+# 8 was the knee of the measured curve when every chunk was formed whole:
+# going 1 -> 8 was worth 16-60% (box 64-256, batch 1-16), 8 -> 64 <= 11%,
+# while forward peak memory grew linearly in it. Measured on an L40.
 _MULTISLICE_SLICE_CHUNK = 8
 
 
@@ -66,6 +73,96 @@ def fine_grid_potential(v: torch.Tensor, factor: int, alpha: float) -> torch.Ten
         return fourier_upsample_xy(v, factor)
     fine = fourier_upsample_xy(v, factor, half_spectrum=True)
     return apply_amplitude_contrast(fine, alpha=alpha)
+
+
+#: Bytes of fine-grid slices whose transmission functions
+#: :meth:`Scattering.multislice_stream` forms together (one batched inverse
+#: FFT and exponential), at least one slice and at most
+#: ``_MULTISLICE_SLICE_CHUNK``. A group that fits the L2 cache (48 MB on an
+#: L40) is formed and consumed before it is evicted; a 2048^2 complex64
+#: slice is 32 MB, so it goes alone, while small grids still share a launch.
+#: Measured on an L40, twin geometry (1024^2 coarse, oversample 2): one slice
+#: per group 0.53 ms/slice against 0.85 for eight; at a 256^2 fine grid one
+#: slice per group is launch-bound, 0.14 against 0.07 ms/slice for eight.
+_TRANSMISSION_GROUP_BYTES = 2**25
+
+
+def transmission_group(fine_nxy: int, batch: int) -> int:
+    """Slices per :func:`transmission` call on a ``fine_nxy`` grid; see ``_TRANSMISSION_GROUP_BYTES``."""
+    slice_bytes = 8 * batch * fine_nxy * fine_nxy
+    return max(
+        1, min(_MULTISLICE_SLICE_CHUNK, _TRANSMISSION_GROUP_BYTES // slice_bytes)
+    )
+
+
+@functools.lru_cache(maxsize=16)
+def _transmission_weights(
+    n: int, factor: int, exponent: complex, device: torch.device, dtype: torch.dtype
+) -> torch.Tensor:
+    """Nyquist-shared resampling weights times ``factor**2`` and the complex `exponent` scalar."""
+    w = _nyquist_weights(n, n, 1.0, device, torch.float64).to(torch.complex128)
+    return (w * (factor**2) * exponent).to(dtype)
+
+
+def transmission(
+    v: torch.Tensor,
+    factor: int,
+    scale: float,
+    alpha: float,
+    *,
+    scratch: dict[tuple[object, ...], torch.Tensor] | None = None,
+) -> torch.Tensor:
+    """
+    The transmission function ``exp(i scale c v)`` on the fine multislice grid.
+
+    `v` is resampled onto a grid `factor` times finer before the
+    exponential (:func:`fine_grid_potential`), and ``c`` is
+    :func:`absorption_factor`: ``sqrt(1 - alpha^2) + i alpha`` for a real
+    `v`, 1 for a complex (absorptive) one. Every scalar -- ``c``, ``i
+    scale`` and the resampling's ``factor**2`` -- is folded into the spectral
+    weights, so the fine grid is touched by one inverse FFT and one
+    in-place exponential and nothing else. It equals
+    ``torch.exp(1j * scale * fine_grid_potential(v, factor, alpha))`` to
+    float rounding (about 3e-6 of the exit wave over 1709 slices, below the
+    run-to-run spread of the GPU forward model).
+
+    Parameters
+    ----------
+    v : torch.Tensor
+        Potential ``(..., n, n)`` on the volume's grid, real or complex.
+    factor : int
+        The multislice ``oversample``.
+    scale : float
+        ``sigma * dz``, the interaction parameter times the slice thickness.
+    alpha : float
+        Amplitude-contrast fraction; ignored for a complex `v`.
+    scratch : dict, optional
+        A cache the caller keeps across calls: the zeroed padded-spectrum
+        array for each output shape is allocated once and reused (only its
+        corners are ever written), rather than allocated and zeroed per call,
+        worth 4% at a 4028^2 fine grid. Ignored under autograd, where every
+        call's graph needs its own array.
+
+    Returns
+    -------
+    torch.Tensor
+        Complex ``(..., factor n, factor n)``, complex128 for a double `v`.
+    """
+    c = absorption_factor(v, alpha)
+    if factor == 1:
+        return torch.exp((1j * scale * c) * v)
+    n = v.shape[-1]
+    dtype = torch.promote_types(v.dtype, torch.complex64)
+    W = _transmission_weights(n, factor, complex(1j * scale * c), v.device, dtype)
+    X = torch.fft.fft2(v.to(dtype)) * W
+    m = n * factor
+    out = None
+    if scratch is not None and not torch.is_grad_enabled():
+        key = (*X.shape[:-2], m, dtype, X.device)
+        out = scratch.get(key)
+        if out is None:
+            out = scratch[key] = X.new_zeros((*X.shape[:-2], m, m))
+    return torch.fft.ifft2(pad_spectrum_xy(X, m, out)).exp_()
 
 
 def frequency_grid(nxy: int, pixel_size: float) -> torch.Tensor:

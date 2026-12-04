@@ -56,6 +56,33 @@ def _pad_middle(X: torch.Tensor, n: int, m: int, dim: int) -> torch.Tensor:
     )
 
 
+def pad_spectrum_xy(
+    X: torch.Tensor, m: int, out: torch.Tensor | None = None
+) -> torch.Tensor:
+    """
+    Zero-pad an unshifted ``(..., n, n)`` spectrum onto ``(..., m, m)``.
+
+    :func:`_pad_middle` on both axes, written as four corner copies into one
+    zeroed array rather than two concatenations. `out`, when given, is that
+    array: its corners are overwritten and the rest must already be zero, so
+    one buffer serves any number of calls of the same shape.
+
+    The Nyquist bins of an even `n` are written at both ``+N/2`` and
+    ``-N/2``, as :func:`_pad_middle` writes them; the caller halves them
+    (:func:`_nyquist_weights`).
+    """
+    n = X.shape[-1]
+    top = n // 2 + 1 if _even_nyquist(n) else (n + 1) // 2
+    bottom = n - (n + 1) // 2
+    if out is None:
+        out = X.new_zeros((*X.shape[:-2], m, m))
+    out[..., :top, :top] = X[..., :top, :top]
+    out[..., :top, m - bottom :] = X[..., :top, n - bottom :]
+    out[..., m - bottom :, :top] = X[..., n - bottom :, :top]
+    out[..., m - bottom :, m - bottom :] = X[..., n - bottom :, n - bottom :]
+    return out
+
+
 def _crop_middle(X: torch.Tensor, n: int, m: int, dim: int) -> torch.Tensor:
     """Inverse of :func:`_pad_middle`: keep `n` of `m` bins, folding ``+N/2`` onto ``-N/2``."""
     if not _even_nyquist(n):

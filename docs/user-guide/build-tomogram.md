@@ -267,28 +267,28 @@ Same field of view rendered at voxel_size = 10, 5, and 2 Å/voxel: a sum Z proje
 
 | `voxel_size` (Å/voxel) | Shape (Z, Y, X voxels) | Wall time | GPU peak | RAM peak |
 |---|---|---|---|---|
-| 10 | 150 × 600 × 600 | 15 s | 2.21 GB | 4.16 GB |
-| 5  | 300 × 1200 × 1200 | 26 s | 7.45 GB | 5.72 GB |
-| 2  | 750 × 3000 × 3000 (~6.75B voxels) | 310 s (5m 10s) | 5.66 GB | 143.27 GB |
+| 10 | 150 × 600 × 600 | 15 s | 2.23 GB | 4.14 GB |
+| 5  | 300 × 1200 × 1200 | 25 s | 7.45 GB | 5.73 GB |
+| 2  | 750 × 3000 × 3000 (~6.75B voxels) | 262 s (4m 22s) | 5.82 GB | 143.28 GB |
 
 At 10 Å and 5 Å a run is dominated by per-run species packing and the
 membrane phase rather than by the canvas. The step change at 2 Å is
-unambiguous: wall time is 12× the 5 Å figure, and RAM jumps to **143 GB**.
+unambiguous: wall time is 10× the 5 Å figure, and RAM jumps to **143 GB**.
 That RAM spike is `accumulator_device="auto"` doing exactly what [Compute &
 scaling flags](#compute-scaling-flags) above says it does: at ~6.75
 billion voxels the density volume alone is ~27 GB, comfortably past half
 of this GPU's free VRAM, so the shared canvas tensors get pushed to system
 RAM instead of failing with a CUDA OOM. That's also why **GPU peak falls**
-from 5 Å to 2 Å, from 7.45 GB to 5.66 GB, despite a 15× bigger canvas: the
+from 5 Å to 2 Å, from 7.45 GB to 5.82 GB, despite a 15× bigger canvas: the
 single biggest consumer (the canvas) has moved off the GPU entirely,
 leaving only per-instance rendering buffers and the membrane geometry
 behind.
 
 Where the 2 Å run's time goes is worth knowing before optimizing against
-it. The membrane phase is 10 s, and the cytosol species phase, which packs
-and renders 21,216 instances, is 2m 29s: 9 s to pack the targets, 14 s to
-pack the filler, and 1m 23s to render it. Writing the finished 27 GB volume
-is the remaining ~2m. All 21 structures load in **0 s**, because the parsed
+it. The membrane phase is 9 s, and the cytosol species phase, which packs
+and renders 21,741 instances, is 1m 57s: the 20 targets pack in under a
+second, the filler packs in 8 s and renders in 1m 12s. Writing the finished
+27 GB volume is the remaining ~2m. All 21 structures load in **0 s**, because the parsed
 structures are already cached on disk; a cold cache adds the download and a
 one-time parse (see [Structure cache](cache.md)).
 
@@ -308,8 +308,8 @@ the *shape* (flat at coarse resolution, a sharp RAM/time step once the
 canvas stops fitting in VRAM) is the useful, likely-to-generalize part.
 
 Colliding real molecular footprints is cheap at this scale. At 5 Å the
-packer places 19,249 filler instances to 37.7% occupancy in 6 s, and
-rendering them takes 7 s, of a 31 s run. Rendering is dominated by
+packer places 18,724 filler instances to 35.9% occupancy in 6 s, and
+rendering them takes 3 s, of a 25 s run. Rendering is dominated by
 per-species template construction and barely moves with instance count.
 
 That is not the obvious outcome, because at realistic density RSA rejects
@@ -334,8 +334,8 @@ rendered only in the blocks of the volume a membrane crosses (see
 [Geometry](../concepts/membrane-shape/geometry.md#narrow-band-rendering)).
 
 **Hardware**: single NVIDIA L40 (46 GB VRAM, one idle card selected via
-`SPECTER_BENCHMARK_DEVICE` (`cuda:3` for this run), with the host otherwise
-close to idle (load average 3 of 128 threads at the start of the sweep), `accumulator_device="auto"`,
+`SPECTER_BENCHMARK_DEVICE` (`cuda:0` for this run), with the host otherwise
+close to idle (load average 4 of 128 threads at the start of the sweep), `accumulator_device="auto"`,
 `render_workers="auto"`, `render_chunk_size=64`), with CuPy 14.1 (a core
 dependency, see [Installation](../installation.md)), on a host with an AMD EPYC 7763 64-Core Processor (128
 threads) and 503 GB system RAM. Wall time is the `run_build_tomogram()`

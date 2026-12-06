@@ -104,7 +104,9 @@ differently but hand it to the same downstream chain.
   `Field.solvate` adds its ice, and `Field.draw` assembles a new specimen
   for each micrograph as a `Sample`. `Sample.from_volume` takes a pre-built
   volume instead. `Sample.scatter` runs `IterativeScattering` slice by
-  slice over the whole assembled volume.
+  slice over the whole assembled volume. `Field.scatter` gives the same exit
+  wave without assembling the volume: each z-slab is built on the device
+  and propagated as soon as it is complete.
 - **`TiltSeries`**, prepared by `Sample.tilt_series`, runs the same
   scattering, aberration and detector chain once per tilt angle, using
   `IterativeScattering` to resample Z-slices from the volume under each

@@ -1034,6 +1034,11 @@ class CrowdWithDuplicates(DeviceModule):
                 self.nz_out, self.nxy_out, self.nxy_out, device=accumulator_device
             )
         template, theta, whole = placed
+        # The rotated chunks cross to the accumulator's device through one
+        # reused buffer: `.to()` lands each in a fresh host allocation, and
+        # faulting in its pages cost several times the copy (6 of a 4096-pixel
+        # micrograph's 10 s of crowding). Same values either way.
+        staging: torch.Tensor | None = None
         for start in track(
             range(0, self.N, self.chunk_size),
             description="Rotating duplicates and insert into micrograph",
@@ -1046,8 +1051,14 @@ class CrowdWithDuplicates(DeviceModule):
                 theta[start:end],
                 padding_mode="zeros",
             )
+            if volumes.device != accumulator_device:
+                if staging is None or staging.shape[0] < volumes.shape[0]:
+                    staging = torch.empty(
+                        volumes.shape, dtype=volumes.dtype, device=accumulator_device
+                    )
+                volumes = staging[: volumes.shape[0]].copy_(volumes)
             micrograph = insert_particles_into_micrograph(
-                volumes.to(accumulator_device),
+                volumes,
                 whole[start:end],
                 pixel_size=self.dx,
                 micrograph=micrograph,

@@ -5,7 +5,7 @@ particle template plus amorphous ice.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import torch
@@ -20,7 +20,12 @@ from ..ice import (
     blend_ice_into_volume,
     resolve_icemaker,
 )
-from ..ice._blend import AbsorptionTarget, DisplacedSolvent
+from ..ice._blend import (
+    AbsorptionTarget,
+    DisplacedSolvent,
+    IceSlabBlender,
+    _IceSlabs,
+)
 from ..potential import potential_occupancy_slabs, template_occupancy_reference
 from ..progress import status
 from ..settings import Crowding, Ice, Packing
@@ -417,6 +422,126 @@ class MicrographSpecimenGenerator(DeviceModule):
                     del solvent
 
         return AssembledSpecimen(V, field)
+
+    def slabs(
+        self, slab_voxels: int = 2**27
+    ) -> Iterator[tuple[int, int, torch.Tensor]]:
+        """
+        The volume :meth:`assemble` builds, a z-slab at a time on the device.
+
+        The copies' positions and orientations and the ice's tiles are drawn
+        here, in the order :meth:`assemble` draws them; the iterator then
+        builds the slabs in ascending z as it is advanced. Each slab is the
+        one :meth:`assemble` gives for the same draws, bit for bit: the
+        copies are stamped a row range at a time
+        (:meth:`~specter.crowding.CrowdWithDuplicates.stamp_rows`), and each
+        blend reads, below its slab, the rows already iced and subtracts the
+        ice it added there, as the blend into a whole volume does (see
+        :class:`~specter.ice._blend.IceSlabBlender`). Only a few slabs exist
+        at once, so the volume, 31 GiB at a 4096-pixel field 500 Å deep,
+        never does.
+
+        Covers the undamaged volume without an absorption field or ice
+        filter, from an :class:`~specter.ice.IceBank` or no ice; the rest
+        needs :meth:`assemble`.
+
+        Parameters
+        ----------
+        slab_voxels : int, optional
+            Voxels per slab, which sets how many slices it holds; the device
+            holds a few times this at once. Default ``2**27`` (0.5 GB of
+            float32).
+
+        Returns
+        -------
+        iterator of tuple
+            ``(z0, z1, V)`` with ``V`` the slices ``[z0, z1)``, ``(1, z1 -
+            z0, nxy, nxy)`` on the device, consecutive from ``z0 = 0``. A
+            slab is valid until the iterator is advanced again.
+
+        Raises
+        ------
+        TypeError
+            If the icemaker is a :class:`~specter.ice.RandomIcemaker`, which
+            draws its whole canvas at once.
+        """
+        device = self.device
+        nz, nxy = self.nz, self.nxy
+        placed = None
+        if self.crowd is not None:
+            with torch.no_grad():
+                placed = self.crowd.placements()
+
+        def pristine(lo: int, hi: int) -> torch.Tensor:
+            out = torch.zeros(hi - lo, nxy, nxy, device=device)
+            if placed is not None:
+                assert self.crowd is not None
+                self.crowd.stamp_rows(out, lo, placed)
+            return out[None]
+
+        if self.icemaker is None:
+            chunk = max(1, slab_voxels // (nxy * nxy))
+
+            def dry() -> Iterator[tuple[int, int, torch.Tensor]]:
+                for z0 in range(0, nz, chunk):
+                    z1 = min(z0 + chunk, nz)
+                    with torch.no_grad():
+                        slab = pristine(z0, z1)
+                    yield z0, z1, slab
+
+            return dry()
+        if not isinstance(self.icemaker, IceBank):
+            raise TypeError(
+                "slabs() needs an IceBank: a RandomIcemaker draws its whole "
+                "canvas at once"
+            )
+        ice = _IceSlabs(
+            self.icemaker,
+            (nz, nxy, nxy),
+            self.pixel_size,
+            relax_steps=self.ice_relax_steps,
+            slab_voxels=slab_voxels,
+        )
+        blender = IceSlabBlender(
+            self.pixel_size, full_potential=self._occupancy_reference()
+        )
+        profile = self.ice_profile
+
+        def iced() -> Iterator[tuple[int, int, torch.Tensor]]:
+            halo = blender.halo
+            below = torch.zeros(1, 0, nxy, nxy, device=device)
+            for z0, z1, slab in ice:
+                with torch.no_grad():
+                    lo, hi = max(0, z0 - halo), min(nz, z1 + halo)
+                    window = pristine(z0, hi)
+                    if z0 > lo:
+                        window = torch.cat(
+                            [below[:, below.shape[1] - (z0 - lo) :], window], 1
+                        )
+                    if profile is not None:
+                        slab *= profile.window(
+                            nz,
+                            nxy,
+                            self.pixel_size,
+                            z_slice=slice(z0, z1),
+                            device=device,
+                        )[None]
+                    # The window is this blend's own: its rows below the
+                    # slab are read through `below` and not needed again.
+                    blender.add(window, slab, z0 - lo, z1 - lo, scratch=True)
+                    del slab
+                    done = window[:, z0 - lo : z1 - lo]
+                    # The iced rows the next blend reads below its slab, as
+                    # a copy: a view would hold this whole window.
+                    if halo <= z1 - z0:
+                        below = done[:, (z1 - z0) - halo :].clone()
+                    else:
+                        below = torch.cat([below, done], 1)[:, -halo:].clone()
+                    del window
+                yield z0, z1, done
+                del done
+
+        return iced()
 
     def _blend(
         self,

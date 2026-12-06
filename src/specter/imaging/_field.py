@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import math
 import warnings
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, cast
+from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import torch
 
@@ -42,6 +43,8 @@ if TYPE_CHECKING:
     from ._tilt import TiltSeries
 
 __all__ = ["Field", "Sample"]
+
+_T = TypeVar("_T")
 
 
 class _DoseSeries:
@@ -494,33 +497,67 @@ class Sample:
                 V, pose=0, slice_batchsize=slice_batchsize, absorption_source=absorption
             )
             del absorption
-        if wave.shape[0] != n:
-            # Materialised: MKL's CPU FFT rejects a stride-0 batch.
-            wave = wave.expand(n, -1, -1).contiguous()
-        linear = p.scattering_model == "ctf"
-        has_depth = p.scattering_model not in ("projection", "ctf")
-        shift = defocus_midplane_shift(nz, self.voxel_size)
-        if self.profile is not None:
-            # The defocus refers to the ice's scattering centroid, and the
-            # wave leaves the exit face: the high-z face when the beam enters
-            # at slice 0 (negative Ewald sign, the default), the low one
-            # otherwise.
-            toward_exit = 1.0 if p.ews_curvature_sign == "negative" else -1.0
-            shift += toward_exit * self.profile.centroid(nxy, self.voxel_size)
-        return ExitWave(
-            array=wave,
-            pixel_size=self.voxel_size,
+        return _exit_wave(
+            wave,
+            p,
+            ids,
             voltage=voltage,
+            voxel_size=self.voxel_size,
+            nz=nz,
             nxy=nxy,
             pad_nxy=pad_nxy,
-            oversample=1 if linear else p.oversample,
-            defocus_shift=shift if has_depth else 0.0,
-            ids=ids,
-            linear=linear,
-            alpha=p.alpha,
+            profile=self.profile,
             damaged=self.damaged,
             solvent_filtered=self.solvent_filtered,
         )
+
+
+def _exit_wave(
+    wave: torch.Tensor,
+    p: Propagation,
+    ids: torch.Tensor,
+    *,
+    voltage: float,
+    voxel_size: float,
+    nz: int,
+    nxy: int,
+    pad_nxy: int,
+    profile: IceProfile | None,
+    damaged: bool,
+    solvent_filtered: bool,
+) -> ExitWave:
+    """
+    The `ExitWave` of a wave propagated once through an untilted volume,
+    repeated for each of the images `ids`.
+    """
+    n = len(ids)
+    if wave.shape[0] != n:
+        # Materialised: MKL's CPU FFT rejects a stride-0 batch.
+        wave = wave.expand(n, -1, -1).contiguous()
+    linear = p.scattering_model == "ctf"
+    has_depth = p.scattering_model not in ("projection", "ctf")
+    shift = defocus_midplane_shift(nz, voxel_size)
+    if profile is not None:
+        # The defocus refers to the ice's scattering centroid, and the
+        # wave leaves the exit face: the high-z face when the beam enters
+        # at slice 0 (negative Ewald sign, the default), the low one
+        # otherwise.
+        toward_exit = 1.0 if p.ews_curvature_sign == "negative" else -1.0
+        shift += toward_exit * profile.centroid(nxy, voxel_size)
+    return ExitWave(
+        array=wave,
+        pixel_size=voxel_size,
+        voltage=voltage,
+        nxy=nxy,
+        pad_nxy=pad_nxy,
+        oversample=1 if linear else p.oversample,
+        defocus_shift=shift if has_depth else 0.0,
+        ids=ids,
+        linear=linear,
+        alpha=p.alpha,
+        damaged=damaged,
+        solvent_filtered=solvent_filtered,
+    )
 
 
 @dataclass(frozen=True)
@@ -695,28 +732,14 @@ class Field:
                 self.ice, exposure, self.voxel_size, dose
             )
 
-        def assemble() -> Any:
-            return engine.assemble(
+        assembled = _seeded(
+            engine,
+            seed,
+            index,
+            lambda: engine.assemble(
                 absorption=rates, damage=damage, ice_filter=ice_filter
-            )
-
-        if seed is None:
-            assembled = assemble()
-        else:
-            # The crowd and ice draws are on the CPU; the shape packer's
-            # NumPy stream is seeded through `packing_seed` (mixed with the
-            # one the caller set, if any), restored after.
-            draw_seed = derive_seed(seed, index, stages.SEED_STAGE_SPECIMEN)
-            crowd = engine.crowd
-            packing_seed = None if crowd is None else crowd.packing_seed
-            try:
-                if crowd is not None:
-                    crowd.packing_seed = stages.packer_seed(draw_seed, packing_seed)
-                with seeded_rng(draw_seed):
-                    assembled = assemble()
-            finally:
-                if crowd is not None:
-                    crowd.packing_seed = packing_seed
+            ),
+        )
         volume, absorption = assembled.volume, assembled.absorption
         dry = getattr(engine, "clean_V", None) if keep_dry else None
         if dry is volume and objective_aperture is not None:
@@ -742,6 +765,133 @@ class Field:
             solvent_filtered=filters_solvent,
         )
 
+    def scatter(
+        self,
+        *,
+        voltage: float,
+        exposure: Exposure | None = None,
+        seed: int | None = None,
+        index: int = 0,
+        ids: torch.Tensor | None = None,
+        objective_aperture: float | None = None,
+        device: torch.device | str = "cpu",
+        propagation: Propagation | None = None,
+        **settings: Any,
+    ) -> ExitWave:
+        """
+        Draw one realisation of the field and propagate the beam through it.
+
+        The exit wave of ``draw(...).scatter(...)`` with the same arguments.
+        When nothing needs the drawn volume whole, it is not assembled: it
+        is built a z-slab at a time on `device`
+        (:meth:`~specter.specimen.MicrographSpecimenGenerator.slabs`) and
+        each slab is propagated as soon as it is finished
+        (:meth:`~specter.scattering.IterativeScattering.multislice_slabs`).
+        The draws, the slabs and the exit wave are those of the assembled
+        volume, and the host never holds the volume (31 GiB at a 4096-pixel
+        field 500 Å deep), nor does it cross to the device and back.
+
+        That needs a CUDA `device`, a field assembled on the host
+        (``on_cpu``), multislice without ``pad_fft`` and with the negative
+        Ewald-sphere sign, an :class:`~specter.ice.IceBank` or no ice, and
+        none of damage, solvent motion, an absorption field or an objective
+        aperture, each of which acts on the whole volume. Otherwise the
+        volume is drawn and propagated as :meth:`draw` and
+        :meth:`Sample.scatter` do.
+
+        Parameters
+        ----------
+        voltage, exposure, seed, index, objective_aperture, device
+            As for :meth:`draw`.
+        ids : torch.Tensor, optional
+            As for :meth:`Sample.scatter`. Default one image, index 0.
+        propagation : Propagation, optional
+            As for :meth:`draw`, or its fields as keywords.
+        **settings
+            `Propagation`'s fields as keywords, from which the group is built
+            when `propagation` is not given; passing both raises
+            ``TypeError``.
+
+        Returns
+        -------
+        ExitWave
+        """
+        p = settings_group(Propagation, propagation, settings)
+        ids = torch.zeros(1, dtype=torch.long) if ids is None else ids
+        device = torch.device(device)
+        has_ice = self.icemaker is not None
+        rates, uniform = (
+            _absorption(p, objective_aperture, voltage, has_ice, self.ice)
+            if objective_aperture is None
+            else (None, 0.0)
+        )
+        profile = self.ice.profile
+        streams = (
+            device.type == "cuda"
+            and self.on_cpu
+            and not self.damaged
+            and objective_aperture is None
+            and rates is None
+            and not (has_ice and self.ice.motion_variance is not None)
+            and (self.icemaker is None or isinstance(self.icemaker, IceBank))
+            and p.scattering_model == "multislice"
+            and p.ews_curvature_sign == "negative"
+            and not p.pads(
+                profile is not None and (profile.mode != "flat" or profile.tilt != 0.0)
+            )
+        )
+        if not streams:
+            sample = self.draw(
+                voltage=voltage,
+                exposure=exposure,
+                seed=seed,
+                index=index,
+                objective_aperture=objective_aperture,
+                device=device,
+                **asdict(p),
+            )
+            return sample.scatter(
+                voltage=voltage,
+                ids=ids,
+                exposure=exposure,
+                device=device,
+                **asdict(p),
+            )
+        engine = self._engine(self.ice).to(device)
+        slabs = _seeded(engine, seed, index, engine.slabs)
+        nxy, nz = self.nxy, engine.nz
+        scattering = IterativeScattering(
+            nxy,
+            self.voxel_size,
+            voltage,
+            scattering_model=p.scattering_model,
+            klim=p.klim,
+            oversample=p.oversample,
+            crop=False,
+            alpha=p.alpha,
+            ews_curvature_sign=p.ews_curvature_sign,
+            progressbars=False,
+        ).to(device)
+        with torch.no_grad():
+            wave = scattering.multislice_slabs(slab for _, _, slab in slabs)
+        if uniform:
+            # As Sample.scatter: a constant absorption factorises out of
+            # every slice's transmission function.
+            wave = wave * math.exp(-scattering.sigma * self.voxel_size * nz * uniform)
+        return _exit_wave(
+            wave,
+            p,
+            ids,
+            voltage=voltage,
+            voxel_size=self.voxel_size,
+            nz=nz,
+            nxy=nxy,
+            pad_nxy=padded_nxy(nxy, False),
+            profile=profile,
+            damaged=False,
+            solvent_filtered=False,
+        )
+
     def _engine(
         self,
         ice: Ice,
@@ -764,6 +914,34 @@ class Field:
             save_clean_exitwaves=keep_dry,
             molecular_mass=self.molecular_mass,
         )
+
+
+def _seeded(
+    engine: MicrographSpecimenGenerator,
+    seed: int | None,
+    index: int,
+    draw: Callable[[], _T],
+) -> _T:
+    """
+    Run `draw`, which makes the field's random draws, seeded for draw
+    `index` of a run seeded with `seed`; the global RNG when `seed` is None.
+    """
+    if seed is None:
+        return draw()
+    # The crowd and ice draws are on the CPU; the shape packer's NumPy stream
+    # is seeded through `packing_seed` (mixed with the one the caller set, if
+    # any), restored after.
+    draw_seed = derive_seed(seed, index, stages.SEED_STAGE_SPECIMEN)
+    crowd = engine.crowd
+    packing_seed = None if crowd is None else crowd.packing_seed
+    try:
+        if crowd is not None:
+            crowd.packing_seed = stages.packer_seed(draw_seed, packing_seed)
+        with seeded_rng(draw_seed):
+            return draw()
+    finally:
+        if crowd is not None:
+            crowd.packing_seed = packing_seed
 
 
 def _absorption(

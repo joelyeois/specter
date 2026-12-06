@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import functools
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 from .._defaults import FFT_PAD_MARGIN
 from .._device_module import DeviceModule
@@ -645,6 +645,67 @@ class IterativeScattering(DeviceModule):
                 exitwave = self._checkpointed(chunk_fn, exitwave, V, checkpoint=True)
 
         return self._output(exitwave, canvas)
+
+    def multislice_slabs(
+        self, slabs: Iterable[torch.Tensor], batchsize: int = 1
+    ) -> torch.Tensor:
+        """
+        :meth:`multislice` of an unrotated volume handed over a slab at a time.
+
+        The volume never has to exist whole: a caller that builds each slab
+        just before it is consumed holds one at a time. The exit wave is the
+        one :meth:`multislice` gives at the identity pose for the volume the
+        slabs make up, bit for bit: every slice is transmitted and
+        propagated by the same operations, in the same order.
+
+        Parameters
+        ----------
+        slabs : iterable of torch.Tensor
+            Consecutive slabs of the volume, ``(B, k, nxy, nxy)``, real, in
+            the order the beam meets them: ascending z for the negative
+            Ewald-sphere sign, the only one supported.
+        batchsize : int, optional
+            ``B``, for the wave entering the first slice. Default 1.
+
+        Returns
+        -------
+        torch.Tensor
+            Complex exit wave, as :meth:`multislice` returns it.
+
+        Raises
+        ------
+        ValueError
+            Unless the model is multislice, without ``pad_fft`` and with the
+            negative Ewald-sphere sign.
+        """
+        if (
+            self.scattering_model != "multislice"
+            or self.pad_fft
+            or self.ews_curvature_sign != "negative"
+        ):
+            raise ValueError(
+                "multislice_slabs needs scattering_model='multislice', no "
+                "pad_fft and ews_curvature_sign='negative'"
+            )
+        Fk = (self.F_step_real + 1j * self.F_step_imag) * self.kmask
+        fine = self.nxy * self.oversample
+        exitwave = torch.ones(
+            batchsize, fine, fine, device=self.device, dtype=torch.complex64
+        )
+        scratch: dict[tuple[object, ...], torch.Tensor] = {}
+        for slab in slabs:
+            for slice_sample in slab.to(self.device).unbind(1):
+                t = transmission(
+                    slice_sample,
+                    self.oversample,
+                    self.sigma * self.pixel_size,
+                    self.alpha,
+                    scratch=scratch,
+                )
+                exitwave = ifft2(fft2(t * exitwave) * Fk)
+            # Released before the next slab is built.
+            del slab, slice_sample, t
+        return self._output(exitwave, self.nxy)
 
     def multislice_absorptive(
         self,

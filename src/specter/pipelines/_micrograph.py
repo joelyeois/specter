@@ -261,16 +261,6 @@ def run_micrograph(config: MicrographConfig) -> None:
         for i in track(range(n), description="Generating micrographs"):
             one = slice(i, i + 1)
             with torch.no_grad():
-                sample = field.draw(
-                    voltage=config.voltage,
-                    exposure=exposure[one],
-                    seed=run_seed,
-                    index=i,
-                    keep_dry=config.save_clean_exitwaves,
-                    objective_aperture=config.objective_aperture,
-                    device=device,
-                    **propagation,
-                )
                 beam = dict(
                     voltage=config.voltage,
                     ids=torch.tensor([i]),
@@ -278,13 +268,33 @@ def run_micrograph(config: MicrographConfig) -> None:
                     device=device,
                     **propagation,
                 )
-                waves = sample.scatter(**beam)
-                if exitwaves is not None:
-                    exitwaves.append(waves.pixels().cpu())
-                if clean_exitwaves is not None:
+                if clean_exitwaves is None:
+                    # Built and propagated a slab at a time where it can be,
+                    # so the field's volume never exists whole.
+                    sample = None
+                    waves = field.scatter(
+                        seed=run_seed,
+                        index=i,
+                        objective_aperture=config.objective_aperture,
+                        **beam,
+                    )
+                else:
+                    sample = field.draw(
+                        voltage=config.voltage,
+                        exposure=exposure[one],
+                        seed=run_seed,
+                        index=i,
+                        keep_dry=True,
+                        objective_aperture=config.objective_aperture,
+                        device=device,
+                        **propagation,
+                    )
+                    waves = sample.scatter(**beam)
                     clean_exitwaves.append(
                         sample.clean().scatter(**beam).pixels().cpu()
                     )
+                if exitwaves is not None:
+                    exitwaves.append(waves.pixels().cpu())
                 image = microscope.image(
                     waves,
                     ctf[one],

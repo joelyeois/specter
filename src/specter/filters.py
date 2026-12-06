@@ -139,15 +139,24 @@ def gaussian_blur3d(
     Z, Y, X = V.shape[-3:]
     nd = V.ndim
 
+    # Each intermediate is released as soon as the next exists, so at most
+    # two volume-sized tensors are alive at once (four, when the names held
+    # them to the end of their pass: 5.75 GiB of a 4096-pixel micrograph
+    # slab's 1.3 GiB).
+    def pass_(t: torch.Tensor, n: int) -> torch.Tensor:
+        t = F.pad(t.reshape(-1, 1, n), (r, r), mode=pad_mode)
+        return F.conv1d(t, weight)
+
     # x axis, already contiguous
-    t = F.conv1d(F.pad(V.reshape(-1, 1, X), (r, r), mode=pad_mode), weight)
-    out = t.reshape(*lead, Z, Y, X)
+    out = pass_(V, X).reshape(*lead, Z, Y, X)
     # y axis
-    t = out.transpose(-1, -2).contiguous().reshape(-1, 1, Y)
-    t = F.conv1d(F.pad(t, (r, r), mode=pad_mode), weight)
-    out = t.reshape(*lead, Z, X, Y).transpose(-1, -2)
+    t = out.transpose(-1, -2).contiguous()
+    del out
+    out = pass_(t, Y).reshape(*lead, Z, X, Y).transpose(-1, -2)
+    del t
     # z axis
     t = out.permute(*range(nd - 3), nd - 2, nd - 1, nd - 3).contiguous()
-    t = F.conv1d(F.pad(t.reshape(-1, 1, Z), (r, r), mode=pad_mode), weight)
-    out = t.reshape(*lead, Y, X, Z).permute(*range(nd - 3), nd - 1, nd - 3, nd - 2)
-    return out.contiguous()
+    del out
+    out = pass_(t, Z).reshape(*lead, Y, X, Z)
+    del t
+    return out.permute(*range(nd - 3), nd - 1, nd - 3, nd - 2).contiguous()

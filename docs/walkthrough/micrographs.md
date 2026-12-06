@@ -69,7 +69,10 @@ the slab. Bottom: the same section with ice, low-passed to 10 Å for display.
 
 `Sample.scatter` propagates the beam through the volume slice by slice and
 returns an `ExitWave`, which the lens and the camera image exactly as on the
-previous pages:
+previous pages. `Field.scatter` returns the same exit wave in one call
+without assembling the volume: it builds each z-slab on the device and
+propagates it as soon as it is complete, which is how `specter simulate
+micrograph` images a field too large to hold whole.
 
 ```python
 --8<-- "docs-figures/walkthrough/micrographs.py:image"

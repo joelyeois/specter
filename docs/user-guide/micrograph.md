@@ -212,18 +212,25 @@ This affects specimen construction only. `Scattering`'s own multislice
 chunking, which is unrelated and is not a `MicrographConfig` field, bounds
 memory during wave propagation.
 
-The specimen canvas itself is assembled in host memory, since at
-`micrograph_size` it is tens of gigabytes (500 × 4096 × 4096 voxels is
-33.5 GB in float32) and usually does not fit a device alongside the
-propagation. Every voxel operation on it still runs on the device: crowding
-duplicates are rotated there and stamped into the host canvas one at a
-time, and the ice is built and blended a z-slab at a time (the molecules
-of the whole canvas are drawn once and kept on the host; each slab is
-splatted, convolved and occupancy-weighted on the device and added back).
-Peak device memory during assembly is therefore a few slab canvases, and
-peak host memory is the canvas plus the multislice's streaming buffer. The
-multislice uploads the canvas if it fits and otherwise streams it a slice
-chunk at a time, which changes cost, not the result.
+The specimen is not assembled whole. The copies' positions and orientations
+and the ice's tiles are drawn first; the volume is then built a z-slab at a
+time on the device, where each slab's copies are stamped, its ice is
+splatted, convolved and weighted by the occupancy of the copies, and the
+slab is propagated as soon as it is complete (`Field.scatter`). Peak device
+memory is therefore a few slab canvases and the propagating wave, and the
+host holds the ice tiles within reach of the current slab rather than the
+volume, which at 500 × 4096 × 4096 voxels would be 33.5 GB in float32. The
+exit wave is the one the assembled volume gives.
+
+Saving the clean exit waves, the dose envelope on the specimen
+(`dose_envelope` with `dose_envelope_target = "specimen"`), solvent motion
+(`ice_motion_variance`), a spatially varying mean-free-path absorption field
+(`inelastic_mfp_specimen`, or `inelastic_mfp` under an ice profile), an
+objective aperture, a padded FFT canvas and `ice_model = "random"` each act
+on the whole volume. With any of them the volume is assembled in host
+memory, with every voxel operation still on the device a slab at a time, and
+the multislice streams it to the device a slice at a time; the result is the
+same, at a host-memory cost of the volume.
 
 ## Single-device only
 

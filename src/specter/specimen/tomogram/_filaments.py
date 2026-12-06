@@ -189,8 +189,11 @@ class _FilamentStageMixin:
                 # would happily pack cytosolic protein inside it, which is
                 # exactly what lumenal particles are not (microtubule inner
                 # proteins are explicitly out of scope -- see `_lattice`).
-                obstacle_mask = obstacle_mask | self._microtubule_lumen_mask(
-                    voxel_size, obstacle_mask.device
+                # Stamped straight into `obstacle_mask` (a fresh tensor):
+                # OR-ing a separate lumen mask into it held three
+                # volume-sized bools at once, 19 GiB at the 2 A grid.
+                self._microtubule_lumen_mask(
+                    voxel_size, obstacle_mask.device, out=obstacle_mask
                 )
         else:
             self.filament_instances = []
@@ -372,9 +375,15 @@ class _FilamentStageMixin:
         )
 
     def _microtubule_lumen_mask(
-        self, voxel_size: float, device: torch.device
+        self,
+        voxel_size: float,
+        device: torch.device,
+        out: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Voxels enclosed by a placed microtubule's wall, lumen included.
+
+        OR-ed into `out` in place and returned when given (a bool tensor of
+        the canvas shape); otherwise into a fresh all-False mask.
 
         Built by stamping a sphere of the tube's own radius at every ring of
         every axis polyline. Consecutive rings are one dimer repeat apart
@@ -383,7 +392,11 @@ class _FilamentStageMixin:
         distance transform over the full canvas.
         """
         nz, ny, nx = self.target_shape
-        mask = torch.zeros((nz, ny, nx), dtype=torch.bool, device=device)
+        mask = (
+            torch.zeros((nz, ny, nx), dtype=torch.bool, device=device)
+            if out is None
+            else out
+        )
 
         for tube in self.microtubule_instances:
             radius_vox = tube.lattice.radius / voxel_size

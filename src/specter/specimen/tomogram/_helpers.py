@@ -353,6 +353,11 @@ def _coarsen_grid_to_budget(
     return _coarsen_grid_by(target_shape, voxel_size, factor)
 
 
+# Fine voxels pooled per slab in `_downsample_mask_maxpool`: 256 MiB as
+# float32.
+_MAXPOOL_SLAB_VOXELS = 1 << 26
+
+
 def _downsample_mask_maxpool(
     mask: torch.Tensor, factor: int, field_shape: tuple[int, int, int]
 ) -> torch.Tensor:
@@ -366,15 +371,29 @@ def _downsample_mask_maxpool(
     ``pack_hard_spheres_3d``'s own coarse-field tolerance already accepts
     (see ``_resolve_exclusion_field_grid``), rather than a stricter
     erosion that risks losing thin true region.
+
+    Pooled a z-slab at a time: ``max_pool3d`` takes no bool input, and
+    converting the whole mask to float32 first held a copy four times the
+    mask's size -- 25 GiB at the 2 A production grid (750x3000x3000), the
+    largest transient of the build. Each slab spans a whole number of
+    pooling windows along z, so every coarse voxel sees exactly the fine
+    voxels it saw before and the result is identical.
     """
-    pooled = F.max_pool3d(
-        mask.to(torch.float32)[None, None],
-        kernel_size=factor,
-        stride=factor,
-        ceil_mode=True,
-    )[0, 0]
+    pooled = torch.empty(field_shape, dtype=torch.bool, device=mask.device)
+    plane = max(1, mask.shape[1] * mask.shape[2])
+    windows_per_slab = max(1, _MAXPOOL_SLAB_VOXELS // (plane * factor))
+    slab_z = windows_per_slab * factor
+    for z0 in range(0, mask.shape[0], slab_z):
+        slab = F.max_pool3d(
+            mask[z0 : z0 + slab_z].to(torch.float32)[None, None],
+            kernel_size=factor,
+            stride=factor,
+            ceil_mode=True,
+        )[0, 0]
+        k0 = z0 // factor
+        pooled[k0 : k0 + slab.shape[0]] = slab > 0
     assert tuple(pooled.shape) == field_shape
-    return pooled > 0
+    return pooled
 
 
 def _allowed_region_exclusion_field(

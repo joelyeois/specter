@@ -30,6 +30,8 @@ that build. Both are single-threaded; neither uses the GPU.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
+
 import cc3d
 import numpy as np
 import torch
@@ -216,3 +218,86 @@ def classify_membrane_regions(
     lumen_mask = non_shell & ~cytosol_mask
 
     return {"shell": shell_mask, "lumen": lumen_mask, "cytosol": cytosol_mask}
+
+
+#: Region code per voxel in `RegionMap.codes`, and in the ``_regions.mrc``
+#: segmentation `specter build tomogram` writes (which adds 3 for the
+#: carbon film's share of the shell).
+REGION_CODES: dict[str, int] = {"cytosol": 0, "shell": 1, "lumen": 2}
+
+# Voxels classified per slab in `classify_membrane_region_map`, so its bool
+# temporaries stay a small fraction of the volume.
+_CLASSIFY_SLAB_VOXELS = 1 << 26
+
+
+class RegionMap(Mapping[str, torch.Tensor]):
+    """
+    Shell/lumen/cytosol partition of a volume, stored as one code per voxel.
+
+    Reads as the ``{"shell", "lumen", "cytosol"}`` dict of boolean masks
+    that `classify_membrane_regions` returns, but holds a single uint8
+    volume of `REGION_CODES` instead of three bool ones: 6.3 GiB rather than
+    19 GiB at the 2 A production grid (750x3000x3000). Each lookup builds a
+    fresh mask, which the caller owns and may modify in place.
+
+    Parameters
+    ----------
+    codes : torch.Tensor
+        uint8 volume of `REGION_CODES` values, shape ``(Z, Y, X)``.
+    """
+
+    def __init__(self, codes: torch.Tensor) -> None:
+        self.codes = codes
+
+    def __getitem__(self, name: str) -> torch.Tensor:
+        return self.codes == REGION_CODES[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(("shell", "lumen", "cytosol"))
+
+    def __len__(self) -> int:
+        return 3
+
+
+def classify_membrane_region_map(
+    density: torch.Tensor,
+    density_threshold: float,
+    interior: torch.Tensor | None = None,
+) -> RegionMap:
+    """
+    Classify `density` as `classify_membrane_regions` does given `interior`,
+    into a `RegionMap`.
+
+    Shell is ``density > density_threshold``, lumen is `interior` minus the
+    shell, and cytosol is the rest: voxel for voxel the masks that
+    `classify_membrane_regions` returns for the same `interior` (None meaning
+    no lumen). Built a z-slab at a time, so no volume-sized bool is
+    allocated on the way.
+
+    Parameters
+    ----------
+    density : torch.Tensor
+        Rasterized density, shape ``(Z, Y, X)``.
+    density_threshold : float
+        Density above which a voxel is shell.
+    interior : torch.Tensor, optional
+        Boolean mask of the voxels inside any membrane's solid, shaped like
+        `density`. Default None: no lumen.
+
+    Returns
+    -------
+    RegionMap
+        The partition, its codes on `density`'s device.
+    """
+    codes = torch.zeros(density.shape, dtype=torch.uint8, device=density.device)
+    plane = max(1, density.shape[1] * density.shape[2])
+    slab_z = max(1, _CLASSIFY_SLAB_VOXELS // plane)
+    for z0 in range(0, density.shape[0], slab_z):
+        z1 = z0 + slab_z
+        shell = density[z0:z1] > density_threshold
+        out = codes[z0:z1]
+        out.masked_fill_(shell, REGION_CODES["shell"])
+        if interior is not None:
+            lumen = interior[z0:z1].to(density.device) & ~shell
+            out.masked_fill_(lumen, REGION_CODES["lumen"])
+    return RegionMap(codes)

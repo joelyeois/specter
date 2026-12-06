@@ -119,6 +119,7 @@ from ._helpers import (
     resolve_accumulator_device,
 )
 from ...random_seed import derive_seed
+from ._regions import RegionMap
 from ._specs import (
     BeadPlacement,
     MembraneInstance,
@@ -358,9 +359,11 @@ class TomogramSpecimenGenerator(
 
     Attributes
     ----------
-    regions : dict of str to torch.Tensor
-        ``{"shell", "lumen", "cytosol"}`` boolean masks, set after
-        `generate()` runs (see `classify_membrane_regions`) -- computed on
+    regions : RegionMap
+        ``{"shell", "lumen", "cytosol"}`` boolean masks, by name, set after
+        `generate()` runs (see `classify_membrane_regions`); a mapping that
+        stores one uint8 code per voxel and builds each mask when it is
+        looked up (see `RegionMap`) -- computed on
         the COMPOSITED (all instances merged) volume. ``"shell"`` holds the
         carbon film as well as the bilayers, which is what keeps the packed
         species off the film.
@@ -550,7 +553,8 @@ class TomogramSpecimenGenerator(
             device, accumulator_device, target_shape
         )
 
-        self.regions: dict[str, torch.Tensor] | None = None
+        self.regions: RegionMap | None = None
+        self._pending_shell_masks: list[tuple[MembraneInstance, torch.Tensor]] = []
         self.carbon_mask: torch.Tensor | None = None
         self.membrane_labels: torch.Tensor | None = None
         # The subset of `membrane_instances` that actually made it into the
@@ -638,6 +642,11 @@ class TomogramSpecimenGenerator(
                 voxel_size,
             )
 
+        # The obstacle mask is spent once the protein stages have run, and
+        # the shell labels are the build's last volume-sized allocation:
+        # released first, it is not part of that peak.
+        del obstacle_mask
+        self._stage_membrane_labels(voxel_size)
         self.instance_labels = instance_labels
         return volume
 
@@ -772,19 +781,15 @@ class TomogramSpecimenGenerator(
         )
 
         assert self.regions is not None  # set by _stage_membranes
+        # A fresh mask (`RegionMap` builds one per lookup), so it is this
+        # stage's own to modify in place, as it is below and again when it
+        # becomes the occupancy grid.
         region_mask = self.regions[location]
         if obstacle_mask is not None:
-            # Negate first, then AND in place: `region_mask & ~obstacle`
-            # held the negation AND the result at once, and at a
-            # 300x1200x1200 tomogram each bool is 0.40 GiB. Profiled as
-            # the single largest allocation site in a default run, 3.22
-            # GiB across four blocks, since both regions are built while
-            # the originals are still referenced.
-            #
-            # Writing into the negation, never into self.regions -- that
-            # is kept for later stages and must not be mutated here.
-            region_mask = ~obstacle_mask
-            region_mask &= self.regions[location]
+            # In place, with no negated copy: `region_mask & ~obstacle`
+            # held the negation AND the result at once, each a volume-sized
+            # bool.
+            region_mask.masked_fill_(obstacle_mask, False)
         # Chunked: a plain .sum() on a volume-sized bool promotes every
         # element to int64 first, 3.22 GiB for a 300x1200x1200 mask, and
         # profiled as the largest single allocation in a default run.
@@ -817,7 +822,11 @@ class TomogramSpecimenGenerator(
         pack_voxel, pack_shape, pack_factor = self._packing_grid(
             self.target_shape, voxel_size
         )
-        occupancy = ~region_mask
+        # Negated in place, and the region mask's name dropped: nothing
+        # below reads it, and on a coarsened packing grid this leaves only
+        # the pooled grid alive rather than two volume-sized bools.
+        occupancy = region_mask.logical_not_()
+        del region_mask
         if pack_factor > 1:
             occupancy = _downsample_mask_maxpool(occupancy, pack_factor, pack_shape)
 
@@ -1071,10 +1080,11 @@ class TomogramSpecimenGenerator(
         # classification runs unconditionally, right after membrane
         # compositing -- see that method's own body).
         assert self.regions is not None
+        # A fresh mask per `RegionMap` lookup, so combined in place.
         forbidden = self.regions["shell"].cpu()
         if obstacle_mask is not None:
-            forbidden = forbidden | obstacle_mask.cpu()
-        allowed = ~forbidden
+            forbidden |= obstacle_mask.cpu()
+        allowed = forbidden.logical_not_()
 
         allowed_field, exclusion_field, field_voxel_size, field_origin = (
             _allowed_region_exclusion_field(allowed, target_shape, voxel_size)

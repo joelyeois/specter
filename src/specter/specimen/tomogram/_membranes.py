@@ -2,9 +2,9 @@
 Membrane stage of `TomogramSpecimenGenerator`: placing each
 :class:`MembraneInstance` by bounding sphere, generating it with its
 transmembrane proteins, max-merging it into the shared canvas, then
-classifying shell/lumen/cytosol regions on the composite and labelling each
-instance's shell. See `._generator`'s module docstring for where this runs
-in the generation order.
+classifying shell/lumen/cytosol regions on the composite and, once every
+other stage has run, labelling each instance's shell. See `._generator`'s
+module docstring for where this runs in the generation order.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from ._helpers import (
     _stage_seed,
     SEED_MEMBRANE_PACKING,
 )
-from ._regions import classify_membrane_regions
+from ._regions import RegionMap, classify_membrane_region_map
 from ._specs import MembraneInstance
 
 
@@ -51,8 +51,9 @@ class _MembraneStageMixin:
     accumulator_device: torch.device
     progressbars: bool
     retain_membrane_fields: bool
-    regions: dict[str, torch.Tensor] | None
+    regions: RegionMap | None
     membrane_labels: torch.Tensor | None
+    _pending_shell_masks: list[tuple[MembraneInstance, torch.Tensor]]
     placed_membrane_instances: list[MembraneInstance]
     transmembrane_placements: list[TransmembranePlacement]
 
@@ -131,18 +132,12 @@ class _MembraneStageMixin:
             disable=not self.progressbars or not self.membrane_instances,
         )
 
-        _membrane_label_start = phase_start(
-            "  Shell labelling",
-            disable=not self.progressbars or not self.membrane_instances,
-        )
-        self._label_membrane_shells(
-            instance_shell_masks, tuple(volume.shape), voxel_size
-        )
-        phase_done(
-            "  Shell labelling",
-            _membrane_label_start,
-            disable=not self.progressbars or not self.membrane_instances,
-        )
+        # The shells are labelled at the end of `generate()`, not here:
+        # nothing in between reads `membrane_labels`, and an int32 volume
+        # held through the protein stages sat on their peak, 25 GiB of it at
+        # the 2 A production grid. The per-instance masks it is built from
+        # are small.
+        self._pending_shell_masks = instance_shell_masks
         phase_done(
             f"Membranes ({len(instance_shell_masks)}/"
             f"{len(self.membrane_instances)} instance(s) placed)",
@@ -542,9 +537,27 @@ class _MembraneStageMixin:
         if threshold is None:
             peak = float(volume.max())
             threshold = 0.05 * peak if peak > 0 else 0.0
-        if interior is None:
-            interior = torch.zeros(volume.shape, dtype=torch.bool, device=volume.device)
-        self.regions = classify_membrane_regions(volume, threshold, interior)
+        # Slab-wise into one uint8 code volume: the three bool masks
+        # `classify_membrane_regions` returns are 19 GiB at the 2 A grid,
+        # held from here to the end of the build. No interior means no
+        # lumen, as an all-False interior would.
+        self.regions = classify_membrane_region_map(volume, threshold, interior)
+
+    def _stage_membrane_labels(self, voxel_size: float) -> None:
+        """Label the shells `_stage_membranes` composited (``self.membrane_labels``)."""
+        _membrane_label_start = phase_start(
+            "Membrane shell labelling",
+            disable=not self.progressbars or not self.membrane_instances,
+        )
+        self._label_membrane_shells(
+            self._pending_shell_masks, self.target_shape, voxel_size
+        )
+        self._pending_shell_masks = []
+        phase_done(
+            "Membrane shell labelling",
+            _membrane_label_start,
+            disable=not self.progressbars or not self.membrane_instances,
+        )
 
     def _label_membrane_shells(
         self,

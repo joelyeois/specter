@@ -327,3 +327,106 @@ def test_an_interior_keeps_the_lumen_of_a_shell_cut_by_a_face() -> None:
     total = masks["shell"].int() + masks["lumen"].int() + masks["cytosol"].int()
     assert bool((total == 1).all())
     assert not bool((masks["lumen"] & ~interior).any())
+
+
+def test_region_map_matches_the_mask_classifier_slab_by_slab(monkeypatch) -> None:
+    """`classify_membrane_region_map` is `classify_membrane_regions` given an
+    interior, voxel for voxel, however the volume is cut into slabs.
+
+    It replaces three volume-sized bools (19 GiB at the 2 A production
+    grid) with one uint8 code volume, so each lookup must return exactly the
+    mask the dict held, and a fresh one the caller may modify.
+    """
+    import specter.specimen.tomogram._regions as regions_module
+    from specter.specimen.tomogram._regions import classify_membrane_region_map
+
+    n, radius = 23, 7.0
+    zz, yy, xx = torch.meshgrid(
+        torch.arange(n), torch.arange(n), torch.arange(n), indexing="ij"
+    )
+    r = torch.sqrt((zz - 3.0) ** 2 + (yy - 11.0) ** 2 + (xx - 11.0) ** 2).float()
+    density = torch.exp(-((r - radius) ** 2) / (2 * 1.5**2))
+    interior = r < radius
+    threshold = 0.05 * float(density.max())
+    want = classify_membrane_regions(density, threshold, interior)
+    # One plane per slab, five planes, and the whole volume at once.
+    for slab_voxels in (n * n, 5 * n * n, n**3):
+        monkeypatch.setattr(regions_module, "_CLASSIFY_SLAB_VOXELS", slab_voxels)
+        got = classify_membrane_region_map(density, threshold, interior)
+        assert got.codes.dtype == torch.uint8
+        assert set(got) == {"shell", "lumen", "cytosol"}
+        for name, mask in want.items():
+            assert torch.equal(got[name], mask), (slab_voxels, name)
+    got["lumen"].fill_(True)
+    assert torch.equal(got["lumen"], want["lumen"])
+    no_interior = classify_membrane_region_map(density, threshold)
+    assert not bool(no_interior["lumen"].any())
+    assert torch.equal(no_interior["shell"], want["shell"])
+
+
+@pytest.mark.parametrize("shape", [(24, 16, 16), (23, 17, 15)])
+def test_slab_wise_mask_maxpool_matches_pooling_the_whole_mask(
+    shape, monkeypatch
+) -> None:
+    """Pooling a z-slab at a time gives the whole-volume ``max_pool3d`` result.
+
+    Converting the whole mask to float32 for one pool held 25 GiB at the 2 A
+    grid. Slabs span whole pooling windows, including the ragged last one
+    that ``ceil_mode`` keeps, so no coarse voxel may change.
+    """
+    import torch.nn.functional as F
+
+    import specter.specimen.tomogram._helpers as helpers
+
+    generator = torch.Generator().manual_seed(0)
+    mask = torch.rand(shape, generator=generator) > 0.97
+    for factor in (2, 3, 4):
+        want = (
+            F.max_pool3d(
+                mask.float()[None, None],
+                kernel_size=factor,
+                stride=factor,
+                ceil_mode=True,
+            )[0, 0]
+            > 0
+        )
+        field_shape = tuple(want.shape)
+        # One window of planes per slab, two, and everything at once.
+        for windows in (1, 2, 100):
+            monkeypatch.setattr(
+                helpers,
+                "_MAXPOOL_SLAB_VOXELS",
+                windows * factor * shape[1] * shape[2],
+            )
+            got = helpers._downsample_mask_maxpool(mask, factor, field_shape)
+            assert got.dtype == torch.bool
+            assert torch.equal(got, want), (factor, windows)
+
+
+def test_streaming_mrc_writer_casts_slab_by_slab(tmp_path, monkeypatch) -> None:
+    """`_write_volume_mrc(dtype=...)` writes the same file as writing the
+    whole array's ``astype(dtype)``, whatever the slab size, and the file is
+    exactly the size its header describes.
+    """
+    import os
+
+    import mrcfile
+    import numpy as np
+
+    import specter.pipelines._tomogram as tomogram_pipeline
+
+    rng = np.random.default_rng(1)
+    labels = rng.integers(0, 40000, size=(13, 9, 11)).astype("int32")
+    for slab_z in (1, 4, 64):
+        monkeypatch.setattr(tomogram_pipeline, "_MRC_WRITE_SLAB_Z", slab_z)
+        cast_path = str(tmp_path / f"cast-{slab_z}.mrc")
+        ref_path = str(tmp_path / f"ref-{slab_z}.mrc")
+        tomogram_pipeline._write_volume_mrc(cast_path, labels, 2.0, dtype="uint16")
+        tomogram_pipeline._write_volume_mrc(ref_path, labels.astype("uint16"), 2.0)
+        with open(cast_path, "rb") as a, open(ref_path, "rb") as b:
+            assert a.read() == b.read(), slab_z
+        with mrcfile.open(cast_path) as mrc:
+            assert mrc.data.dtype == np.uint16
+            assert np.array_equal(np.asarray(mrc.data), labels.astype("uint16"))
+            assert float(mrc.header.dmax) == float(labels.max())
+        assert os.path.getsize(cast_path) == 1024 + labels.size * 2

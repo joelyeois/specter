@@ -63,6 +63,7 @@ from specter.specimen._parallel_render import (
 from specter.devices import parse_device, resolve_available_device
 from specter.random_seed import derive_seed
 from specter.specimen.tomogram import SEED_MEMBRANE_INSTANCES
+from specter.specimen.tomogram._regions import REGION_CODES
 from specter.progress import console, section
 from specter.tilt import volume_shape_for_tilt
 from ._common import (
@@ -137,6 +138,7 @@ def _write_volume_mrc(
     array: "np.ndarray",
     voxel_size: float,
     label: str | None = None,
+    dtype: "str | np.dtype | None" = None,
 ) -> None:
     """
     Write a volume to MRC without letting mrcfile reduce it whole.
@@ -149,24 +151,34 @@ def _write_volume_mrc(
     262 s -- half the run's wall clock -- and its temporary is a
     substantial share of the peak RSS. The write itself is ~31 s.
 
-    Memory-mapping the file and filling it a slab at a time writes the same
-    bytes and accumulates the same four statistics, with nothing
-    volume-sized allocated on top of the array already in hand.
+    Filling the file a slab at a time writes the same bytes and accumulates
+    the same four statistics, with nothing volume-sized allocated on top of
+    the array already in hand. The slabs go through an ordinary file handle
+    rather than mrcfile's memory map: every page written through the map
+    stays mapped into this process until it closes, so a 27 GB volume
+    counted 27 GB of resident memory on top of the canvases still alive.
+    Written with ``write``, the same pages sit in the kernel's page cache,
+    which is not this process's to hold. A cast to `dtype` is made a slab
+    at a time too, so a label volume never has a whole-volume uint16 copy.
 
     Parameters
     ----------
     path : str
         Destination file. Overwritten if it exists.
     array : numpy.ndarray
-        Volume to write, shape ``(Z, Y, X)``, already in its final dtype.
+        Volume to write, shape ``(Z, Y, X)``.
     voxel_size : float
         Isotropic voxel size in Angstrom, written to the header.
     label : str, optional
         A text label for the header, at most 80 characters.
+    dtype : str or numpy.dtype, optional
+        Dtype to write, cast slab by slab with numpy's ``astype``. Default
+        None: `array`'s own.
     """
     import mrcfile
     import numpy as np
 
+    dtype = np.dtype(array.dtype if dtype is None else dtype)
     nz = array.shape[0]
     total = float(array.size)
     vmin = np.inf
@@ -175,15 +187,21 @@ def _write_volume_mrc(
     with mrcfile.new_mmap(
         path,
         shape=array.shape,
-        mrc_mode=mrcfile.utils.mode_from_dtype(array.dtype),
+        mrc_mode=mrcfile.utils.mode_from_dtype(dtype),
         overwrite=True,
     ) as mrc:
-        for z0 in range(0, nz, _MRC_WRITE_SLAB_Z):
-            slab = array[z0 : z0 + _MRC_WRITE_SLAB_Z]
-            mrc.data[z0 : z0 + _MRC_WRITE_SLAB_Z] = slab
-            vmin = min(vmin, float(slab.min()))
-            vmax = max(vmax, float(slab.max()))
-            accum += float(slab.sum(dtype=np.float64))
+        # The map only allocated the file and lays out the header; the data
+        # block is never touched through it (see above).
+        file_dtype = mrc.data.dtype
+        offset = mrc.header.nbytes + int(mrc.header.nsymbt)
+        with open(path, "r+b") as stream:
+            stream.seek(offset)
+            for z0 in range(0, nz, _MRC_WRITE_SLAB_Z):
+                slab = array[z0 : z0 + _MRC_WRITE_SLAB_Z].astype(dtype, copy=False)
+                np.ascontiguousarray(slab, dtype=file_dtype).tofile(stream)
+                vmin = min(vmin, float(slab.min()))
+                vmax = max(vmax, float(slab.max()))
+                accum += float(slab.sum(dtype=np.float64))
         mean = accum / total
 
         # Second pass for the RMS, deliberately, rather than deriving it
@@ -193,7 +211,7 @@ def _write_volume_mrc(
         # which a scattering potential in volts does.
         sq = 0.0
         for z0 in range(0, nz, _MRC_WRITE_SLAB_Z):
-            slab = array[z0 : z0 + _MRC_WRITE_SLAB_Z]
+            slab = array[z0 : z0 + _MRC_WRITE_SLAB_Z].astype(dtype, copy=False)
             d = slab.astype(np.float64, copy=False) - mean
             sq += float(np.dot(d.reshape(-1), d.reshape(-1)))
 
@@ -712,7 +730,7 @@ def _run_single_tomogram(config: TomogramConfig) -> None:
     mrc_path = tomogram_output_path(config)
     _write_volume_mrc(
         mrc_path,
-        volume.cpu().numpy().astype("float32", copy=False),
+        volume.cpu().numpy(),
         config.voxel_size,
         # What `specter simulate tiltseries` sizes its images from, so the
         # wider volume is imaged at the field of view it was built for.
@@ -721,7 +739,12 @@ def _run_single_tomogram(config: TomogramConfig) -> None:
             if config.max_tilt_angle is None
             else field_of_view_label(gen.field_of_view)
         ),
+        dtype="float32",
     )
+    # Nothing below reads the density, and the label volumes are written
+    # one at a time, each released as soon as it is on disk: holding the
+    # density through them kept 25 GiB alive at the 2 A production grid.
+    del volume
     console.print(f"  [green]✓[/green] {mrc_path}")
 
     if config.write_picks:
@@ -766,16 +789,14 @@ def _run_single_tomogram(config: TomogramConfig) -> None:
                 dtype = "float32"
             path = os.path.join(output_dir, config.filename + suffix)
             _write_volume_mrc(
-                path, labels.cpu().numpy().astype(dtype), config.voxel_size
+                path, labels.cpu().numpy(), config.voxel_size, dtype=dtype
             )
             console.print(f"  [green]✓[/green] {path}")
 
         assert gen.instance_labels is not None
-        # Each int32 label volume is released as soon as its uint16 host copy
-        # exists, rather than all three staying live until the function
-        # returns. At the 2 A production grid that is 27 GiB dropped per
-        # volume against the 13.5 GiB copy that replaces it, on the one host
-        # array the writer still needs.
+        # Each label volume is released as soon as it is written, rather than
+        # all of them staying live until the function returns; the writer
+        # casts to uint16 a slab at a time.
         _write_label_mrc("_protein_labels.mrc", gen.instance_labels, "uint16")
         gen.instance_labels = None
 
@@ -783,17 +804,21 @@ def _run_single_tomogram(config: TomogramConfig) -> None:
             assert gen.membrane_labels is not None
             _write_label_mrc("_membrane_labels.mrc", gen.membrane_labels, "uint16")
 
-            assert gen.regions is not None
-            regions_volume = torch.zeros_like(gen.membrane_labels)
             gen.membrane_labels = None
-            regions_volume[gen.regions["shell"]] = 1
-            regions_volume[gen.regions["lumen"]] = 2
+            assert gen.regions is not None
+            # The generator's own region codes are this file's classes
+            # (0 cytosol, 1 shell, 2 lumen), so they are written as they
+            # are, taken over rather than copied.
+            regions_volume = gen.regions.codes
+            gen.regions = None
             # The classifier counts the film as shell, which keeps the packed
             # species off it; the file is membrane ground truth, so the film
             # gets a class of its own there.
             if gen.carbon_mask is not None:
-                regions_volume[gen.carbon_mask & gen.regions["shell"]] = 3
-            gen.regions = None
+                carbon_shell = regions_volume == REGION_CODES["shell"]
+                carbon_shell &= gen.carbon_mask
+                regions_volume.masked_fill_(carbon_shell, 3)
+                del carbon_shell
             gen.carbon_mask = None
             _write_label_mrc("_regions.mrc", regions_volume, "uint16")
             del regions_volume

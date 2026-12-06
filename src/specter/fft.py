@@ -757,6 +757,95 @@ def _apply_radial_envelope_on_device_(
     del spectrum
 
 
+def convolve_periodic_radial_(
+    v: torch.Tensor,
+    kernel: torch.Tensor,
+    pixel_size: float,
+    envelope: Callable[[torch.Tensor], torch.Tensor],
+) -> None:
+    """
+    Convolve a volume periodically with a kernel and filter it by a radial
+    envelope, in place, in one pass through its spectrum.
+
+    The same result, to float rounding, as the periodic convolution of
+    :func:`~specter.potential.potential_from_deltas` (``boundary="periodic"``,
+    the kernel's centre voxel ``k // 2`` on each delta) followed by
+    :func:`apply_radial_envelope_`: both are periodic filters on the same
+    grid, so their transfer functions multiply. Done separately, a deep
+    canvas was transformed twice; this transforms it once. What an ice draw
+    under an exposure filter costs (1709 x 512^2: 0.21 s against 0.08 s).
+
+    The kernel's transfer function on the canvas grid is formed a z-slab at a
+    time from the 2D transforms of its planes, so no canvas-sized copy of it
+    is held.
+
+    Parameters
+    ----------
+    v : torch.Tensor
+        Real volume, ``(Z, Y, X)``, filtered in place on its own device.
+    kernel : torch.Tensor
+        ``(kz, ky, kx)``, no larger than `v` along any axis.
+    pixel_size : float
+        Voxel size in Angstrom.
+    envelope : callable
+        As for :func:`apply_radial_envelope_`.
+
+    Notes
+    -----
+    On a CUDA out-of-memory error the transform runs on the host, as for
+    :func:`apply_radial_envelope_`.
+    """
+    if any(k > n for k, n in zip(kernel.shape, v.shape)):
+        raise ValueError(
+            f"kernel {tuple(kernel.shape)} is larger than the volume "
+            f"{tuple(v.shape)} along some axis; a periodic convolution would "
+            "wrap the kernel onto itself"
+        )
+    try:
+        _convolve_periodic_radial_on_device_(v, kernel, pixel_size, envelope)
+    except torch.OutOfMemoryError:
+        if not v.is_cuda:
+            raise
+        torch.cuda.empty_cache()
+        host = v.cpu()
+        _convolve_periodic_radial_on_device_(host, kernel, pixel_size, envelope)
+        v.copy_(host)
+        del host
+
+
+def _convolve_periodic_radial_on_device_(
+    v: torch.Tensor,
+    kernel: torch.Tensor,
+    pixel_size: float,
+    envelope: Callable[[torch.Tensor], torch.Tensor],
+) -> None:
+    """:func:`convolve_periodic_radial_` on `v`'s own device, with no fallback."""
+    nz, ny, nx = v.shape
+    kz, ky, kx = kernel.shape
+    cz, cy, cx = kz // 2, ky // 2, kx // 2
+    # Each kernel plane on the (Y, X) grid, its centre voxel at the origin,
+    # transformed: K^(m, ky, kx) = sum_j exp(-2 pi i m (j - cz) / nz) K2_j.
+    planes = torch.zeros((kz, ny, nx), dtype=v.dtype, device=v.device)
+    planes[:, :ky, :kx] = kernel.to(device=v.device, dtype=v.dtype)
+    planes = torch.roll(planes, shifts=(-cy, -cx), dims=(1, 2))
+    k2 = torch.fft.rfft2(planes).reshape(kz, -1)
+    del planes
+    offsets = torch.arange(kz, device=v.device, dtype=torch.float64) - cz
+
+    def factor(z0: int, z1: int) -> torch.Tensor:
+        m = torch.arange(z0, z1, device=v.device, dtype=torch.float64)
+        turns = torch.remainder(m[:, None] * offsets[None, :], nz) / nz
+        phase = torch.polar(torch.ones_like(turns), -2 * np.pi * turns)
+        return (phase.to(k2.dtype) @ k2).reshape(z1 - z0, ny, nx // 2 + 1)
+
+    spectrum = _radial_rfft3(v)
+    _multiply_radial_envelope(
+        spectrum, spectrum, v.shape, pixel_size, envelope, factor=factor
+    )
+    _radial_irfft3_into(spectrum, v)
+    del spectrum
+
+
 _RADIAL_FFT_MAX_ELEMENTS = 1 << 22
 _RADIAL_FFT_SINGLE_BATCH_ELEMENTS = 1 << 26
 
@@ -818,8 +907,14 @@ def _multiply_radial_envelope(
     shape: Sequence[int],
     pixel_size: float,
     envelope: Callable[[torch.Tensor], torch.Tensor],
+    factor: Callable[[int, int], torch.Tensor] | None = None,
 ) -> None:
-    """``out = spectrum * envelope(|k|)``, a z-slab at a time; `out` may be `spectrum`."""
+    """
+    ``out = spectrum * envelope(|k|)``, a z-slab at a time; `out` may be `spectrum`.
+
+    `factor(z0, z1)`, when given, is a further ``(z1 - z0, Y, X // 2 + 1)``
+    transfer function the slab's envelope is multiplied by first.
+    """
     nz, ny, nx = shape
     dev = spectrum.device
     slab = max(1, min(nz, _RADIAL_ENVELOPE_MAX_ELEMENTS // (ny * (nx // 2 + 1))))
@@ -854,6 +949,8 @@ def _multiply_radial_envelope(
         i1 = (i0 + 1).clamp_(max=n_table - 1)
         weight = env_table[i0]
         weight.lerp_(env_table[i1], frac)
+        if factor is not None:
+            weight = factor(z0, z1).mul_(weight)
         if out is spectrum:
             spectrum[z0:z1] *= weight
         else:

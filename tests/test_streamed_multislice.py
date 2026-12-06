@@ -290,3 +290,104 @@ def test_an_undamaged_specimen_in_ice_streams_to_the_same_wave(
         streamed = _scatter(specimen, True, **kwargs)
     assert calls, "the streamed path was not taken"
     assert torch.equal(streamed, whole)
+
+
+def test_rotating_several_volumes_gives_each_one_s_rotation() -> None:
+    """One NUFFT point set for every field is each field's own rotation, bit for bit."""
+    from specter.rotations._exact import rotate_volume_exact, rotate_volumes_exact
+
+    g = torch.Generator().manual_seed(3)
+    volumes = [torch.rand(20, 20, 20, generator=g) for _ in range(3)]
+    for v in volumes:
+        v[:3] = 0.0
+    R = rotations.random_rotation_matrix(2).reshape(2, 3, 3)
+    theta = rotations.build_affine_matrix(R, torch.rand(2, 3, generator=g) * 0.05)
+    together = rotate_volumes_exact(volumes, theta)
+    for v, got in zip(volumes, together):
+        assert torch.equal(got, rotate_volume_exact(v, theta))
+
+
+def test_a_crowd_that_has_stamped_still_pickles() -> None:
+    import pickle
+
+    crowd = CrowdWithDuplicates(
+        _template(), PIXEL, 20.0, nxy_out=48, nz_out=70, progressbars=False
+    )
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(4)
+        placed = crowd.placements()
+    crowd.stamp_rows(torch.zeros(16, 48, 48), 0, placed)
+    assert "_stamp_plans" in crowd.__dict__
+    clone = pickle.loads(pickle.dumps(crowd))
+    assert "_stamp_plans" not in clone.__dict__
+    assert "_stamp_plans" in crowd.__dict__
+
+
+def test_the_fused_ice_filter_is_the_convolution_then_the_filter() -> None:
+    """The water kernel and the exposure envelope applied as one transform."""
+    from specter.fft import apply_radial_envelope_, convolve_periodic_radial_
+    from specter.potential import potential_from_deltas
+
+    g = torch.Generator().manual_seed(5)
+    deltas = torch.rand(23, 18, 20, generator=g)
+    kernel = torch.rand(5, 5, 5, generator=g)
+
+    def envelope(k: torch.Tensor) -> torch.Tensor:
+        return torch.exp(-((k / 0.2) ** 2))
+
+    two_step = potential_from_deltas(
+        deltas.clone(), kernel, backend="fftconvolve", boundary="periodic"
+    )
+    apply_radial_envelope_(two_step, 1.3, envelope)
+    fused = deltas.clone()
+    convolve_periodic_radial_(fused, kernel, 1.3, envelope)
+    torch.testing.assert_close(
+        fused, two_step, rtol=0, atol=1e-5 * two_step.abs().max()
+    )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_the_stamping_kernel_gives_grid_sample_s_rows() -> None:
+    """`add_rotated_rows_` on CUDA: the rows rotate_volume gives, added, bit for bit."""
+    from specter.rotations._stamp import add_rotated_rows_, rotated_rows_terms
+
+    g = torch.Generator(device="cuda").manual_seed(0)
+    template = torch.rand(41, 41, 41, device="cuda", generator=g)
+    canvas = torch.rand(30, 90, 90, device="cuda", generator=g)
+    for seed in range(4):
+        torch.manual_seed(seed)
+        R = rotations.random_rotation_matrix(1).reshape(1, 3, 3).cuda()
+        theta = rotations.build_affine_matrix(R, (torch.rand(1, 3) * 0.02).cuda())
+        rows, ys, xs = slice(5 + seed, 25 + seed), slice(2, 41), slice(0, 37)
+        want = canvas.clone()
+        copy = rotations.rotate_volume(
+            template, theta, padding_mode="zeros", z_rows=rows
+        )[0]
+        want[3:23, 10:49, 20:57] += copy[:, ys, xs]
+        got = canvas.clone()
+        terms = rotated_rows_terms(tuple(template.shape), theta) if seed % 2 else None
+        add_rotated_rows_(
+            got[3:23, 10:49, 20:57], template, theta, rows, ys, xs, terms=terms
+        )
+        assert torch.equal(got, want)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+@pytest.mark.parametrize("pad", [0, 16])
+def test_the_ice_blend_kernel_gives_the_tensor_operations(pad: int) -> None:
+    from specter.imaging import _stages
+
+    g = torch.Generator(device="cuda").manual_seed(1)
+    n, z = 32, 12
+    size = n + 2 * pad
+    ice = torch.rand(1, 40, n, n, device="cuda", generator=g) * 5.0
+    V = torch.randn(1, z, size, size, device="cuda", generator=g)
+    occupancy = torch.randn(1, z, size, size, device="cuda", generator=g) * 0.7 + 0.5
+    want = V.clone()
+    free = occupancy.clone().neg_().add_(1.0).clamp_(0.0, 1.0).to(torch.float16)
+    _stages.solvate_slab(want, [ice], 7, pixel_size=1.0, nxy=n, pad=pad, free=free)
+    got = V.clone()
+    _stages.solvate_occupied_slab(
+        got, [ice], 7, pixel_size=1.0, nxy=n, pad=pad, occupancy=occupancy.clone()
+    )
+    assert torch.equal(got, want)

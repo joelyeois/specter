@@ -9,7 +9,8 @@ from __future__ import annotations
 
 
 import math
-from typing import TYPE_CHECKING, Literal
+import weakref
+from typing import TYPE_CHECKING, Any, Literal
 
 from ._device_module import DeviceModule
 import roma
@@ -22,6 +23,7 @@ from .progress import track
 
 from . import rotations
 from .rotations import fold_subvoxel_offsets
+from .rotations._stamp import add_rotated_rows_, rotated_rows_terms
 
 if TYPE_CHECKING:
     from .ice import IceProfile
@@ -917,8 +919,7 @@ class CrowdWithDuplicates(DeviceModule):
         template, theta, whole = placed
         canvas = (self.nz_out, self.nxy_out, self.nxy_out)
         z_end = z_start + into.shape[0]
-        # As insert_particles_into_micrograph places them.
-        centres = (whole.to(template.device) / self.dx).round().long().cpu().tolist()
+        centres, terms = self._stamp_plan(placed)
         for i, (px, py, pz) in enumerate(centres):
             bounds = clip_insert_bounds(
                 (canvas[0] // 2 + pz, canvas[1] // 2 + py, canvas[2] // 2 + px),
@@ -934,12 +935,57 @@ class CrowdWithDuplicates(DeviceModule):
             rows = slice(
                 src[0].start + lo - dst[0].start, src[0].start + hi - dst[0].start
             )
-            copy = rotations.rotate_volume(
-                template, theta[i : i + 1], padding_mode="zeros", z_rows=rows
-            )[0]
-            into[lo - z_start : hi - z_start, dst[1], dst[2]] += copy[:, src[1], src[2]]
-            del copy
+            add_rotated_rows_(
+                into[lo - z_start : hi - z_start, dst[1], dst[2]],
+                template,
+                theta[i : i + 1],
+                rows,
+                src[1],
+                src[2],
+                terms=None if terms is None else terms[i],
+            )
         return into
+
+    def _stamp_plan(
+        self, placed: tuple[torch.Tensor, torch.Tensor, torch.Tensor]
+    ) -> tuple[list[list[int]], list[Any] | None]:
+        """
+        Each copy's whole-voxel centre and its grid terms, once per placement.
+
+        :meth:`stamp_rows` is called for every segment of a column and every
+        field stamped there; the centres would otherwise cost a host
+        synchronisation, and the terms a dozen small launches, each time.
+        Held against a weak reference to the placement's affines (a tensor
+        compares elementwise, so it cannot key a dictionary itself), and
+        dropped once they are.
+        """
+        template, theta, whole = placed
+        plans: dict[int, Any] = self.__dict__.setdefault("_stamp_plans", {})
+        entry = plans.get(id(theta))
+        plan = entry[1] if entry is not None and entry[0]() is theta else None
+        if plan is None:
+            # As insert_particles_into_micrograph places them.
+            centres = (
+                (whole.to(template.device) / self.dx).round().long().cpu().tolist()
+            )
+            terms = None
+            if template.is_cuda:
+                shape = tuple(template.shape)
+                terms = [
+                    rotated_rows_terms(shape, theta[i : i + 1])  # type: ignore[arg-type]
+                    for i in range(len(centres))
+                ]
+            plan = (centres, terms)
+            for key in [k for k, (ref, _) in plans.items() if ref() is None]:
+                del plans[key]
+            plans[id(theta)] = (weakref.ref(theta), plan)
+        return plan
+
+    def __getstate__(self) -> dict[str, Any]:
+        # The stamp plans hold weak references, which do not pickle.
+        state = dict(super().__getstate__())
+        state.pop("_stamp_plans", None)
+        return state
 
     def forward(self, into: torch.Tensor | None = None) -> torch.Tensor:
         """

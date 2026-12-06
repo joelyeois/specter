@@ -57,6 +57,7 @@ __all__ = [
     "resolve_removal_mfps",
     "solvate",
     "solvate_chunk_slices",
+    "SolventExposureFilter",
     "solvent_exposure_filter",
     "to_pixel_grid",
 ]
@@ -117,7 +118,7 @@ def check_objective_aperture(p: Propagation, objective_aperture: float | None) -
 
 def solvent_exposure_filter(
     ice: Ice, exposure: Exposure, pixel_size: float, dose: float
-) -> Callable[[torch.Tensor], None] | None:
+) -> SolventExposureFilter | None:
     """
     The in-place solvent-exposure filter for one exposure, or None.
 
@@ -140,29 +141,64 @@ def solvent_exposure_filter(
 
     Returns
     -------
-    callable or None
-        Filters a ``(B, Z, Y, X)`` ice canvas in place.
+    SolventExposureFilter or None
+        Filters a ``(B, Z, Y, X)`` ice canvas in place when called.
     """
     if ice.motion_variance is None:
         return None
-    from ..ice import apply_solvent_exposure
+    return SolventExposureFilter(
+        pixel_size,
+        dose,
+        ice.motion_variance,
+        exposure.n_frames or 1,
+        exposure.weights,
+        exposure.weights_max_frequency,
+    )
 
-    variance = ice.motion_variance
-    n_frames = exposure.n_frames or 1
-    weights, weights_max_frequency = exposure.weights, exposure.weights_max_frequency
 
-    def apply(canvas: torch.Tensor) -> None:
+@dataclass(frozen=True)
+class SolventExposureFilter:
+    """
+    :func:`~specter.ice.apply_solvent_exposure` for one exposure, as a callable.
+
+    Calling it filters a ``(B, Z, Y, X)`` ice canvas in place. Its
+    :attr:`envelope` is the radial transfer function it applies, which
+    :func:`draw_exposed_ice` folds into the ice library's water kernel so
+    that a draw is transformed once (:func:`~specter.fft.convolve_periodic_radial_`).
+    """
+
+    pixel_size: float
+    dose: float
+    variance: float
+    n_frames: int
+    weights: torch.Tensor | None
+    weights_max_frequency: float | None
+
+    def __call__(self, canvas: torch.Tensor) -> None:
+        from ..ice import apply_solvent_exposure
+
         apply_solvent_exposure(
             canvas,
-            pixel_size,
-            dose,
-            variance,
-            n_frames,
-            weights,
-            weights_max_frequency,
+            self.pixel_size,
+            self.dose,
+            self.variance,
+            self.n_frames,
+            self.weights,
+            self.weights_max_frequency,
         )
 
-    return apply
+    @property
+    def envelope(self) -> Callable[[torch.Tensor], torch.Tensor]:
+        """The amplitude envelope, of spatial frequency in 1/Angstrom."""
+        from ..ice._exposure import solvent_exposure_envelope
+
+        return solvent_exposure_envelope(
+            self.dose,
+            self.variance,
+            self.n_frames,
+            self.weights,
+            self.weights_max_frequency,
+        )
 
 
 @dataclass(frozen=True)
@@ -538,20 +574,71 @@ def draw_exposed_ice(
     filter act across the full depth; :func:`solvate_slab` then blends a
     z-range of it at a time.
     """
-    ices = []
-    for b in range(n):
-        ice = draw_ice(
+    return [
+        _draw_exposed_ice(
             icemaker,
             nxy,
             nz,
             pixel_size,
             relax_steps,
             None if seeds is None else seeds[b],
-        ).to(device)
-        if exposure_filter is not None:
-            exposure_filter(ice)
-        ices.append(ice)
-    return ices
+            device,
+            exposure_filter,
+        )
+        for b in range(n)
+    ]
+
+
+def _draw_exposed_ice(
+    icemaker: IceBank | RandomIcemaker,
+    nxy: int,
+    nz: int,
+    pixel_size: float,
+    relax_steps: int,
+    seed: int | None,
+    device: torch.device,
+    exposure_filter: Callable[[torch.Tensor], None] | None,
+) -> torch.Tensor:
+    """
+    One item's ice canvas on `device`, exposure-filtered.
+
+    An ice library's draw is its water positions convolved with the water
+    kernel; under a :class:`SolventExposureFilter` the convolution and the
+    filter, both periodic, are applied as one transform
+    (:func:`~specter.fft.convolve_periodic_radial_`), equal to the two in
+    turn to float rounding.
+    """
+    if (
+        isinstance(icemaker, IceBank)
+        and isinstance(exposure_filter, SolventExposureFilter)
+        and icemaker._get_kernel(pixel_size).shape[0] <= nz
+    ):
+        from ..fft import convolve_periodic_radial_
+
+        generator = None if seed is None else torch.Generator().manual_seed(seed)
+        deltas = icemaker.generate_big_ice_deltas(
+            n=nxy,
+            dx=pixel_size,
+            nz=nz,
+            batchsize=1,
+            relax_steps=relax_steps,
+            generator=generator,
+        )
+        # As generate_big_ice releases them: the canvas is the potential now.
+        icemaker.current_icedeltas = None
+        ice = deltas.to(device)
+        del deltas
+        convolve_periodic_radial_(
+            ice[0],
+            icemaker._get_kernel(pixel_size).to(device),
+            pixel_size,
+            exposure_filter.envelope,
+        )
+        return ice
+    ice = draw_ice(icemaker, nxy, nz, pixel_size, relax_steps, seed).to(device)
+    if exposure_filter is not None:
+        exposure_filter(ice)
+    return ice
 
 
 def solvate_slab(
@@ -602,6 +689,56 @@ def solvate_slab(
         )
         del slab
     return V
+
+
+def solvate_occupied_slab(
+    V: torch.Tensor,
+    ices: list[torch.Tensor],
+    start: int,
+    *,
+    pixel_size: float,
+    nxy: int,
+    pad: int,
+    occupancy: torch.Tensor,
+) -> torch.Tensor:
+    """
+    :func:`solvate_slab` weighted by the free fraction of an occupancy.
+
+    The free fraction is ``clamp(1 - occupancy, 0, 1)`` in float16, as
+    `Specimen` forms it from its damaged occupancy. On CUDA the fraction,
+    the reflect padding of the ice and the blend are one kernel
+    (:func:`~specter.imaging._solvate_kernel.add_weighted_ice_`), bit for bit
+    the tensor operations it replaces.
+
+    Parameters
+    ----------
+    V : torch.Tensor
+        ``(B, Z, Y, X)`` slab, modified in place.
+    ices : list of torch.Tensor
+        :func:`draw_exposed_ice`'s canvases, one per item.
+    start : int
+        The slab's first slice.
+    pixel_size, nxy, pad
+        As for :func:`solvate`.
+    occupancy : torch.Tensor
+        ``(B, Z, Y, X)`` occupancy of the slab, unclamped; may be
+        overwritten.
+
+    Returns
+    -------
+    torch.Tensor
+        `V`.
+    """
+    from ._solvate_kernel import add_weighted_ice_, fused
+
+    if all(fused(V[b], ice[0], occupancy[b]) for b, ice in enumerate(ices)):
+        for b, ice in enumerate(ices):
+            add_weighted_ice_(V[b], ice[0], start, pad, occupancy[b])
+        return V
+    free = occupancy.neg_().add_(1.0).clamp_(0.0, 1.0).to(torch.float16)
+    return solvate_slab(
+        V, ices, start, pixel_size=pixel_size, nxy=nxy, pad=pad, free=free
+    )
 
 
 def free_fraction(
@@ -805,10 +942,16 @@ def solvate(
     for b in range(V.shape[0]):
         Vb = V[b : b + 1]
         seed = None if seeds is None else seeds[b]
-        ice_b = draw_ice(icemaker, nxy, nz, pixel_size, relax_steps, seed)
-        ice_b = ice_b.to(V.device)
-        if exposure_filter is not None:
-            exposure_filter(ice_b)
+        ice_b = _draw_exposed_ice(
+            icemaker,
+            nxy,
+            nz,
+            pixel_size,
+            relax_steps,
+            seed,
+            V.device,
+            exposure_filter,
+        )
         full_b = full[b : b + 1] if full.shape[0] > 1 else full
         blender = IceSlabBlender(pixel_size, full_potential=full_b)
         for start in range(0, nz, chunk):

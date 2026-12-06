@@ -44,6 +44,7 @@ from ..potential import (
 )
 from ..random_seed import derive_seeds
 from ..rotations import VolumeRotator, translate_coordinates
+from ..rotations._exact import rotate_volumes_exact
 from ..scattering import surface_slice_sum
 from ..scattering._batch import SlabSource
 from ..settings import Crowding, Ice, Optics, Propagation
@@ -1055,20 +1056,34 @@ class Specimen:
         )
         Posed = tuple[torch.Tensor, CrowdWithDuplicates | None, list[Any]]
 
-        def pose(crop: torch.Tensor) -> Posed:
-            field = self._uncropped(crop)
-            X = rotator(field, affine)
-            del field
+        def place(crop: torch.Tensor) -> tuple[CrowdWithDuplicates | None, list[Any]]:
             crowd = self._build_crowd(pads, template=crop)
             placed = (
                 [] if crowd is None else stages.crowd_placements(crowd, crowd_seeds, n)
             )
-            return X, crowd, placed
+            return crowd, placed
 
         with torch.no_grad():
-            occ = None if not absorbs else pose(cast(torch.Tensor, occupancy))
-            fre = None if damaged_occupancy is None else pose(damaged_occupancy)
-            dam = pose(damaged)
+            crops = [
+                f
+                for f in (occupancy if absorbs else None, damaged_occupancy, damaged)
+                if f is not None
+            ]
+            # One exact rotation for every field: the NUFFT's points are set
+            # once per pose rather than once per field, and each field comes
+            # out as its own rotation would give it.
+            posed = rotate_volumes_exact(
+                [self._uncropped(c) for c in crops],
+                affine,
+                eps=rotator.tolerance,
+                align_corners=rotator.align_corners,
+            )
+            fields = {id(c): (X, *place(c)) for c, X in zip(crops, posed, strict=True)}
+            del posed
+            occ = None if not absorbs else fields[id(occupancy)]
+            fre = None if damaged_occupancy is None else fields[id(damaged_occupancy)]
+            dam = fields[id(damaged)]
+            del fields
             ices = None
             if self.icemaker is not None:
                 assert self.ice is not None
@@ -1102,28 +1117,20 @@ class Specimen:
                         rates,
                         has_solvent=self.icemaker is not None,
                     )
-                free = None
-                if fre is not None:
-                    free = (
-                        build(fre, start, end)
-                        .neg_()
-                        .add_(1.0)
-                        .clamp_(0.0, 1.0)
-                        .to(torch.float16)
-                    )
+                occupied = None if fre is None else build(fre, start, end)
                 V = build(dam, start, end)
                 if ices is not None:
-                    assert free is not None
-                    stages.solvate_slab(
+                    assert occupied is not None
+                    stages.solvate_occupied_slab(
                         V,
                         ices,
                         start,
                         pixel_size=self.voxel_size,
                         nxy=self.nxy,
                         pad=self.nxy // 2 if pads else 0,
-                        free=free,
+                        occupancy=occupied,
                     )
-                del free
+                del occupied
             return V, v_ab
 
         return slab

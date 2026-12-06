@@ -28,7 +28,7 @@ import gc
 import math
 import sys
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import numpy as np
@@ -435,6 +435,54 @@ def _execute(
             ]
         ).to(values.device)
     return out.reshape(*batch, *out.shape[1:])
+
+
+def _execute_each(
+    kind: int,
+    items: Sequence[Callable[[], torch.Tensor]],
+    pts: torch.Tensor,
+    shape: tuple[int, ...],
+    eps: float,
+    upsampfac: float = _UPSAMPFAC,
+    gpu_method: int | None = None,
+) -> list[torch.Tensor]:
+    """
+    :func:`_execute` of several single items at the same points, made one at a time.
+
+    Each item is transformed through the plan a lone item takes, so its result
+    is bit for bit ``_execute(kind, item(), pts, ...)``, but on the GPU the
+    points are set once for all of them, and only one item's input is held
+    at a time (a 512^3 volume is 1 GB as complex64).
+    """
+    if not items:
+        return []
+    first = items[0]()
+    if first.device.type != "cuda":
+        out = [_execute(kind, first, pts, shape, eps, upsampfac, gpu_method)]
+        del first
+        return out + [
+            _execute(kind, item(), pts, shape, eps, upsampfac, gpu_method)
+            for item in items[1:]
+        ]
+    double = first.dtype == torch.complex128
+    plan, gpu = _cached_plan(
+        kind, shape, double, first.device, eps, 1, upsampfac, gpu_method
+    )
+    if not gpu:
+        out = [_execute(kind, first, pts, shape, eps, upsampfac, gpu_method)]
+        del first
+        return out + [
+            _execute(kind, item(), pts, shape, eps, upsampfac, gpu_method)
+            for item in items[1:]
+        ]
+    plan.setpts(*pts)
+    out = [plan.execute(first.contiguous())]
+    del first
+    for item in items[1:]:
+        values = item()
+        out.append(plan.execute(values.contiguous()))
+        del values
+    return out
 
 
 class _SampleTransform(torch.autograd.Function):

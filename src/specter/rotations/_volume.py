@@ -57,6 +57,26 @@ def affine_sampling_grid(
     float64 reference; ``affine_grid`` itself sits at 9e-8 from that
     reference).
     """
+    gx, gy, gz = affine_grid_terms(theta, nz, ny, nx, align_corners, z_rows)
+    return (gx + gy) + gz
+
+
+def affine_grid_terms(
+    theta: torch.Tensor,
+    nz: int,
+    ny: int,
+    nx: int,
+    align_corners: bool = False,
+    z_rows: slice | None = None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """
+    The three terms :func:`affine_sampling_grid` sums, ``(gx + gy) + gz``.
+
+    Shapes (B, 1, 1, nx, 3), (B, 1, ny, 1, 3) and (B, Z, 1, 1, 3), the
+    translation carried by the z term. Exposed so a kernel that forms the
+    grid on the fly (:func:`~specter.rotations._stamp.add_rotated_rows_`)
+    sums the same values in the same order.
+    """
     B = theta.shape[0]
     device, dtype = theta.device, theta.dtype
 
@@ -75,7 +95,7 @@ def affine_sampling_grid(
     gx = x.view(1, 1, 1, nx, 1) * A[:, :, 0].view(B, 1, 1, 1, 3)
     gy = y.view(1, 1, ny, 1, 1) * A[:, :, 1].view(B, 1, 1, 1, 3)
     gz = z.view(1, -1, 1, 1, 1) * A[:, :, 2].view(B, 1, 1, 1, 3) + b.view(B, 1, 1, 1, 3)
-    return (gx + gy) + gz
+    return gx, gy, gz
 
 
 def _isotropic_half_widths(
@@ -140,6 +160,24 @@ def _relion_rotation_grid(
     """
     Build a sampling grid for RELION-convention rotation about [nz//2, ny//2, nx//2].
 
+    ``affine_sampling_grid`` of :func:`_relion_affine`'s composed affine.
+    """
+    composed = _relion_affine(theta, nz, ny, nx, align_corners, domain)
+    return affine_sampling_grid(composed, nz, ny, nx, align_corners, z_rows)
+
+
+def _relion_affine(
+    theta: torch.Tensor,
+    nz: int,
+    ny: int,
+    nx: int,
+    align_corners: bool,
+    domain: Literal["real", "fourier"] = "real",
+) -> torch.Tensor:
+    """
+    The affine :func:`affine_sampling_grid` takes for a RELION-convention
+    rotation about [nz//2, ny//2, nx//2].
+
     Parameters
     ----------
     theta : torch.Tensor
@@ -151,13 +189,11 @@ def _relion_rotation_grid(
     domain : {"real", "fourier"}, optional
         What the volume holds, which sets the per-axis scale of a non-cubic
         box (see :func:`_isotropic_half_widths`). Default "real".
-    z_rows : slice, optional
-        Only these output z rows (see :func:`affine_sampling_grid`).
 
     Returns
     -------
-    grid : torch.Tensor
-        Sampling grid, shape (B, nz, ny, nx, 3).
+    composed : torch.Tensor
+        Shape (B, 3, 4), mapping output to input normalised coordinates.
 
     Notes
     -----
@@ -224,8 +260,7 @@ def _relion_rotation_grid(
 
     # translate the grid
     offset = center.squeeze(1) + theta[..., -1] - center.bmm(A).squeeze(1)
-    composed = torch.cat([A.transpose(1, 2), offset.unsqueeze(-1)], dim=-1)
-    return affine_sampling_grid(composed, nz, ny, nx, align_corners, z_rows)
+    return torch.cat([A.transpose(1, 2), offset.unsqueeze(-1)], dim=-1)
 
 
 def _translation_per_axis(
@@ -327,14 +362,42 @@ def rotation_sampling_grid(
     x-normalised units of :func:`translations_angstrom_to_torch` assume the
     ``n / 2`` half-width.
     """
+    composed = rotation_affine(theta, nz, ny, nx, origin, align_corners, domain)
+    return affine_sampling_grid(composed, nz, ny, nx, align_corners, z_rows)
+
+
+def rotation_affine(
+    theta: torch.Tensor,
+    nz: int,
+    ny: int,
+    nx: int,
+    origin: Literal["relion", "center"] = "relion",
+    align_corners: bool = False,
+    domain: Literal["real", "fourier"] = "real",
+) -> torch.Tensor:
+    """
+    The affine :func:`rotation_sampling_grid` hands :func:`affine_sampling_grid`.
+
+    Parameters
+    ----------
+    theta, nz, ny, nx, origin, align_corners, domain
+        As for :func:`rotation_sampling_grid`.
+
+    Returns
+    -------
+    torch.Tensor
+        Shape (B, 3, 4), mapping output to input normalised coordinates, so
+        that ``affine_sampling_grid(rotation_affine(theta, ...), ...)`` is
+        ``rotation_sampling_grid(theta, ...)``.
+    """
     cubic = nx == ny == nz
     if not cubic or align_corners:
         t = _translation_per_axis(theta[..., 3], nz, ny, nx, align_corners)
         theta = torch.cat([theta[..., :3], t.unsqueeze(-1)], dim=-1)
     if origin == "relion":
-        return _relion_rotation_grid(theta, nz, ny, nx, align_corners, domain, z_rows)
+        return _relion_affine(theta, nz, ny, nx, align_corners, domain)
     if cubic:
-        return affine_sampling_grid(theta, nz, ny, nx, align_corners, z_rows)
+        return theta
     # PyTorch centre: ((g * s) @ R.T) / s + t  ==  g @ A + t
     t = theta[..., 3]
     scale = torch.tensor(
@@ -344,8 +407,7 @@ def rotation_sampling_grid(
     )
     R = theta[..., :3]
     A = scale.view(1, 3, 1) * R.transpose(1, 2) * (1.0 / scale).view(1, 1, 3)
-    composed = torch.cat([A.transpose(1, 2), t.unsqueeze(-1)], dim=-1)
-    return affine_sampling_grid(composed, nz, ny, nx, align_corners, z_rows)
+    return torch.cat([A.transpose(1, 2), t.unsqueeze(-1)], dim=-1)
 
 
 def rotate_volume(

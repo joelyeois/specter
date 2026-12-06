@@ -172,6 +172,12 @@ class IceBank(_IceTiling, DeviceModule):
             data["positions"] = data["positions"].float()  # upcast from float16
         return data
 
+    def _number_density(self) -> float:
+        """Mean molecules per Å^3 over the cached configs."""
+        return sum(len(c["positions"]) / c["box_L"] ** 3 for c in self._configs) / len(
+            self._configs
+        )
+
     def _get_kernel(self, dx: float) -> torch.Tensor:
         if dx not in self._kernel_cache:
             self._kernel_cache[dx] = build_water_kernel(dx, self.parameterization)
@@ -222,6 +228,41 @@ class IceBank(_IceTiling, DeviceModule):
         torch.Tensor
             Shape (N, 3), local frame, centered at the origin.
         """
+        return self._crop_from_draw(
+            crop_extent, self._draw_crop(crop_extent, generator)
+        )
+
+    def _draw_crop(
+        self,
+        crop_extent: tuple[float, float, float],
+        generator: torch.Generator | None = None,
+    ) -> tuple[dict, torch.Tensor, torch.Tensor]:
+        """
+        The random half of :meth:`_extract_crop`: which config, where, how turned.
+
+        Data-independent, so a caller can draw every crop of a canvas up
+        front, in the order :meth:`_extract_crop` would, and build the crops
+        later in any order from the same stream.
+
+        Parameters
+        ----------
+        crop_extent, generator
+            As for :meth:`_extract_crop`.
+
+        Returns
+        -------
+        config : dict
+            The cached config drawn.
+        center : torch.Tensor
+            Shape (3,), on the CPU, Å: the crop's centre in the config's cell.
+        R : torch.Tensor
+            Shape (3, 3), on the CPU: the crop's rotation.
+
+        Raises
+        ------
+        ValueError
+            If no cached config is at least as large as `crop_extent`.
+        """
         max_extent = max(crop_extent)
         candidates = [c for c in self._configs if c["box_L"] >= max_extent]
         if not candidates:
@@ -244,15 +285,38 @@ class IceBank(_IceTiling, DeviceModule):
         box_L = config["box_L"]
 
         # The draws are a few numbers each, and the geometry built from them
-        # stays on the CPU whatever self.device. Only the candidate-gathering
-        # math below (O(n_source_atoms x n_periodic_images), the real cost for
-        # small crops out of a large source -- see _get_source_pos) runs on
-        # self.device.
+        # stays on the CPU whatever self.device.
         center_cpu = (
             torch.rand(3, generator=generator, device=draws).cpu() - 0.5
         ) * box_L
         R_cpu = random_rotation_matrix_from_generator(generator)
+        return config, center_cpu, R_cpu
 
+    def _crop_from_draw(
+        self,
+        crop_extent: tuple[float, float, float],
+        draw: tuple[dict, torch.Tensor, torch.Tensor],
+    ) -> torch.Tensor:
+        """
+        The deterministic half of :meth:`_extract_crop`: gather one drawn crop.
+
+        Parameters
+        ----------
+        crop_extent : tuple of float
+            As for :meth:`_extract_crop`.
+        draw : tuple
+            What :meth:`_draw_crop` returned.
+
+        Returns
+        -------
+        torch.Tensor
+            Shape (N, 3), local frame, centered at the origin.
+        """
+        config, center_cpu, R_cpu = draw
+        box_L = config["box_L"]
+        # Only the candidate-gathering math below (O(n_source_atoms x
+        # n_periodic_images), the real cost for small crops out of a large
+        # source -- see _get_source_pos) runs on self.device.
         source_pos = self._get_source_pos(config)
         half_extent = torch.tensor(
             [e / 2 for e in crop_extent], device=source_pos.device

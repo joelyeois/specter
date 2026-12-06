@@ -711,15 +711,13 @@ def test_host_volume_blend_matches_whole_canvas_blend(ny: int) -> None:
 
     torch.manual_seed(0)
     new = V0.clone()
-    gen2 = torch.Generator().manual_seed(7)
-    real = bank.big_ice_positions
-
-    def seeded_positions(*a, **kw):
-        kw["generator"] = gen2
-        return real(*a, **kw)
-
-    bank.big_ice_positions = seeded_positions  # type: ignore[method-assign]
-    blend_mod._blend_ice_slabwise(new, bank, dx, slab_voxels=ny * n * 16)
+    blend_mod._blend_ice_slabwise(
+        new,
+        bank,
+        dx,
+        slab_voxels=ny * n * 16,
+        generator=torch.Generator().manual_seed(7),
+    )
     assert new.device.type == "cpu"
     diff = new.to(dev) - ref
     assert float(diff.abs().max()) < 1e-3 * float(ice.abs().max())
@@ -728,7 +726,6 @@ def test_host_volume_blend_matches_whole_canvas_blend(ny: int) -> None:
     assert float(pm.abs().max()) < 1e-4 * float(ice.mean())
 
     # And the public entry point routes a host V to this path.
-    bank.big_ice_positions = real  # type: ignore[method-assign]
     out = blend_ice_into_volume(V0.clone(), bank, dx, inplace=True)
     assert out.device.type == "cpu"
     # Another draw, so only statistically equal: the masked mean, since ice
@@ -771,9 +768,14 @@ def test_slab_atoms_returns_empty_for_a_slab_with_no_molecules() -> None:
     # Two molecules, both in the first bucket (voxel z 1 and 2).
     pos = torch.tensor([[0.0, 0.0, -19.0], [1.0, 1.0, -18.0]], dtype=torch.float64)
     offsets = np.array([0, 2, 2, 2, 2])
-    empty = _slab_atoms(pos, offsets, chunk, nz, dx, 20, 30, "cpu")
+
+    def fetch(b0: int, b1: int) -> torch.Tensor:
+        return pos[offsets[b0] : offsets[b1]]
+
+    args = (fetch, 4, chunk, nz, dx)
+    empty = _slab_atoms(*args, 20, 30, "cpu", dtype=torch.float64)
     assert empty.shape == (0, 3) and empty.dtype == torch.float64
-    full = _slab_atoms(pos, offsets, chunk, nz, dx, 0, 10, "cpu")
+    full = _slab_atoms(*args, 0, 10, "cpu")
     assert full.shape == (2, 3)
 
 

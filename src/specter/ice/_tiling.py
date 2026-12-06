@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Iterator
 
+import numpy as np
 import torch
 
 
@@ -63,6 +64,23 @@ class _IceTiling:
         raise NotImplementedError  # IceBank
 
     def _get_kernel(self, dx: float) -> torch.Tensor:
+        raise NotImplementedError  # IceBank
+
+    def _draw_crop(
+        self,
+        crop_extent: tuple[float, float, float],
+        generator: torch.Generator | None = None,
+    ) -> tuple[dict, torch.Tensor, torch.Tensor]:
+        raise NotImplementedError  # IceBank
+
+    def _number_density(self) -> float:
+        raise NotImplementedError  # IceBank
+
+    def _crop_from_draw(
+        self,
+        crop_extent: tuple[float, float, float],
+        draw: tuple[dict, torch.Tensor, torch.Tensor],
+    ) -> torch.Tensor:
         raise NotImplementedError  # IceBank
 
     def _iter_tiles(
@@ -564,3 +582,258 @@ class _IceTiling:
         potential = ice_potential_from_deltas(deltas, kernel.to(device), out=deltas)
         del deltas
         return potential
+
+
+class _TileLayers:
+    """
+    The molecules of an unrelaxed tiled canvas, drawn a z-layer of tiles at
+    a time and served by z bucket.
+
+    :meth:`_IceTiling.big_ice_positions` holds every molecule of a canvas at
+    once: 1.8e9 of them for a 6000 x 6000 x 1500 Å tomogram, 21 GB of
+    coordinates, with as much again while the tiles are concatenated and
+    trimmed and once more while they are sorted into buckets. A slab of the
+    blend needs only the molecules of a few buckets, and a tile's molecules
+    lie within its own cube, so only the layers of tiles a slab reaches need
+    exist: each is built when a slab first needs it and dropped, or cut down
+    to the buckets still to be read, once no later slab needs the rest.
+
+    The canvas is the one :meth:`~_IceTiling.big_ice_positions` draws with
+    ``relax_steps=0`` from the same stream. Every tile's random draws are
+    made up front, in the order that method makes them, and each tile is
+    built from its draws, trimmed and bucketed exactly as there. A bucket
+    is served in the order the whole-canvas path sorts it into (stably by
+    bucket from tile order), so a slab splats the same molecules in the same
+    order and the canvas is the same bit for bit.
+
+    Parameters
+    ----------
+    bank : IceBank
+        The library, on the device the tiles are built on.
+    n : int or sequence of int
+        Voxels along x and y, or ``(ny, nx)``.
+    dx : float
+        Voxel size in Å.
+    nz : int
+        Voxels along z.
+    chunk : int
+        Voxels of z per bucket.
+    generator : torch.Generator, optional
+        Source of every tile's draws. Default is the global RNG.
+    """
+
+    def __init__(
+        self,
+        bank: "_IceTiling",
+        n: GridSize,
+        dx: float,
+        nz: int,
+        chunk: int,
+        generator: torch.Generator | None = None,
+    ) -> None:
+        tile_extent, grid, box = bank._tile_grid(n, dx, nz, None)
+        self.bank = bank
+        self.dx, self.nz, self.chunk = dx, nz, chunk
+        self.grid, self.tile_extent, self.box = grid, tile_extent, box
+        self.n_buckets = -(-nz // chunk)
+        extent = (tile_extent, tile_extent, tile_extent)
+        # Drawn in _iter_tiles' order (z fastest): the stream is the one the
+        # whole-canvas draw reads, whatever order the layers are built in.
+        self._draws = [
+            bank._draw_crop(extent, generator) for _ in range(math.prod(grid))
+        ]
+        # Layer iz -> what _build returns.
+        self._layers: dict[int, tuple[torch.Tensor, np.ndarray]] = {}
+        self._future: list[list[tuple[int, int]]] = []
+
+    def _bucket_of(self, z: float) -> int:
+        """The bucket a molecule at height `z` (Å) falls in, clamped."""
+        b = math.floor((z / self.dx + self.nz // 2) / self.chunk)
+        return min(max(b, 0), self.n_buckets - 1)
+
+    def layer_buckets(self, iz: int) -> tuple[int, int]:
+        """
+        Buckets layer `iz` can hold molecules in, ``[first, last]``.
+
+        Widened by a voxel each way, so rounding at a tile face cannot put
+        a molecule outside it.
+        """
+        nzt = self.grid[2]
+        centre = (iz - (nzt - 1) / 2) * self.tile_extent
+        half = self.tile_extent / 2
+        return (
+            self._bucket_of(centre - half - self.dx),
+            self._bucket_of(centre + half + self.dx),
+        )
+
+    def layers_for(self, b0: int, b1: int) -> list[int]:
+        """Layers holding molecules of buckets ``[b0, b1)``."""
+        out = []
+        for iz in range(self.grid[2]):
+            lo, hi = self.layer_buckets(iz)
+            if lo < b1 and hi >= b0:
+                out.append(iz)
+        return out
+
+    def plan(self, reads: list[list[tuple[int, int]]]) -> None:
+        """
+        Declare every bucket range the caller will read, slab by slab.
+
+        Parameters
+        ----------
+        reads : list of list of tuple of int
+            For each slab, in order, the ``[b0, b1)`` ranges it reads.
+        """
+        self._future = [list(r) for r in reads]
+
+    def _build(self, iz: int) -> tuple[torch.Tensor, np.ndarray]:
+        """
+        Draw layer `iz`'s tiles into one host buffer.
+
+        Returns
+        -------
+        buffer : torch.Tensor
+            ``(M, 3)`` molecules on the host, tile by tile in ``(ix, iy)``
+            order, each tile sorted stably by bucket.
+        offsets : numpy.ndarray
+            ``(tiles, n_buckets + 1)``: where bucket ``b`` of tile ``j``
+            starts in `buffer`; ``offsets[j, -1]`` is where the tile ends.
+        """
+        bank = self.bank
+        nx, ny, nzt = self.grid
+        L = self.tile_extent
+        extent = (L, L, L)
+        nb = self.n_buckets
+        offsets = np.zeros((nx * ny, nb + 1), dtype=np.int64)
+        # One allocation per layer, sized generously from the library's
+        # density: pages never written are never resident, and a buffer this
+        # large is mapped on its own and returned to the system when freed.
+        # A tile per allocation would leave the heap holding every layer's
+        # worth of freed fragments (10 GB of RSS that nothing used).
+        per_tile = 1.1 * max(
+            len(c["positions"]) / c["box_L"] ** 3 for c in bank._configs
+        )
+        buffer = torch.empty((int(per_tile * L**3) * nx * ny + 1024, 3))
+        end = 0
+        with limited_cpu_threads():
+            for j, (ix, iy) in enumerate(
+                (ix, iy) for ix in range(nx) for iy in range(ny)
+            ):
+                crop = bank._crop_from_draw(
+                    extent, self._draws[(ix * ny + iy) * nzt + iz]
+                )
+                # As _iter_tiles and big_ice_positions place and trim it.
+                offset = torch.tensor(
+                    [
+                        (ix - (nx - 1) / 2) * L,
+                        (iy - (ny - 1) / 2) * L,
+                        (iz - (nzt - 1) / 2) * L,
+                    ],
+                    device=crop.device,
+                    dtype=crop.dtype,
+                )
+                pos = crop + offset
+                keep = (
+                    (pos[:, 0].abs() <= self.box[0] / 2)
+                    & (pos[:, 1].abs() <= self.box[1] / 2)
+                    & (pos[:, 2].abs() <= self.box[2] / 2)
+                )
+                pos = pos[keep]
+                # The bucket key as _blend_ice_slabwise computes it on the
+                # host. Divided by 0-d tensors, not Python scalars: CUDA
+                # divides by a scalar as a multiply by its reciprocal, which
+                # can round a molecule on a bucket edge the other way.
+                one = torch.ones((), dtype=pos.dtype, device=pos.device)
+                zv = pos[:, 2] / (one * self.dx) + self.nz // 2
+                key = (zv / (one * self.chunk)).floor_().clamp_(0, nb - 1).long()
+                key, order = torch.sort(key, stable=True)
+                if end + len(pos) > len(buffer):
+                    grown = torch.empty((2 * len(buffer) + len(pos), 3))
+                    grown[:end] = buffer[:end]
+                    buffer = grown
+                buffer[end : end + len(pos)] = pos[order].cpu()
+                offsets[j, 0] = end
+                offsets[j, 1:] = end + np.cumsum(
+                    torch.bincount(key, minlength=nb).cpu().numpy()
+                )
+                end += len(pos)
+        return buffer, offsets
+
+    def fetch(self, b0: int, b1: int, device: torch.device | str) -> torch.Tensor:
+        """
+        The molecules of buckets ``[b0, b1)``, in whole-canvas order.
+
+        Parameters
+        ----------
+        b0, b1 : int
+            Bucket range.
+        device : torch.device or str
+            Device of the result.
+
+        Returns
+        -------
+        torch.Tensor
+            Shape ``(M, 3)``, Å, on `device`.
+        """
+        nx, ny, nzt = self.grid
+        n_tiles = nx * ny * nzt
+        pieces, counts, keys = [], [], []
+        for iz in self.layers_for(b0, b1):
+            if iz not in self._layers:
+                self._layers[iz] = self._build(iz)
+            buffer, off = self._layers[iz]
+            for j in range(len(off)):
+                a, b = int(off[j, b0]), int(off[j, b1])
+                if b > a:
+                    pieces.append(buffer[a:b])
+                    counts.append(np.diff(off[j, b0 : b1 + 1]))
+                    t = j * nzt + iz  # the tile's index in _iter_tiles order
+                    keys.append(np.arange(b0, b1) * n_tiles + t)
+        total = sum(len(p) for p in pieces)
+        out = torch.empty((total, 3), dtype=torch.float32, device=device)
+        if not total:
+            return out
+        a = 0
+        for p in pieces:
+            out[a : a + len(p)].copy_(p)
+            a += len(p)
+        # Whole-canvas order: by bucket, then by tile, then as drawn.
+        key = torch.repeat_interleave(
+            torch.from_numpy(np.concatenate(keys)).to(device),
+            torch.from_numpy(np.concatenate(counts)).to(device),
+        )
+        order = torch.sort(key, stable=True).indices
+        del key
+        return out[order]
+
+    def release(self, slab: int) -> None:
+        """
+        Drop what no slab after `slab` reads: whole layers, or the buckets
+        of a layer outside the range still to be read.
+        """
+        later = [r for reads in self._future[slab + 1 :] for r in reads]
+        for iz in list(self._layers):
+            lo, hi = self.layer_buckets(iz)
+            need = [(max(b0, lo), min(b1, hi + 1)) for b0, b1 in later]
+            need = [(b0, b1) for b0, b1 in need if b1 > b0]
+            if not need:
+                del self._layers[iz]
+                continue
+            k0 = min(b0 for b0, _ in need)
+            k1 = max(b1 for _, b1 in need)
+            buffer, off = self._layers[iz]
+            lengths = off[:, k1] - off[:, k0]
+            if lengths.sum() == off[-1, -1] - off[0, 0]:
+                continue
+            # Cut each tile to buckets [k0, k1), into a new buffer so the old
+            # one is freed whole.
+            starts = np.concatenate([[0], np.cumsum(lengths)[:-1]])
+            kept = torch.empty((int(lengths.sum()), 3))
+            for j in range(len(off)):
+                kept[starts[j] : starts[j] + lengths[j]] = buffer[
+                    int(off[j, k0]) : int(off[j, k1])
+                ]
+            off = starts[:, None] + np.clip(
+                off - off[:, k0 : k0 + 1], 0, lengths[:, None]
+            )
+            self._layers[iz] = (kept, off)

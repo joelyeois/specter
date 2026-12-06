@@ -41,7 +41,7 @@ from ..arrays import soft_voxelize_coordinates_into
 from ..fft import spatial_convolve3d_same
 from ._bank import IceBank
 from ._helpers import GridSize
-from ._tiling import _SLAB_SPLAT_ATOMS
+from ._tiling import _SLAB_SPLAT_ATOMS, _TileLayers
 from ._random import RandomIcemaker
 from specter.options import IceModel, ScatteringFactors
 
@@ -583,15 +583,47 @@ def blend_ice_into_volume(
     return out
 
 
+def _slab_bucket_reads(
+    n_buckets: int, chunk: int, nz: int, lo: int, hi: int
+) -> list[tuple[int, int, int]]:
+    """
+    The bucket ranges a slab reads, one per wrap of the canvas that reaches it.
+
+    Parameters
+    ----------
+    n_buckets, chunk, nz
+        As for :func:`_slab_atoms`.
+    lo, hi : int
+        The slab's voxel z range, halo included.
+
+    Returns
+    -------
+    list of tuple of int
+        ``(shift, b0, b1)``: the molecules with ``z + shift`` in
+        ``[lo - 1, hi + 1)`` (voxels) lie in buckets ``[b0, b1)``. In the
+        order the slab's molecules are concatenated.
+    """
+    out = []
+    for shift in (0, nz, -nz):
+        # Molecules with z + shift in [lo - 1, hi + 1) have z in
+        # [lo - 1 - shift, hi + 1 - shift); the buckets covering that.
+        b0 = max(0, math.floor((lo - 1 - shift) / chunk))
+        b1 = min(n_buckets, math.ceil((hi + 1 - shift) / chunk))
+        if b1 > b0:
+            out.append((shift, b0, b1))
+    return out
+
+
 def _slab_atoms(
-    pos: torch.Tensor,
-    offsets: np.ndarray,
+    fetch: Callable[[int, int], torch.Tensor],
+    n_buckets: int,
     chunk: int,
     nz: int,
     dx: float,
     lo: int,
     hi: int,
     device: torch.device | str,
+    dtype: torch.dtype = torch.float32,
 ) -> torch.Tensor:
     """
     Molecules whose voxel z lies in ``[lo - 1, hi + 1)``, in slab-local coordinates.
@@ -602,10 +634,11 @@ def _slab_atoms(
 
     Parameters
     ----------
-    pos : torch.Tensor
-        Shape ``(N, 3)``, every molecule of the canvas in Å, sorted by z bucket.
-    offsets : numpy.ndarray
-        Start of each bucket in `pos`, with a final entry ``N``.
+    fetch : callable
+        ``fetch(b0, b1)`` returns the molecules of z buckets ``[b0, b1)`` in
+        Å, shape ``(M, 3)``, on `device`, in canvas order.
+    n_buckets : int
+        Number of z buckets.
     chunk : int
         Voxels of z per bucket.
     nz : int
@@ -616,33 +649,29 @@ def _slab_atoms(
         The slab's voxel z range, halo included.
     device : torch.device or str
         Device of the returned coordinates.
+    dtype : torch.dtype, optional
+        Dtype of an empty result. Default float32.
 
     Returns
     -------
     torch.Tensor
-        Shape ``(M, 3)`` on `device`, with the dtype of `pos`. ``M`` is zero
-        when no molecule falls in the slab, which a thin or sparsely drawn
-        canvas can produce.
+        Shape ``(M, 3)`` on `device`, with the dtype `fetch` returns. ``M``
+        is zero when no molecule falls in the slab, which a thin or sparsely
+        drawn canvas can produce.
     """
-    n_buckets = len(offsets) - 1
     depth = hi - lo
     parts = []
-    for shift in (0, nz, -nz):
-        # Molecules with z + shift in [lo - 1, hi + 1) have z in
-        # [lo - 1 - shift, hi + 1 - shift); the buckets covering that.
-        b0 = max(0, math.floor((lo - 1 - shift) / chunk))
-        b1 = min(n_buckets, math.ceil((hi + 1 - shift) / chunk))
-        if b1 <= b0:
-            continue
-        xyz = pos[offsets[b0] : offsets[b1]].to(device)
+    for shift, b0, b1 in _slab_bucket_reads(n_buckets, chunk, nz, lo, hi):
+        xyz = fetch(b0, b1)
         z = xyz[:, 2] / dx + nz // 2 + shift
         m = (z >= lo - 1) & (z < hi + 1)
         if not bool(m.any()):
             continue
         z_local = (z[m] - lo - depth // 2) * dx
         parts.append(torch.cat([xyz[m, :2], z_local[:, None]], dim=1))
+        del xyz, z, m
     if not parts:
-        return torch.zeros((0, 3), device=device, dtype=pos.dtype)
+        return torch.zeros((0, 3), device=device, dtype=dtype)
     return torch.cat(parts, dim=0)
 
 
@@ -658,6 +687,7 @@ def _blend_ice_slabwise(
     absorption: AbsorptionTarget | None = None,
     ice_filter: Callable[[torch.Tensor], None] | None = None,
     slab_molecules: int = 2**26,
+    generator: torch.Generator | None = None,
 ) -> torch.Tensor:
     """
     :func:`blend_ice_into_volume` for one host-resident volume, slab by slab
@@ -687,7 +717,10 @@ def _blend_ice_slabwise(
         Default ``2**27`` (0.5 GB of float32).
     slab_molecules : int, optional
         Molecules per slab core, the other bound on a slab: its coordinates
-        are moved to the device whole. Default ``2**26`` (0.8 GB).
+        are moved to the device whole. Counted at the library's mean
+        density. Default ``2**26`` (0.8 GB).
+    generator : torch.Generator, optional
+        Source of the tiles' draws. Default is the global RNG.
     absorption, ice_filter
         As for :func:`blend_ice_into_volume`. A filter needs the whole ice
         canvas at once, which this path otherwise never holds: the ice slabs
@@ -711,34 +744,78 @@ def _blend_ice_slabwise(
     )
     halo = max(kr, blender.halo) + 1
 
-    # Every molecule of the canvas, bucketed by slab and parked on the host:
-    # a micrograph canvas holds ~3e8 of them (3 GB of float32), and a slab
-    # needs only its own few buckets, so the device holds slab canvases and
-    # nothing else. Bucketing is a radix sort on small integer keys (3 s
-    # for 3e8 on the host, against 37 s for a full sort of the z values),
-    # and the exact z window is applied on the device per slab.
-    pos = bank.big_ice_positions(
-        (ny, n), dx, nz, relax_steps=relax_steps, device=device, to_host=True
-    )
     # A slab is bounded by its molecules as well as its voxels: a voxel holds
     # 0.03 waters at 1 A but 4 at 5 A, where a 6000 x 6000 x 1500 A
     # tomogram's 1.8e9 molecules put 7 GB of coordinates in a slab of 2**27
-    # voxels. At 1 A the voxel bound is the smaller.
-    per_slice = max(1.0, len(pos) / nz)
+    # voxels. At 1 A the voxel bound is the smaller. The count is the
+    # library's mean density over the canvas, known before any is drawn.
+    per_slice = max(1.0, bank._number_density() * ny * n * dx**3)
     chunk = max(1, min(slab_voxels // (ny * n), nz, int(slab_molecules / per_slice)))
-    zv = pos[:, 2] / dx + nz // 2  # voxel z index, as the splat computes it
     n_buckets = -(-nz // chunk)
-    key = (zv / chunk).floor().clamp_(0, n_buckets - 1).to(torch.int16).numpy()
-    order = torch.from_numpy(np.argsort(key, kind="stable"))
-    pos = pos.index_select(0, order)
-    del zv, order
-    offsets = np.concatenate([[0], np.cumsum(np.bincount(key, minlength=n_buckets))])
-    del key
+
+    fetch: Callable[[int, int], torch.Tensor]
+    layers: _TileLayers | None = None
+    if relax_steps > 0:
+        # Relaxing the seams moves molecules against their neighbours across
+        # the whole canvas, so the canvas is drawn whole: every molecule,
+        # bucketed by slab and parked on the host. Bucketing is a radix sort
+        # on small integer keys (3 s for 3e8 on the host, against 37 s for a
+        # full sort of the z values), and the exact z window is applied on
+        # the device per slab.
+        pos = bank.big_ice_positions(
+            (ny, n),
+            dx,
+            nz,
+            relax_steps=relax_steps,
+            device=device,
+            generator=generator,
+            to_host=True,
+        )
+        zv = pos[:, 2] / dx + nz // 2  # voxel z index, as the splat computes it
+        key = (zv / chunk).floor().clamp_(0, n_buckets - 1).to(torch.int16).numpy()
+        order = torch.from_numpy(np.argsort(key, kind="stable"))
+        pos = pos.index_select(0, order)
+        del zv, order
+        offsets = np.concatenate(
+            [[0], np.cumsum(np.bincount(key, minlength=n_buckets))]
+        )
+        del key
+
+        def fetch(b0: int, b1: int) -> torch.Tensor:
+            return pos[offsets[b0] : offsets[b1]].to(device)
+
+    else:
+        # Unrelaxed, the canvas is drawn a layer of tiles at a time as the
+        # slabs reach it: the same molecules, served in the same order, but
+        # the host holds a few layers instead of all 1.8e9 molecules of a
+        # 6000 x 6000 x 1500 A tomogram (88 -> ~15 GB of RSS).
+        layers = _TileLayers(bank, (ny, n), dx, nz, chunk, generator=generator)
+        layers.plan(
+            [
+                [
+                    (b0, b1)
+                    for _, b0, b1 in _slab_bucket_reads(
+                        n_buckets, chunk, nz, z0 - halo, min(z0 + chunk, nz) + halo
+                    )
+                ]
+                for z0 in range(0, nz, chunk)
+            ]
+        )
+
+        def fetch(b0: int, b1: int) -> torch.Tensor:
+            assert layers is not None
+            return layers.fetch(b0, b1, device)
+
+    slab_index = 0
 
     def ice_slab(z0: int, z1: int) -> torch.Tensor:
+        nonlocal slab_index
         lo, hi = z0 - halo, z1 + halo
         depth = hi - lo
-        coords = _slab_atoms(pos, offsets, chunk, nz, dx, lo, hi, device)
+        coords = _slab_atoms(fetch, n_buckets, chunk, nz, dx, lo, hi, device)
+        if layers is not None:
+            layers.release(slab_index)
+        slab_index += 1
         deltas = torch.zeros(depth, ny, n, device=device)
         # In atom chunks: the splat's per-corner index set is ~30 bytes per
         # molecule, and a 4096-pixel slab holds tens of millions of them.

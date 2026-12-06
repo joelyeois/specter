@@ -775,36 +775,29 @@ class _TileLayers:
         torch.Tensor
             Shape ``(M, 3)``, Å, on `device`.
         """
-        nx, ny, nzt = self.grid
-        n_tiles = nx * ny * nzt
-        pieces, counts, keys = [], [], []
+        stored = []
         for iz in self.layers_for(b0, b1):
             if iz not in self._layers:
                 self._layers[iz] = self._build(iz)
-            buffer, off = self._layers[iz]
-            for j in range(len(off)):
-                a, b = int(off[j, b0]), int(off[j, b1])
-                if b > a:
-                    pieces.append(buffer[a:b])
-                    counts.append(np.diff(off[j, b0 : b1 + 1]))
-                    t = j * nzt + iz  # the tile's index in _iter_tiles order
-                    keys.append(np.arange(b0, b1) * n_tiles + t)
+            stored.append(self._layers[iz])
+        # Whole-canvas order: by bucket, then by tile in _iter_tiles order
+        # ((ix, iy), then iz, which is the layer), then as drawn. Copied
+        # piece by piece straight into the result, so the device holds the
+        # molecules once and no sort is needed.
+        pieces = []
+        for b in range(b0, b1):
+            for j in range(self.grid[0] * self.grid[1]):
+                for buffer, off in stored:
+                    lo, hi = int(off[j, b]), int(off[j, b + 1])
+                    if hi > lo:
+                        pieces.append(buffer[lo:hi])
         total = sum(len(p) for p in pieces)
         out = torch.empty((total, 3), dtype=torch.float32, device=device)
-        if not total:
-            return out
         a = 0
         for p in pieces:
             out[a : a + len(p)].copy_(p)
             a += len(p)
-        # Whole-canvas order: by bucket, then by tile, then as drawn.
-        key = torch.repeat_interleave(
-            torch.from_numpy(np.concatenate(keys)).to(device),
-            torch.from_numpy(np.concatenate(counts)).to(device),
-        )
-        order = torch.sort(key, stable=True).indices
-        del key
-        return out[order]
+        return out
 
     def release(self, slab: int) -> None:
         """

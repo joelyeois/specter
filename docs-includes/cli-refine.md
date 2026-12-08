@@ -14,14 +14,15 @@ specter refine [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`ctf`](#specter-refine-ctf) | Refine mean defocus and astigmatism per micrograph. |
+| [`ctf`](#specter-refine-ctf) | Refine Cs, mean defocus and astigmatism. |
 
 ## `specter refine ctf` { #specter-refine-ctf }
 
-Refine mean defocus and astigmatism per micrograph.
+Refine Cs, mean defocus and astigmatism.
 
 Writes particles_ctf.cs (the input .cs with only ctf/df1_A,
-ctf/df2_A and ctf/df_angle_rad changed, readable by CryoSPARC) and
+ctf/df2_A, ctf/df_angle_rad and, with cs, ctf/cs_mm changed,
+readable by CryoSPARC) and
 ctf_refine.json into a new job. The refined values are written only
 if held-out particles, scored against the other half's map, are
 predicted better; otherwise the input CTF is written unchanged.
@@ -36,7 +37,7 @@ specter refine ctf [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--job` | `DIRECTORY` | `Sentinel.UNSET` | Run directory of a finished gold-standard reconstruction (.../J00N). |
-| `--params` | `TEXT` | `defocus,astig` | Comma-separated components to refine: defocus (mean defocus), astig (both astigmatism components). |
+| `--params` | `TEXT` | `defocus,astig` | Comma-separated components to refine: defocus (mean defocus), astig (both astigmatism components), cs (spherical aberration, fitted first, globally, together with a global defocus). |
 | `--per` | `micrograph` \| `exposure_group` \| `global` | `micrograph` | One correction per micrograph (location/micrograph_uid, else location/micrograph_path, else motion/path), per exposure group, or for the whole set. |
 | `--group-field` | `TEXT` | _none_ | A .cs field to group by instead of --per's choice, e.g. motion/path. |
 | `--step` | `FLOAT` | _none_ | Design step in Angstrom. Default: a 0.5 rad phase change at the map's resolution. |

@@ -10,7 +10,8 @@ particles (a micrograph, an exposure group, or the whole set), the scores
 are fitted by a quadratic in the active offsets, whose minimum is that
 group's correction.
 
-Astigmatism is parameterised by its two components in the image frame,
+An offset is the vector ``(m, x, y, c)``: mean defocus, the two astigmatism
+components (Angstrom) and spherical aberration (mm). Astigmatism is parameterised by its two components in the image frame,
 ``x = a cos 2θ`` and ``y = a sin 2θ`` with ``a = (dfu - dfv) / 2`` and ``θ``
 the astigmatism angle. Unlike ``(a, θ)``, the components are well defined
 at zero astigmatism and add linearly, so one correction applies to every
@@ -32,9 +33,11 @@ if TYPE_CHECKING:
     from ..ghostbuster import Reconstructor
 
 Component = Literal["defocus", "astig"]
-# Offset axes: mean defocus, astigmatism x, astigmatism y (Angstrom).
-_AXES = ("m", "x", "y")
-_ACTIVE = {"defocus": ("m",), "astig": ("x", "y")}
+# Offset axes: mean defocus, astigmatism x, astigmatism y (Angstrom), and
+# spherical aberration (mm).
+_AXES = ("m", "x", "y", "c")
+NAXES = len(_AXES)
+_ACTIVE = {"defocus": ("m",), "astig": ("x", "y"), "cs": ("c",)}
 
 
 def astigmatism_components(
@@ -92,7 +95,7 @@ def from_astigmatism_components(
 
 def offset_ctf(params: dict[str, torch.Tensor], offsets: torch.Tensor) -> CTF:
     """
-    The transfer function with ``(m, x, y)`` offsets applied.
+    The transfer function with ``(m, x, y, c)`` offsets applied.
 
     Parameters
     ----------
@@ -100,24 +103,43 @@ def offset_ctf(params: dict[str, torch.Tensor], offsets: torch.Tensor) -> CTF:
         CTF parameters of a batch (``dfu``, ``dfv``, ``dfang`` in degrees,
         and the rest), one row per particle.
     offsets : torch.Tensor
-        Shape (3,) for one offset for the batch, or (B, 3) for one per
-        particle: mean defocus and the two astigmatism components (Angstrom).
+        Shape (4,) for one offset for the batch, or (B, 4) for one per
+        particle: mean defocus and the two astigmatism components (Angstrom)
+        and spherical aberration (mm).
 
     Returns
     -------
     CTF
-        The offset parameters; every other term is unchanged.
+        The offset parameters. A Cs offset also rescales the beam-tilt
+        angles so that the stored tilt (``tilt_A = Cs sin(tilt)``, the form a
+        ``.cs`` file records) is unchanged; every other term is unchanged.
     """
     mean, x, y = astigmatism_components(params["dfu"], params["dfv"], params["dfang"])
     o = offsets.to(mean)
-    dm, dx, dy = (o[..., i] for i in range(3))
+    dm, dx, dy, dc = (o[..., i] for i in range(NAXES))
     dfu, dfv, dfang = from_astigmatism_components(mean + dm, x + dx, y + dy)
     p = dict(params)
     p["dfu"], p["dfv"], p["dfang"] = dfu, dfv, dfang
+    if bool(torch.any(dc != 0)):
+        cs_new = params["cs"] + dc * 1e7
+        for t in ("tiltx", "tilty"):
+            if t in params:
+                p[t] = torch.arcsin(params["cs"] * torch.sin(params[t]) / cs_new)
+        p["cs"] = cs_new
     return CTF(p)
 
 
-def design_points(active: tuple[str, ...], step: float) -> np.ndarray:
+def axis_steps(active: tuple[str, ...], step: float | dict[str, float]) -> np.ndarray:
+    """Per-axis steps, shape (4,): ``step`` for every active axis, or a dict by axis."""
+    out = np.ones(NAXES)
+    for a in active:
+        out[_AXES.index(a)] = step[a] if isinstance(step, dict) else step
+    return out
+
+
+def design_points(
+    active: tuple[str, ...], step: float | dict[str, float]
+) -> np.ndarray:
     """
     Offsets at which every particle is scored.
 
@@ -128,28 +150,30 @@ def design_points(active: tuple[str, ...], step: float) -> np.ndarray:
     Parameters
     ----------
     active : tuple of str
-        Active axes among ``"m"``, ``"x"``, ``"y"``.
-    step : float
-        Step (Angstrom).
+        Active axes among ``"m"``, ``"x"``, ``"y"``, ``"c"``.
+    step : float or dict
+        Step: one value for every active axis, or one per axis (Angstrom
+        for ``m``, ``x``, ``y``; mm for ``c``).
 
     Returns
     -------
     np.ndarray
-        Shape (P, 3): ``(m, x, y)`` offsets, zero on inactive axes.
+        Shape (P, 4): ``(m, x, y, c)`` offsets, zero on inactive axes.
     """
+    steps = axis_steps(active, step)
     idx = [_AXES.index(a) for a in active]
-    pts = [np.zeros(3)]
+    pts = [np.zeros(NAXES)]
     for i in idx:
         for s in (-2, -1, 1, 2):
-            p = np.zeros(3)
-            p[i] = s * step
+            p = np.zeros(NAXES)
+            p[i] = s * steps[i]
             pts.append(p)
     for a, i in enumerate(idx):
         for j in idx[a + 1 :]:
             for si in (-1, 1):
                 for sj in (-1, 1):
-                    p = np.zeros(3)
-                    p[i], p[j] = si * step, sj * step
+                    p = np.zeros(NAXES)
+                    p[i], p[j] = si * steps[i], sj * steps[j]
                     pts.append(p)
     return np.array(pts)
 
@@ -162,32 +186,21 @@ def _quadratic_features(z: np.ndarray) -> np.ndarray:
     return np.stack(cols, axis=1)
 
 
-def quadratic_minimum(
-    z: np.ndarray, loss: np.ndarray, bound: float, clip: bool = False
-) -> tuple[np.ndarray, bool]:
+def quadratic_fit(z: np.ndarray, loss: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
-    Minimum of a full quadratic fitted to ``loss`` at points ``z``.
+    Gradient and Hessian at the origin of a full quadratic fitted to ``loss``.
 
     Parameters
     ----------
     z : np.ndarray
-        Shape (P, d): the design points in the active axes.
+        Shape (P, d): the design points.
     loss : np.ndarray
-        Shape (P,): summed loss at each point.
-    bound : float
-        Largest accepted offset along any axis (Angstrom): beyond the design
-        the quadratic is an extrapolation.
-    clip : bool
-        Clip a minimum beyond ``bound`` to it rather than reject the fit. A
-        further round centred on the clipped value then finds the rest.
+        Shape (P,): loss at each point.
 
     Returns
     -------
     tuple
-        ``(offset, ok)``: the minimiser (shape (d,)) and whether the fit is
-        usable, i.e. the Hessian is positive definite and the minimum lies
-        within ``bound`` (or was clipped to it). When it is not usable,
-        ``offset`` is zero.
+        ``(g, H)`` with shapes (d,) and (d, d).
     """
     d = z.shape[1]
     coef, *_ = np.linalg.lstsq(_quadratic_features(z), loss, rcond=None)
@@ -201,6 +214,38 @@ def quadratic_minimum(
             else:
                 H[i, j] = H[j, i] = coef[k]
             k += 1
+    return g, H
+
+
+def quadratic_minimum(
+    z: np.ndarray, loss: np.ndarray, bound: float | np.ndarray, clip: bool = False
+) -> tuple[np.ndarray, bool]:
+    """
+    Minimum of a full quadratic fitted to ``loss`` at points ``z``.
+
+    Parameters
+    ----------
+    z : np.ndarray
+        Shape (P, d): the design points in the active axes.
+    loss : np.ndarray
+        Shape (P,): summed loss at each point.
+    bound : float or np.ndarray
+        Largest accepted offset along each axis: beyond the design the
+        quadratic is an extrapolation.
+    clip : bool
+        Clip a minimum beyond ``bound`` to it rather than reject the fit. A
+        further round centred on the clipped value then finds the rest.
+
+    Returns
+    -------
+    tuple
+        ``(offset, ok)``: the minimiser (shape (d,)) and whether the fit is
+        usable, i.e. the Hessian is positive definite and the minimum lies
+        within ``bound`` (or was clipped to it). When it is not usable,
+        ``offset`` is zero.
+    """
+    d = z.shape[1]
+    g, H = quadratic_fit(z, loss)
     if np.any(np.linalg.eigvalsh(H) <= 0):
         return np.zeros(d), False
     v = -np.linalg.solve(H, g)
@@ -322,8 +367,8 @@ def score_offsets(
     positions : np.ndarray
         Particle indices to score.
     offsets : np.ndarray
-        Shape (P, 3): ``(m, x, y)`` offsets common to all particles, or shape
-        (len(positions), P, 3) for per-particle offsets.
+        Shape (P, 4): ``(m, x, y, c)`` offsets common to all particles, or
+        shape (len(positions), P, 4) for per-particle offsets.
     scorer : Scorer
         With its noise spectrum set.
     batch : int
@@ -384,18 +429,24 @@ class GroupFit:
     keys : np.ndarray
         Group keys with a usable fit.
     offsets : np.ndarray
-        Shape (len(keys), 3): ``(m, x, y)`` offsets in Angstrom, zero on
-        inactive axes.
+        Shape (len(keys), 4): ``(m, x, y, c)`` offsets, zero on inactive
+        axes.
     rejected : int
         Groups too small, or whose quadratic had no minimum.
     counts : np.ndarray
         Particles fitted in each group of ``keys``.
+    correlation : dict
+        For each group of the last fit, the correlation matrix of its
+        active axes implied by the fitted curvature (inverse Hessian).
+        Near +-1 between ``c`` and ``m`` means the data cannot tell a Cs
+        change from a defocus change.
     """
 
     keys: np.ndarray
     offsets: np.ndarray
     rejected: int
     counts: np.ndarray
+    correlation: dict = field(default_factory=dict)
 
 
 def fit_groups(
@@ -403,7 +454,7 @@ def fit_groups(
     groups: np.ndarray,
     points: np.ndarray,
     active: tuple[str, ...],
-    step: float,
+    step: float | dict[str, float],
     min_particles: int,
     clip: bool = False,
 ) -> GroupFit:
@@ -417,11 +468,13 @@ def fit_groups(
     groups : np.ndarray
         Shape (n,): each particle's group key.
     points : np.ndarray
-        Shape (P, 3): the design.
+        Shape (P, 4): the design.
     active : tuple of str
         Active axes.
-    step : float
-        Design step; minima beyond two steps are rejected.
+    step : float or dict
+        Design step(s); minima beyond two steps are rejected. The quadratic
+        is fitted in step units, so axes in different units (Angstrom, mm)
+        are equally well conditioned.
     min_particles : int
         Smallest group fitted.
     clip : bool
@@ -433,27 +486,35 @@ def fit_groups(
     GroupFit
     """
     cols = [_AXES.index(a) for a in active]
-    z = points[:, cols]
+    scale = axis_steps(active, step)[cols]
+    z = points[:, cols] / scale
     keys, offsets, counts, rejected = [], [], [], 0
+    correlation: dict = {}
     for k in np.unique(groups):
         sel = groups == k
         if sel.sum() < min_particles:
             rejected += 1
             continue
-        v, ok = quadratic_minimum(z, losses[sel].sum(0), bound=2 * step, clip=clip)
+        loss = losses[sel].sum(0)
+        v, ok = quadratic_minimum(z, loss, bound=2.0, clip=clip)
         if not ok:
             rejected += 1
             continue
-        o = np.zeros(3)
-        o[cols] = v
+        o = np.zeros(NAXES)
+        o[cols] = v * scale
         keys.append(k)
         offsets.append(o)
         counts.append(int(sel.sum()))
+        if len(cols) > 1:
+            cov = np.linalg.inv(quadratic_fit(z, loss)[1])
+            sd = np.sqrt(np.diag(cov))
+            correlation[int(k)] = cov / np.outer(sd, sd)
     return GroupFit(
         np.array(keys),
-        np.array(offsets).reshape(-1, 3),
+        np.array(offsets).reshape(-1, NAXES),
         rejected,
         np.array(counts, dtype=np.int64),
+        correlation,
     )
 
 
@@ -464,11 +525,12 @@ def fit_groups_in_rounds(
     groups: np.ndarray,
     points: np.ndarray,
     active: tuple[str, ...],
-    step: float,
+    step: float | dict[str, float],
     min_particles: int,
     rounds: int,
     scorer: Scorer,
     batch: int = 16,
+    base: np.ndarray | None = None,
 ) -> GroupFit:
     """
     Fit group offsets in several rounds, each centred on the last.
@@ -490,11 +552,11 @@ def fit_groups_in_rounds(
     groups : np.ndarray
         Group key of each fitted particle (``len(positions)``).
     points : np.ndarray
-        Shape (P, 3): the design, relative to the current offset.
+        Shape (P, 4): the design, relative to the current offset.
     active : tuple of str
         Active axes.
-    step : float
-        Design step (Angstrom).
+    step : float or dict
+        Design step(s).
     min_particles : int
         Smallest group fitted.
     rounds : int
@@ -503,18 +565,24 @@ def fit_groups_in_rounds(
         With its noise spectrum set.
     batch : int
         Particles per forward pass.
+    base : np.ndarray, optional
+        Shape (len(positions), 4): offsets already applied to each particle
+        by an earlier tier (e.g. a global Cs), added to every candidate.
 
     Returns
     -------
     GroupFit
-        Each group's summed offset over the rounds; ``counts`` are its
+        Each group's summed offset over the rounds, excluding ``base``; ``counts`` are its
         fitted particles and ``rejected`` the groups never fitted.
     """
     total: dict[int, np.ndarray] = {}
+    fit = None
     for _ in range(rounds):
-        centre = np.array([total.get(int(k), np.zeros(3)) for k in groups]).reshape(
-            -1, 3
+        centre = np.array([total.get(int(k), np.zeros(NAXES)) for k in groups]).reshape(
+            -1, NAXES
         )
+        if base is not None:
+            centre = centre + base
         losses = score_offsets(
             model,
             images,
@@ -525,14 +593,15 @@ def fit_groups_in_rounds(
         )
         fit = fit_groups(losses, groups, points, active, step, min_particles, clip=True)
         for k, o in zip(fit.keys, fit.offsets):
-            total[int(k)] = total.get(int(k), np.zeros(3)) + o
+            total[int(k)] = total.get(int(k), np.zeros(NAXES)) + o
     sizes = {int(k): int(n) for k, n in zip(*np.unique(groups, return_counts=True))}
     keys = np.array(sorted(total), dtype=np.int64)
     return GroupFit(
         keys,
-        np.array([total[int(k)] for k in keys]).reshape(-1, 3),
+        np.array([total[int(k)] for k in keys]).reshape(-1, NAXES),
         int(len(sizes) - len(keys)),
         np.array([sizes[int(k)] for k in keys], dtype=np.int64),
+        fit.correlation if fit is not None else {},
     )
 
 
@@ -559,13 +628,13 @@ def shrink_halves(a: GroupFit, b: GroupFit) -> tuple[dict, dict, dict]:
     -------
     tuple
         ``(offsets_A, offsets_B, report)``: dicts from group key to the
-        shrunk ``(m, x, y)`` offset for each half, and per-axis statistics.
+        shrunk ``(m, x, y, c)`` offset for each half, and per-axis statistics.
     """
     common = np.intersect1d(a.keys, b.keys)
     ia = {k: i for i, k in enumerate(a.keys)}
     ib = {k: i for i, k in enumerate(b.keys)}
-    A = np.array([a.offsets[ia[k]] for k in common]).reshape(-1, 3)
-    B = np.array([b.offsets[ib[k]] for k in common]).reshape(-1, 3)
+    A = np.array([a.offsets[ia[k]] for k in common]).reshape(-1, NAXES)
+    B = np.array([b.offsets[ib[k]] for k in common]).reshape(-1, NAXES)
     na = np.array([a.counts[ia[k]] for k in common], dtype=np.float64)
     nb = np.array([b.counts[ib[k]] for k in common], dtype=np.float64)
     outA, outB = np.zeros_like(A), np.zeros_like(B)
@@ -649,13 +718,16 @@ def write_ctf_csfile(
     rows : np.ndarray
         Row indices to change.
     offsets : np.ndarray
-        Shape (len(rows), 3): ``(m, x, y)`` offsets in Angstrom.
+        Shape (len(rows), 4): ``(m, x, y, c)`` offsets (Angstrom, and mm for
+        ``c``).
 
     Returns
     -------
     np.ndarray
-        The table with ``ctf/df1_A``, ``ctf/df2_A`` and ``ctf/df_angle_rad``
-        replaced on ``rows``; every other field and row is untouched.
+        The table with ``ctf/df1_A``, ``ctf/df2_A``, ``ctf/df_angle_rad``
+        and (for a nonzero ``c``) ``ctf/cs_mm`` replaced on ``rows``; every
+        other field and row is untouched. ``ctf/tilt_A`` is kept: it is the
+        Cs-independent form of the beam tilt.
     """
     out = cs_in.copy()
     df1 = cs_in["ctf/df1_A"][rows].astype(np.float64)
@@ -668,6 +740,9 @@ def write_ctf_csfile(
     out["ctf/df1_A"][rows] = u.astype(out.dtype["ctf/df1_A"])
     out["ctf/df2_A"][rows] = v.astype(out.dtype["ctf/df2_A"])
     out["ctf/df_angle_rad"][rows] = np.radians(a).astype(out.dtype["ctf/df_angle_rad"])
+    if offsets.shape[1] > 3 and np.any(offsets[:, 3] != 0):
+        cs = cs_in["ctf/cs_mm"][rows].astype(np.float64) + offsets[:, 3]
+        out["ctf/cs_mm"][rows] = cs.astype(out.dtype["ctf/cs_mm"])
     return out
 
 
@@ -686,8 +761,10 @@ def components_for(params: tuple[str, ...]) -> tuple[str, ...]:
 __all__ = [
     "GroupFit",
     "Scorer",
+    "NAXES",
     "accept_test",
     "astigmatism_components",
+    "axis_steps",
     "components_for",
     "design_points",
     "estimate_noise",
@@ -695,6 +772,7 @@ __all__ = [
     "fit_groups_in_rounds",
     "from_astigmatism_components",
     "offset_ctf",
+    "quadratic_fit",
     "quadratic_minimum",
     "score_offsets",
     "shrink_halves",

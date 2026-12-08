@@ -115,6 +115,25 @@ def default_step(resolution: float, voltage: float) -> float:
     return 0.5 / (math.pi * float(energy_to_wavelength(voltage)) * k2)
 
 
+def default_cs_step(resolution: float, voltage: float) -> float:
+    """
+    Design step for Cs (mm) that changes the CTF phase by 0.5 rad at ``resolution``.
+
+    The Cs term of the phase is ``(pi / 2) Cs lambda^3 k^4``.
+
+    Parameters
+    ----------
+    resolution : float
+        The band's high-frequency end (Angstrom).
+    voltage : float
+        Accelerating voltage (kV).
+    """
+    from ..constants import energy_to_wavelength
+
+    lam = float(energy_to_wavelength(voltage))
+    return 0.5 / (0.5 * math.pi * lam**3 / resolution**4) / 1e7
+
+
 class _Half:
     """One half's particles and model, with the given map loaded."""
 
@@ -192,8 +211,9 @@ def run_ctf_refinement(
 
     Each half's particles are fitted against that half's own filtered map,
     held fixed, so the halves stay independent: a full quadratic in the
-    freed offsets (mean defocus and/or the two astigmatism components) per
-    group, shrunk by how far the two halves' group estimates agree. A
+    freed offsets per group, in tiers (global Cs and defocus, then per-group
+    defocus and astigmatism), shrunk by how far the two halves' group
+    estimates agree. A
     held-out fraction of each half is kept out of the fit and scored
     against the other half's map under the input and the refined CTF; the
     refined CTF is written only if those particles are predicted better by
@@ -204,8 +224,11 @@ def run_ctf_refinement(
     job_dir : str or Path
         Run directory of a gold-standard reconstruction (``.../J00N``).
     components : tuple of str
-        Freed components: ``"defocus"`` (mean defocus) and/or ``"astig"``
-        (both astigmatism components).
+        Freed components: ``"defocus"`` (mean defocus), ``"astig"`` (both
+        astigmatism components) and/or ``"cs"`` (spherical aberration). Cs
+        is fitted first, globally and jointly with a global defocus offset,
+        since the two trade off; the other components are then fitted per
+        group on top of it.
     per : {"micrograph", "exposure_group", "global"}
         Grouping: one correction per micrograph (``location/micrograph_uid``,
         else ``location/micrograph_path``, else ``motion/path``), per
@@ -213,8 +236,9 @@ def run_ctf_refinement(
     group_field : str, optional
         A ``.cs`` field to group by instead, e.g. ``"motion/path"``.
     step : float, optional
-        Design step (Angstrom). Default: a 0.5 rad phase change at the
-        band's high-resolution end (`default_step`).
+        Design step for defocus and astigmatism (Angstrom). Default: a 0.5
+        rad phase change at the band's high-resolution end (`default_step`);
+        the Cs step is set the same way (`default_cs_step`).
     low_resolution : float
         Low-resolution end of the band (Angstrom).
     resolution : float, optional
@@ -252,6 +276,7 @@ def run_ctf_refinement(
     import specter.jobs as jobs
 
     from ..refine import (
+        NAXES,
         Scorer,
         accept_test,
         components_for,
@@ -286,62 +311,133 @@ def run_ctf_refinement(
         + (f" ({key_field}, {len(np.unique(all_keys))} groups)" if key_field else "")
     )
 
-    rng = np.random.default_rng(seed)
-    fits, splits, scorers, pts = {}, {}, {}, None
-    for h in "AB":
-        half = _Half(config, h, maps[h], dev)
-        band_hi = max(float(res) if res else 0.0, 2.05 * half.voxel_size)
-        st = step or default_step(band_hi, half.voltage)
-        pts = design_points(active, st)
-        groups = all_keys[half.rows]
-        order = rng.permutation(len(half.rows))
-        n_hold = int(round(holdout * len(order)))
-        hold, fit_pos = np.sort(order[:n_hold]), np.sort(order[n_hold:][:max_particles])
-        scorer = Scorer(
-            half.images.shape[-1], half.voxel_size, (low_resolution, band_hi), dev
-        )
-        estimate_noise(half.model, half.images, fit_pos, scorer, batch=batch)
-        console.print(
-            f"  half {h}: {len(fit_pos)} fitted, {len(hold)} held out, {len(np.unique(groups))} groups, step {st:.1f} Å, band {low_resolution:g}-{band_hi:.2f} Å"
-        )
-        fits[h] = fit_groups_in_rounds(
-            half.model,
-            half.images,
-            fit_pos,
-            groups[fit_pos],
-            pts,
-            active,
-            st,
-            min_particles,
-            rounds,
-            scorer,
-            batch,
-        )
-        console.print(
-            f"    {len(fits[h].keys)} groups fitted, {fits[h].rejected} kept their input CTF"
-        )
-        splits[h] = dict(rows=half.rows, groups=groups, hold=hold)
-        scorers[h] = scorer
-        del half
-        if dev.type == "cuda":
-            torch.cuda.empty_cache()
+    # Tiers: spherical aberration with a global defocus first (the two trade
+    # off, so they are fitted together and from every particle), then the
+    # per-group components on top of it.
+    tiers: list[tuple[str, tuple[str, ...]]] = []
+    if "c" in active:
+        tiers.append(("global", ("m", "c")))
+    rest = tuple(a for a in active if a != "c")
+    if rest:
+        tiers.append((per, rest))
 
-    offA, offB, shrink = shrink_halves(fits["A"], fits["B"])
-    per_half = {"A": offA, "B": offB}
+    rng = np.random.default_rng(seed)
+    splits: dict[str, dict[str, np.ndarray]] = {}
+    cum: dict[str, np.ndarray] = {}
+    steps: dict[str, float] = {}
+    band: tuple[float, float] = (low_resolution, 0.0)
+    tier_reports = []
+    for tier, (grouping, axes) in enumerate(tiers):
+        fits = {}
+        for h in ("A", "B"):
+            half = _Half(config, h, maps[h], dev)
+            if h not in splits:
+                order = rng.permutation(len(half.rows))
+                n_hold = int(round(holdout * len(order)))
+                splits[h] = dict(
+                    rows=half.rows,
+                    groups=all_keys[half.rows],
+                    hold=np.sort(order[:n_hold]),
+                    fit=np.sort(order[n_hold:][:max_particles]),
+                )
+                cum[h] = np.zeros((len(half.rows), NAXES))
+            if not steps:
+                band_hi = max(float(res) if res else 0.0, 2.05 * half.voxel_size)
+                band = (low_resolution, band_hi)
+                st = step or default_step(band_hi, half.voltage)
+                steps = dict(m=st, x=st, y=st, c=default_cs_step(band_hi, half.voltage))
+            sp = splits[h]
+            fit_pos = sp["fit"]
+            groups = (
+                sp["groups"]
+                if grouping != "global"
+                else np.zeros(len(sp["rows"]), np.int64)
+            )
+            scorer = Scorer(half.images.shape[-1], half.voxel_size, band, dev)
+            estimate_noise(half.model, half.images, fit_pos, scorer, batch=batch)
+            console.print(
+                f"  tier {tier + 1} ({', '.join(axes)} per {grouping}), half {h}: "
+                f"{len(fit_pos)} fitted, {len(sp['hold'])} held out, "
+                f"{len(np.unique(groups))} groups, band {band[0]:g}-{band[1]:.2f} Å"
+            )
+            fits[h] = fit_groups_in_rounds(
+                half.model,
+                half.images,
+                fit_pos,
+                groups[fit_pos],
+                design_points(axes, steps),
+                axes,
+                steps,
+                min_particles,
+                rounds,
+                scorer,
+                batch,
+                base=cum[h][fit_pos],
+            )
+            console.print(
+                f"    {len(fits[h].keys)} groups fitted, {fits[h].rejected} kept their input CTF"
+            )
+            del half
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
+        offA, offB, shrink = shrink_halves(fits["A"], fits["B"])
+        for h, off in (("A", offA), ("B", offB)):
+            g = (
+                splits[h]["groups"]
+                if grouping != "global"
+                else np.zeros(len(splits[h]["rows"]), np.int64)
+            )
+            cum[h] += np.array([off.get(int(k), np.zeros(NAXES)) for k in g]).reshape(
+                -1, NAXES
+            )
+        rep: dict[str, Any] = dict(
+            axes=list(axes),
+            per=grouping,
+            groups={
+                h: dict(fitted=int(len(fits[h].keys)), rejected=int(fits[h].rejected))
+                for h in fits
+            },
+            shrinkage=shrink,
+        )
+        if grouping == "global" and "c" in axes:
+            rep["cs_offset_mm"] = {
+                h: float(fits[h].offsets[0, 3]) if len(fits[h].keys) else 0.0
+                for h in fits
+            }
+            rep["defocus_offset_A"] = {
+                h: float(fits[h].offsets[0, 0]) if len(fits[h].keys) else 0.0
+                for h in fits
+            }
+            corr = {h: fits[h].correlation.get(0) for h in fits}
+            rep["cs_defocus_correlation"] = {
+                h: float(c[0, 1]) if c is not None else None for h, c in corr.items()
+            }
+            worst = max(
+                (
+                    abs(v)
+                    for v in rep["cs_defocus_correlation"].values()
+                    if v is not None
+                ),
+                default=0.0,
+            )
+            if worst > 0.95:
+                rep["note"] = (
+                    "Cs and defocus are nearly degenerate in this band "
+                    f"(|correlation| {worst:.3f}); prefer fixing Cs at its nominal value."
+                )
+                console.print(f"  [yellow]{rep['note']}[/yellow]")
+        tier_reports.append(rep)
 
     # Held-out: each half's held-out particles against the other half's map.
     old_all, new_all = [], []
     for h, other in (("A", "B"), ("B", "A")):
         half = _Half(config, h, maps[other], dev)
-        s = splits[h]
-        hold = s["hold"]
-        off = np.array(
-            [per_half[h].get(k, np.zeros(3)) for k in s["groups"][hold]]
-        ).reshape(-1, 3)
-        scorer = Scorer(half.images.shape[-1], half.voxel_size, scorers[h].band, dev)
+        hold = splits[h]["hold"]
+        off = cum[h][hold]
+        scorer = Scorer(half.images.shape[-1], half.voxel_size, band, dev)
         estimate_noise(half.model, half.images, hold, scorer, batch=batch)
         old = score_offsets(
-            half.model, half.images, hold, np.zeros((1, 3)), scorer, batch=batch
+            half.model, half.images, hold, np.zeros((1, NAXES)), scorer, batch=batch
         )[:, 0]
         new = score_offsets(
             half.model, half.images, hold, off[:, None, :], scorer, batch=batch
@@ -352,15 +448,8 @@ def run_ctf_refinement(
     test = accept_test(np.concatenate(old_all), np.concatenate(new_all), z=z)
     write = test["accepted"] or force
 
-    rows = np.concatenate([splits[h]["rows"] for h in "AB"])
-    offsets = np.concatenate(
-        [
-            np.array(
-                [per_half[h].get(k, np.zeros(3)) for k in splits[h]["groups"]]
-            ).reshape(-1, 3)
-            for h in "AB"
-        ]
-    )
+    rows = np.concatenate([splits[h]["rows"] for h in ("A", "B")])
+    offsets = np.concatenate([cum[h] for h in ("A", "B")])
     out_cs = write_ctf_csfile(cs, rows, offsets) if write else cs.copy()
     report = dict(
         input_job=str(job_dir),
@@ -369,16 +458,12 @@ def run_ctf_refinement(
         per=per,
         group_field=key_field,
         scattering_model=config.scattering_model,
-        step=float(st),
-        band=[float(low_resolution), float(band_hi)],
-        groups={
-            h: dict(fitted=int(len(fits[h].keys)), rejected=int(fits[h].rejected))
-            for h in "AB"
-        },
-        shrinkage=shrink,
+        steps=steps,
+        band=[float(b) for b in band],
+        tiers=tier_reports,
         rms_offset={
             ax: float(np.sqrt((offsets[:, i] ** 2).mean()))
-            for i, ax in enumerate("mxy")
+            for i, ax in enumerate(("m", "x", "y", "c"))
         },
         heldout=test,
         written="refined"

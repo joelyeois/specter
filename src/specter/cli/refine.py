@@ -33,7 +33,8 @@ def build_refine_group() -> click.RichGroup:
         default="defocus,astig",
         show_default=True,
         help="Comma-separated components to refine: defocus (mean defocus), "
-        "astig (both astigmatism components).",
+        "astig (both astigmatism components), cs (spherical aberration, fitted "
+        "first, globally, together with a global defocus).",
     )
     @click.option(
         "--per",
@@ -126,10 +127,11 @@ def build_refine_group() -> click.RichGroup:
         device: str,
         force: bool,
     ) -> None:
-        """Refine mean defocus and astigmatism per micrograph.
+        """Refine Cs, mean defocus and astigmatism.
 
         Writes particles_ctf.cs (the input .cs with only ctf/df1_A,
-        ctf/df2_A and ctf/df_angle_rad changed, readable by CryoSPARC) and
+        ctf/df2_A, ctf/df_angle_rad and, with cs, ctf/cs_mm changed,
+        readable by CryoSPARC) and
         ctf_refine.json into a new job. The refined values are written only
         if held-out particles, scored against the other half's map, are
         predicted better; otherwise the input CTF is written unchanged.

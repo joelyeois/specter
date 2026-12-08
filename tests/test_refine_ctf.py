@@ -38,13 +38,13 @@ from specter.settings import Propagation
 
 BOX, VOXEL, VOLTAGE, DOSE = 48, 1.5, 300.0, 50.0
 GROUPS, PER_GROUP = 4, 40
-# True (m, x, y) error of each group's stored CTF, Angstrom.
+# True (m, x, y) error of each group's stored CTF, Angstrom; no Cs error (c = 0).
 ERRORS = np.array(
     [
-        [60.0, 80.0, -40.0],
-        [-50.0, -30.0, 70.0],
-        [30.0, -60.0, -60.0],
-        [-70.0, 40.0, 30.0],
+        [60.0, 80.0, -40.0, 0.0],
+        [-50.0, -30.0, 70.0, 0.0],
+        [30.0, -60.0, -60.0, 0.0],
+        [-70.0, 40.0, 30.0, 0.0],
     ]
 )
 STEP = 50.0
@@ -161,7 +161,7 @@ def test_components_round_trip():
 
 
 def test_quadratic_minimum_recovers_a_known_bowl():
-    pts = design_points(("m", "x", "y"), 10.0)
+    pts = design_points(("m", "x", "y"), 10.0)[:, :3]
     c = np.array([3.0, -7.0, 5.0])
     H = np.array([[2.0, 0.3, 0.0], [0.3, 1.5, -0.2], [0.0, -0.2, 1.0]])
     d = pts - c
@@ -175,9 +175,9 @@ def test_quadratic_minimum_recovers_a_known_bowl():
 
 
 def test_design_is_a_central_composite():
-    assert design_points(("m", "x", "y"), 1.0).shape == (25, 3)
+    assert design_points(("m", "x", "y"), 1.0).shape == (25, 4)
     p = design_points(("x", "y"), 1.0)
-    assert p.shape == (13, 3) and np.all(p[:, 0] == 0)
+    assert p.shape == (13, 4) and np.all(p[:, 0] == 0)
 
 
 def test_fit_recovers_each_groups_ctf_error(data):
@@ -192,8 +192,10 @@ def test_correct_ctf_needs_no_correction(data):
     assert np.abs(fit.offsets).max() < 15.0, fit.offsets
     # Held-out: a spurious change is not accepted.
     pos = np.arange(len(data["groups"]))
-    wrong = np.repeat(np.array([[40.0, -40.0, 40.0]]), len(pos), axis=0)[:, None, :]
-    base = score_offsets(model, data["images"], pos, np.zeros((1, 3)), scorer)[:, 0]
+    wrong = np.repeat(np.array([[40.0, -40.0, 40.0, 0.0]]), len(pos), axis=0)[
+        :, None, :
+    ]
+    base = score_offsets(model, data["images"], pos, np.zeros((1, 4)), scorer)[:, 0]
     moved = score_offsets(model, data["images"], pos, wrong, scorer)[:, 0]
     assert not accept_test(base, moved)["accepted"]
     assert accept_test(moved, base)["accepted"]
@@ -216,11 +218,16 @@ def test_written_csfile_changes_only_the_ctf_rows():
     cs["ctf/df_angle_rad"] = 0.3
     cs["ctf/cs_mm"] = 2.7
     rows = np.array([1, 4])
-    out = write_ctf_csfile(cs, rows, np.array([[10.0, 0.0, 0.0], [0.0, 25.0, -5.0]]))
+    out = write_ctf_csfile(
+        cs, rows, np.array([[10.0, 0.0, 0.0, 0.0], [0.0, 25.0, -5.0, -0.02]])
+    )
     untouched = np.setdiff1d(np.arange(6), rows)
     assert np.array_equal(out[untouched], cs[untouched])
-    for f in ("uid", "ctf/cs_mm", "alignments3D/split"):
+    for f in ("uid", "alignments3D/split"):
         assert np.array_equal(out[f], cs[f])
+    # Cs moves only where its offset is nonzero.
+    assert out["ctf/cs_mm"][1] == cs["ctf/cs_mm"][1]
+    assert abs(float(out["ctf/cs_mm"][4]) - (2.7 - 0.02)) < 1e-6
     m0, *_ = astigmatism_components(
         cs["ctf/df1_A"][1], cs["ctf/df2_A"][1], np.degrees(cs["ctf/df_angle_rad"][1])
     )
@@ -232,7 +239,7 @@ def test_written_csfile_changes_only_the_ctf_rows():
 
 def test_rounds_reach_an_error_beyond_the_design(data):
     """One group 3.5 design steps off: one round clips at two, a second finds the rest."""
-    big = np.array([[0.0, 3.5 * STEP, 0.0]] * GROUPS)
+    big = np.array([[0.0, 3.5 * STEP, 0.0, 0.0]] * GROUPS)
     model = _model(
         data["V"], data["poses"], _offset_params(data["params"], data["groups"], big)
     )
@@ -259,8 +266,8 @@ def test_shrinkage_trusts_small_groups_less():
     n = np.where(np.arange(k) % 2 == 0, 100, 5)
     a = true + rng.normal(0, 30, k) / np.sqrt(n)
     b = true + rng.normal(0, 30, k) / np.sqrt(n)
-    fa = GroupFit(np.arange(k), np.c_[np.zeros(k), a, np.zeros(k)], 0, n)
-    fb = GroupFit(np.arange(k), np.c_[np.zeros(k), b, np.zeros(k)], 0, n)
+    fa = GroupFit(np.arange(k), np.c_[np.zeros(k), a, np.zeros(k), np.zeros(k)], 0, n)
+    fb = GroupFit(np.arange(k), np.c_[np.zeros(k), b, np.zeros(k), np.zeros(k)], 0, n)
     sa, _, report = shrink_halves(fa, fb)
 
     def gain(sel: np.ndarray) -> float:
@@ -292,3 +299,49 @@ def test_micrograph_groups_fall_back_to_the_motion_path():
     assert field is None and not keys.any()
     with pytest.raises(ValueError):
         group_keys(cs[["uid"]], "micrograph")
+
+
+def test_global_cs_and_defocus_are_recovered_jointly(data):
+    """A global Cs error and a global defocus error, fitted together from every particle."""
+    from specter.pipelines._refine import default_cs_step
+
+    err = np.array([[40.0, 0.0, 0.0, 0.4]] * GROUPS)  # 40 A defocus, 0.4 mm Cs
+    stored = _offset_params(data["params"], data["groups"], err)
+    model = _model(data["V"], data["poses"], stored)
+    scorer = Scorer(BOX, VOXEL, (20.0, 3.2), _device())
+    pos = np.arange(len(data["groups"]))
+    estimate_noise(model, data["images"], pos, scorer)
+    steps = dict(m=STEP, x=STEP, y=STEP, c=default_cs_step(3.2, VOLTAGE))
+    axes = ("m", "c")
+    fit = fit_groups_in_rounds(
+        model,
+        data["images"],
+        pos,
+        np.zeros(len(pos), np.int64),
+        design_points(axes, steps),
+        axes,
+        steps,
+        10,
+        3,
+        scorer,
+    )
+    m, c = fit.offsets[0, 0], fit.offsets[0, 3]
+    assert abs(m - 40.0) < 15.0 and abs(c - 0.4) < 0.08, (m, c)
+    corr = fit.correlation[0]
+    assert corr.shape == (2, 2) and abs(corr[0, 1]) < 1.0
+
+
+def test_cs_offset_keeps_the_stored_beam_tilt():
+    """Changing Cs rescales the tilt angle so Cs sin(tilt), the .cs tilt_A, is unchanged."""
+    params = {
+        k: v.clone()
+        for k, v in CTF.sample(3, defocus=[12000.0, 12000.0], seed=0).params.items()
+    }
+    params["tiltx"] = torch.full((3,), 1e-3)
+    params["tilty"] = torch.full((3,), -2e-3)
+    new = offset_ctf(params, torch.tensor([0.0, 0.0, 0.0, 0.3])).params
+    for t in ("tiltx", "tilty"):
+        before = params["cs"] * torch.sin(params[t])
+        after = new["cs"] * torch.sin(new[t])
+        torch.testing.assert_close(after, before)
+    torch.testing.assert_close(new["cs"], params["cs"] + 0.3e7)

@@ -122,23 +122,17 @@ a Fourier shell correlation of 0.29 against 0.22 at 10 to 7 Å and 0.21 against
 0.11 at 7 to 5 Å. With the shot noise of one tilt series (3.9 e⁻/Å² per tilt)
 both were below 0.08 there.
 
-On experimental data the models have been separated only through the
-defocus gradient across a tilted field. On TS_69_2 of the phantom dataset of
-Peck et al. (2025), scored by the half-dose cross-validation described
-[below](#choosing-the-weight-and-validating-the-result), Rytov and the flat
-CTF model were indistinguishable at 10 Å per voxel and, on a central 256 nm
-sub-field, at 5 Å per voxel. Over the full 630 nm field at 5 Å, Rytov with
-the correct defocus hand scored above the flat model at 20 to 10 Å away from
-the tilt axis and equal to it near the axis
-([Depth-dependent defocus over the full field](#depth-dependent-defocus-over-the-full-field)).
-The effect of the specimen's own thickness, which the simulation places
-below 10 Å, has not been resolved. At 2.5 Å per voxel, over five sub-fields
-of 96 nm, Rytov scored 3.2% above the flat model at 10 to 7 Å, with a 95%
-bootstrap interval over tilt images of −0.0% to +6.5%, and 3.3% above it at
-7 to 5 Å, with an interval of −4.4% to +11.5%. An average of the 96
-annotated ribosomes of another series of the dataset, formed directly from
-the tilt images with the deposited poses, reached about 20 Å with either
-model.
+On experimental data the models separate through the defocus each voxel's
+position implies, and only at 20 Å and finer
+([Depth-dependent defocus](#depth-dependent-defocus)). The defocus gradient
+across a tilted field is also what patch-wise CTF correction approximates,
+and a patch-wise model recovers the same gain. What Rytov adds beyond it is
+the defocus through the specimen's depth: 2.1% to 3.3% of the
+cross-validated correlation at 14 to 10 Å on cryo-FIB lamellae 230 to 307 nm
+thick, and nothing measurable on a specimen about 100 nm thick. An average of
+the 96 annotated ribosomes of one series of the phantom dataset of Peck et
+al. (2025), formed directly from the tilt images with the deposited poses,
+reached about 20 Å with either model.
 
 ## Defocus hand
 
@@ -164,7 +158,7 @@ mirror image and has not been measured on a dataset.
 
 The wrong hand is worse than no depth correction: over the full field of
 TS_69_2 at 5 Å per voxel it scored below the flat model in every band
-([Depth-dependent defocus over the full field](#depth-dependent-defocus-over-the-full-field)).
+([Depth-dependent defocus](#depth-dependent-defocus)).
 
 ## The volume
 
@@ -307,21 +301,36 @@ by suppressing noise whether or not what remains is right, so it does not
 rank priors on its own. See Limitations for what cross-validation at the
 fitted tilts does not test.
 
-### Depth-dependent defocus over the full field
+### Depth-dependent defocus
 
 A model sampled on the surface gives every voxel the defocus of its own
-position, across a tilted field as well as through the depth, without
-dividing the images into patches. Whether the data show this was tested on
-the full 630 nm field of TS_69_2 at 5 Å per voxel: a covering volume of
-368 × 2360 × 1416 voxels solved in seven strips
+position, across a tilted field as well as through the depth, from one
+defocus per tilt and the defocus hand. Patch-wise CTF correction, as AreTomo3
+applies it, divides each tilt image into tiles and gives each the defocus of
+its distance from the tilt axis; it corrects the gradient across the field
+and not the one through the depth. The two were compared on the same solver,
+prior and data, with three models besides Rytov:
+
+- the flat CTF model with one defocus per image;
+- a patch-wise flat model, whose defocus is constant over strips parallel to
+  the tilt axis as wide as AreTomo3's tiles (256 pixels of the raw tilt
+  series), each strip at the defocus of the specimen's mid-plane at its
+  centre, joined by cosine cross-fades;
+- the same with strips one pixel wide, which follows the gradient across the
+  field continuously and has no depth.
+
+The patch-wise model reproduced the flat model exactly with one strip, and
+strips of half and twice AreTomo3's width changed its score by at most 0.6%
+of the correlation.
+
+**Full field of TS_69_2, about 100 nm thick.** A covering volume of
+368 × 2360 × 1416 voxels at 5 Å per voxel, solved in seven strips
 ([Solving in strips](#solving-in-strips)) with `smoothness=3` for 20
 iterations. Each half-dose series was fitted and scored against the other,
-under Rytov with the correct defocus hand, Rytov with the wrong hand, the
-flat CTF model with one defocus per image, and the projection model, which
-is nonlinear in the phase but, like the flat model, has no depth. The table
-gives the cross-validated Fourier ring correlation over the whole field and
-over the third of the field farthest from the tilt axis (210 to 315 nm from
-it).
+here also under Rytov with the wrong defocus hand and under the projection
+model, which is nonlinear in the phase and has no depth. The first table gives the cross-validated Fourier ring correlation over the
+whole field and over the third of the field farthest from the tilt axis (210
+to 315 nm from it).
 
 | Field | Model | 150–80 Å | 80–50 Å | 50–30 Å | 30–20 Å | 20–14 Å | 14–10 Å |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -351,8 +360,45 @@ the field farthest from the tilt axis and by 9.5% in the middle third
 (−0.7%, with an interval of −1.6% to +0.1%). Over the whole field the gain
 is 1.4%. With the wrong hand Rytov is below the flat model in every band.
 The projection model stays within 0.4% of the flat model in every band and
-region, so the gain comes from the defocus each voxel's depth implies and
-not from the nonlinearity of the phase.
+region, so the gain does not come from the nonlinearity of the phase.
+The patch-wise model recovers all of this gain: it scores +22.7% above the
+flat model in the farthest third (+12.4% to +35.3%), and Rytov scores 1.0%
+below it over the whole field (−1.5% to −0.5%). On a specimen this thin the
+gain is the gradient across the field, which patch-wise correction captures.
+
+**EMPIAR-10988, cryo-FIB lamellae 230 to 307 nm thick.** Three tilt series
+of *Schizosaccharomyces pombe* lamellae imaged with defocus only, from the
+dataset of de Teresa-Trueba et al. (2023), with the alignment deposited
+there and the defocus of each tilt fitted with IMOD's ctfplotter (Xiong et
+al. 2009). The
+thickness of each lamella was measured normal to its plane in the deposited
+reconstruction. A covering volume of a 1.3 µm field at 5 Å per voxel holds
+about 10¹⁰ voxels, so each series was fitted as 256 nm sub-fields spaced
+across the width of the field, each with the defocus of its own centre, at
+`smoothness=0.3`; the dose per pixel is about a ninth of TS_69_2's. The data
+choose the same hand as TS_69_2. The table gives Rytov's difference from the
+patch-wise model at 14 to 10 Å, as a percentage of the patch-wise model's
+correlation, with 95% bootstrap intervals over the tilts.
+
+| Series | Thickness | Whole field | Third nearest the axis | Farthest third |
+| --- | --- | --- | --- | --- |
+| TS_034 | 230 nm | +2.1 (+1.6, +2.7) | +2.3 (+1.4, +3.1) | +1.1 (+0.1, +2.2) |
+| TS_028 | 256 nm | +3.1 (+2.7, +3.6) | +3.3 (+2.1, +4.5) | +4.3 (+2.0, +6.6) |
+| TS_045 | 307 nm | +3.3 (+2.6, +4.1) | +3.5 (+1.7, +5.5) | +2.3 (+0.0, +4.6) |
+| TS_69_2 of 10440 | about 100 nm | −1.0 (−1.5, −0.5) | −0.5 (−1.3, +0.3) | −0.4 (−1.2, +0.5) |
+
+On the lamellae Rytov scores above the patch-wise model by a similar amount
+in every region, including the third nearest the tilt axis, where the
+patch-wise model is no better than one defocus per image. This is the
+defocus through the specimen's depth. It depends on the hand: on TS_028,
+near the axis, Rytov with the wrong hand scores +0.5% above the flat model
+(−0.8% to +1.7%), against +3.4% with the correct hand. At 20 to 14 Å the
+difference from the patch-wise model is +0.3% to +1.4%, and at 30 Å and
+coarser all models agree within 0.4%. The pixel-wide-strip model scores
+within 0.3% of the patch-wise model everywhere, so the result does not
+depend on the width of the patches. Rytov's difference from the patch-wise
+model also contains Rytov's own departures from the linear model, which on TS_69_2 net
+to about −1% at 14 to 10 Å, so the depth term alone may be up to 1% larger.
 
 AreTomo3's weighted backprojection of the same half-dose series, with its
 tilt-strip CTF correction, was scored by the same judge: registered to the
@@ -442,6 +488,13 @@ device, with 43 to 45 GB of the device in use.
 
 The poses, shifts and defocus are held fixed; nothing refines them.
 
+The patch-wise model that stands in for AreTomo3's correction uses strips
+parallel to the tilt axis on a grid anchored at the axis, where AreTomo3 uses
+square tiles, and it runs inside SPECTER's solver rather than as a
+deconvolution before backprojection. The gain from the depth term was
+measured on three lamellae, each as sub-fields of its field rather than one
+volume.
+
 The defocus hand is not determined by the reconstruction and has to be
 supplied per dataset ([Defocus hand](#defocus-hand)).
 
@@ -502,6 +555,11 @@ it, are predicted as zero.
   electron microscopy. *Proceedings of the Royal Society of London. A.
   Mathematical and Physical Sciences*, 317(1530), 319–340.
   [doi:10.1098/rspa.1970.0119](https://doi.org/10.1098/rspa.1970.0119)
+- de Teresa-Trueba, I., Goetz, S. K., Mattausch, A., Stojanovska, F.,
+  Zimmerli, C. E., Toro-Nahuelpan, M., et al. (2023). Convolutional networks
+  for supervised mining of molecular patterns within cellular context.
+  *Nature Methods*, 20(2), 284–294.
+  [doi:10.1038/s41592-022-01746-2](https://doi.org/10.1038/s41592-022-01746-2)
 - Peck, A., Yu, Y., Paraan, M., Kimanius, D., Ermel, U. H., Hutchings, J.,
   et al. (2026). AreTomoLive: automated reconstruction of comprehensively
   corrected and denoised cryo-electron tomograms in real time and at high
@@ -516,6 +574,10 @@ it, are predicted as zero.
   based noise removal algorithms. *Physica D: Nonlinear Phenomena*, 60(1–4),
   259–268.
   [doi:10.1016/0167-2789(92)90242-F](https://doi.org/10.1016/0167-2789(92)90242-F)
+- Xiong, Q., Morphew, M. K., Schwartz, C. L., Hoenger, A. H., & Mastronarde,
+  D. N. (2009). CTF determination and correction for low dose tomographic
+  tilt series. *Journal of Structural Biology*, 168(3), 378–387.
+  [doi:10.1016/j.jsb.2009.08.016](https://doi.org/10.1016/j.jsb.2009.08.016)
 - Zheng, S., Wolff, G., Greenan, G., Chen, Z., Faas, F. G. A., Bárcena, M.,
   Koster, A. J., Cheng, Y., & Agard, D. A. (2022). AreTomo: An integrated
   software package for automated marker-free, motion-corrected

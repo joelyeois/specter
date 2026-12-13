@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 from ._common_fields import job_id_setting
 from ._field import help_of, setting
@@ -20,22 +20,30 @@ class TomogramReconstructionConfig:
     The poses and defocus are taken from AreTomo3's files and held fixed.
     """
 
+    #: Keys and flags this config was first released with, still accepted.
+    DEPRECATED_ALIASES: ClassVar[dict[str, str]] = {
+        "tilt_series": "tilt_series_path",
+        "aln_file": "aln_path",
+        "ctf_file": "ctf_path",
+        "dose_per_angstrom": "dose_per_tilt",
+    }
+
     # --- Data ---
-    tilt_series: str = setting(
+    tilt_series_path: str = setting(
         help=(
             "Tilt series (.mrc/.st), one image per tilt, in the section order "
             "the .aln file's SEC column indexes."
         ),
         check="existing_file",
     )
-    aln_file: str = setting(
+    aln_path: str = setting(
         help=(
             "AreTomo3 .aln alignment of the tilt series: tilt angles, tilt-axis "
             "angle and shifts. Its RawSize line sets the pixel its shifts are in."
         ),
         check="existing_file",
     )
-    ctf_file: str = setting(
+    ctf_path: str = setting(
         help=(
             "Per-tilt defocus in CTFFIND's column layout, as AreTomo3 writes it "
             "(*_CTF.txt), one row per section of the tilt series. Its last "
@@ -62,10 +70,10 @@ class TomogramReconstructionConfig:
             "What the tilt series' values are: 'counts' (electrons per pixel, "
             "as a motion-corrected stack holds them) or 'normalized' (zero mean "
             "and unit variance per image, mapped back to counts from "
-            "dose_per_angstrom)."
+            "dose_per_tilt)."
         ),
     )
-    dose_per_angstrom: float | None = setting(
+    dose_per_tilt: float | None = setting(
         None,
         help=(
             "Electron dose per tilt in e-/Angstrom^2. Unset: each tilt's dose is "

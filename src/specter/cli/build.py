@@ -40,8 +40,6 @@ _TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
             "filler_from_cryoetsim",
             "filler_table_max_mw_kda",
             "filler_table_min_mw_kda",
-            "scattering_factors",
-            "bulk_scattering_factors",
         ],
     ),
     (
@@ -59,7 +57,13 @@ _TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
     ),
     (
         "Compute",
-        ["device", "accumulator_device", "render_workers", "render_chunk_size"],
+        [
+            "device",
+            "accumulator_device",
+            "render_workers",
+            "render_chunk_size",
+            "seed",
+        ],
     ),
     # One panel, not two: the tracking flags change what --output_dir means
     # (the leaf the files land in untracked, the root of the numbered job
@@ -73,13 +77,14 @@ _TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
         "Advanced",
         [
             "pdb_cache_dir",
-            "readd_hydrogens",
             "monomer_library_path",
+            "readd_hydrogens",
             "use_deposited_bfactors",
+            "scattering_factors",
+            "bulk_scattering_factors",
             "packing_max_retries",
             "packing_voxel_size",
             "bead_roughness",
-            "seed",
         ],
     ),
 ]
@@ -93,11 +98,11 @@ _ICE_GROUPS: list[tuple[str, list[str]]] = [
 
 _POTENTIAL_GROUPS: list[tuple[str, list[str]]] = [
     ("Structure", ["pdb_source", "assembly"]),
-    ("Grid", ["voxel_size", "box"]),
+    ("Grid", ["voxel_size", "n_pixels"]),
     ("Potential", ["scattering_factors", "use_deposited_bfactors"]),
     ("Compute", ["device"]),
     ("Output & job tracking", ["output_dir", "filename", "project", "job_id"]),
-    ("Advanced", ["pdb_cache_dir", "readd_hydrogens", "monomer_library_path"]),
+    ("Advanced", ["pdb_cache_dir", "monomer_library_path", "readd_hydrogens"]),
 ]
 
 
@@ -145,7 +150,7 @@ def build_build_group() -> click.RichGroup:
     """Build the `build` command group and its subcommands."""
     group = click.RichGroup(
         name="build",
-        help="Build specimen volumes and reusable assets",
+        help="Build specimen volumes and reusable assets.",
         context_settings=CONTEXT_SETTINGS,
     )
     group.add_command(
@@ -155,20 +160,17 @@ def build_build_group() -> click.RichGroup:
             TOMOGRAM_HELP,
             _TOMOGRAM_GROUPS,
             _tomogram_callback,
-            help="Build a specimen tomogram from any combination of: one or "
-            "more composited organic membranes (--config's TOML [[membrane]] "
-            "entries, each an organelle kind), filament "
-            "species scattered through it (--actin or [[filaments]]), and "
-            "densely packed protein species (--config's [targets]/[filler] "
-            "tables, region-gated to cytosol/lumen when a membrane is present). "
-            "Generation order is membranes, then filaments, then protein fill -- "
-            "each stage avoids the previous ones' placements. Saves the volume "
-            "as .mrc (usable as `specter simulate tiltseries`'s --volume_path) "
-            "plus copick-style .ndjson picks and, by default, segmentation "
-            "label volumes (--write_segmentation). A TOML config (--config) is "
-            "loaded first when given, otherwise every setting takes its "
-            "built-in default -- every flag below is optional and, if "
-            "given, overrides one field of it.",
+            summary="Build a crowded cellular specimen volume for cryo-ET.",
+            help="Combines any of: composited organic membranes (the config's "
+            "[[membrane]] entries, each an organelle kind), filaments scattered "
+            "through the volume (--actin or [[filaments]]), and densely packed "
+            "proteins (the config's [targets] and [filler] tables, gated to "
+            "cytosol or lumen when a membrane is present). Membranes are "
+            "generated first, then filaments, then the protein fill, each "
+            "avoiding what is already placed.\n\n"
+            "Saves the volume as .mrc (the --volume_path of `specter simulate "
+            "tiltseries`), copick-style .ndjson picks and, by default, "
+            "segmentation label volumes (--write_segmentation).",
             extra_params=[
                 click.RichOption(
                     ["--n_tomograms"],
@@ -177,9 +179,9 @@ def build_build_group() -> click.RichGroup:
                     show_default=True,
                     help="Number of independent tomograms to generate. Beyond the "
                     "first, each one is written into its own numbered subdirectory "
-                    "of --output_dir (0001/, 0002/, ...) and, if --seed/"
-                    "config.seed is set, gets its own incrementing seed, so runs "
-                    "don't collide but stay reproducible.",
+                    "of --output_dir (0001/, 0002/, ...) and, if --seed is set, "
+                    "gets its own incrementing seed, so runs do not collide but "
+                    "stay reproducible.",
                     panel="Config",
                 )
             ],
@@ -192,19 +194,17 @@ def build_build_group() -> click.RichGroup:
             ICE_CACHE_HELP,
             _ICE_GROUPS,
             _ice_callback,
-            help="Generate a library of amorphous-ice configurations for "
-            "`IceBank` to draw from, as an alternative to the one bundled with "
-            "specter. Useful when simulations need ice at a pixel size or in a "
-            "volume larger than the bundled library covers (256 A cells at 1 "
-            "A/voxel), or more independent configurations. Each one is a "
-            "full GradientSKIcemaker optimisation against the S(k) and ML-BOP "
-            "energy of real amorphous ice, costing about 3-9 minutes on one GPU "
-            "at the default cell size -- pass several GPUs to --device to shard them, "
-            "and re-run the same command to resume an interrupted run. Point a "
-            "simulation config's ice_cache_dir at the output directory to use "
-            "the result. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- "
-            "every flag below is optional and, if given, overrides one field of "
-            "it.",
+            summary="Generate a library of amorphous-ice configurations.",
+            help="An alternative to the library bundled with specter, for "
+            "simulations that need ice at another pixel size, in a volume "
+            "larger than the bundled cells (256 A at 1 A/voxel), or more "
+            "independent configurations. Each one is a full optimisation "
+            "against the S(k) and ML-BOP energy of real amorphous ice, costing "
+            "about 3-9 minutes on one GPU at the default cell size. Pass "
+            "several GPUs to --device to shard them, and re-run the same "
+            "command to resume an interrupted run.\n\n"
+            "Point a simulation's --ice_cache_dir at the output directory to "
+            "use the result.",
         )
     )
     group.add_command(
@@ -214,15 +214,12 @@ def build_build_group() -> click.RichGroup:
             POTENTIAL_HELP,
             _POTENTIAL_GROUPS,
             _potential_callback,
-            help="Render the electrostatic potential of one atomic model "
-            "(--pdb_source, an accession code or a local .cif/.pdb) and save it "
-            "as .mrc, in volts, with the voxel size in the header: the model "
-            "alone, in vacuum, centred in a cubic box that is sized from the "
-            "structure unless --box is given. Use it as a reference map, a "
-            "template or an initial model. A TOML config (--config) is loaded "
-            "first when given, otherwise every setting takes its built-in "
-            "default -- every flag below is optional except --pdb_source and, "
-            "if given, overrides one field of it.",
+            summary="Render the electrostatic potential of one atomic model.",
+            help="Takes an accession code or a local .cif/.pdb (--pdb_source) "
+            "and saves the potential as .mrc, in volts, with the voxel size in "
+            "the header: the model alone, in vacuum, centred in a cubic box "
+            "that is sized from the structure unless --n_pixels is given. Use "
+            "it as a reference map, a template or an initial model.",
         )
     )
     return group

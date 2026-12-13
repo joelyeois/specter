@@ -60,9 +60,9 @@ def _write_series(
         )
     )
     return dict(
-        tilt_series=str(tmp_path / "ts.mrc"),
-        aln_file=str(tmp_path / "ts.aln"),
-        ctf_file=str(tmp_path / "ts_CTF.txt"),
+        tilt_series_path=str(tmp_path / "ts.mrc"),
+        aln_path=str(tmp_path / "ts.aln"),
+        ctf_path=str(tmp_path / "ts_CTF.txt"),
     )
 
 
@@ -131,7 +131,7 @@ def test_the_hand_must_be_known(tmp_path: Path) -> None:
 
 def test_normalized_images_need_a_dose(tmp_path: Path) -> None:
     files = _write_series(tmp_path)
-    with pytest.raises(ValueError, match="needs dose_per_angstrom"):
+    with pytest.raises(ValueError, match="needs dose_per_tilt"):
         run_tomogram_reconstruction(_config(tmp_path, files, image_units="normalized"))
 
 
@@ -161,7 +161,7 @@ def test_flat_field_removes_a_gradient_and_keeps_the_mean() -> None:
 
 def test_aln_sections_and_raw_size(tmp_path: Path) -> None:
     files = _write_series(tmp_path, excluded=3)
-    sections, raw = _aln_sections(files["aln_file"])
+    sections, raw = _aln_sections(files["aln_path"])
     assert sections.tolist() == [0, 1, 2, 4]
     assert raw == 2 * N
 

@@ -74,9 +74,9 @@ and the broad maximum near 0.27 Å⁻¹ is the ice.
 - **Models**: `scattering_model`, `noise_model`, `detector_model`, same
   choices as [particle generation](particle-stack.md#what-youll-usually-tune).
 
-Everything else lives under
-["Advanced"](../api/cli/simulate.md#specter-simulate-micrograph-advanced) in both the
-TOML and the command reference.
+Everything else lives under `[advanced]` in the TOML and the
+["Advanced: ..."](../api/cli/simulate.md#specter-simulate-micrograph-advanced-structure-and-potential)
+panels of the command reference.
 
 ## Ice thickness profiles
 

@@ -25,20 +25,46 @@ RENAMED_CONFIG_KEYS = {
     "specimen_chunk_size": "crowd_chunk_size",
 }
 
-#: Deprecated spellings still accepted, mapped to the current field name.
-#: Loading one emits a DeprecationWarning; giving both spellings is an error.
-#: ``phaseshift`` became ``phase_shift_rad``, CryoSPARC's name for the same
-#: radians.
+#: Deprecated spellings still accepted by every config that has the current
+#: field, mapped to that field. Loading one emits a DeprecationWarning; giving
+#: both spellings is an error. ``phaseshift`` became ``phase_shift_rad``,
+#: CryoSPARC's name for the same radians. A rename that belongs to one config
+#: only is declared on that dataclass instead, as a ``DEPRECATED_ALIASES``
+#: class attribute, so it cannot leak into another config that happens to
+#: have a field of the new name.
 DEPRECATED_CONFIG_ALIASES = {
     "phaseshift": "phase_shift_rad",
 }
 
 
-def _resolve_aliases(values: dict, field_names: set[str], where: str) -> dict:
+def deprecated_aliases(config_cls: type) -> dict[str, str]:
+    """
+    The deprecated spellings a config still accepts.
+
+    Parameters
+    ----------
+    config_cls : type
+        A config dataclass.
+
+    Returns
+    -------
+    dict of str to str
+        Old key -> current field name: the shared `DEPRECATED_CONFIG_ALIASES`
+        whose field this config has, then the config's own
+        ``DEPRECATED_ALIASES``.
+    """
+    field_names = {f.name for f in fields(config_cls)}
+    shared = {
+        old: new for old, new in DEPRECATED_CONFIG_ALIASES.items() if new in field_names
+    }
+    return {**shared, **getattr(config_cls, "DEPRECATED_ALIASES", {})}
+
+
+def _resolve_aliases(values: dict, config_cls: type, where: str) -> dict:
     """`values` with each deprecated alias renamed to its current field."""
     out = dict(values)
-    for old, new in DEPRECATED_CONFIG_ALIASES.items():
-        if old not in out or new not in field_names:
+    for old, new in deprecated_aliases(config_cls).items():
+        if old not in out:
             continue
         if new in out:
             raise ValueError(
@@ -113,7 +139,7 @@ def load_config(
         )
         raise ValueError(f"{path}: field(s) set more than once: {detail}.")
     field_names = {f.name for f in fields(config_cls)}
-    flat = _resolve_aliases(flat, field_names, path)
+    flat = _resolve_aliases(flat, config_cls, path)
     unknown = sorted(set(flat) - field_names)
     if unknown:
         # Without this, a stale or mistyped table surfaces as a bare
@@ -155,7 +181,7 @@ def apply_overrides(config: ConfigT, overrides: dict) -> ConfigT:
         The same `config` instance, mutated.
     """
     valid = {f.name for f in fields(config)}
-    overrides = _resolve_aliases(overrides, valid, "apply_overrides")
+    overrides = _resolve_aliases(overrides, type(config), "apply_overrides")
     unknown = sorted(set(overrides) - valid)
     if unknown:
         # A blind setattr would happily attach an override under a name no

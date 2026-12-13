@@ -2,7 +2,7 @@
 
 # `specter simulate` { #specter-simulate }
 
-Simulate cryo-EM/cryo-ET data
+Simulate cryo-EM and cryo-ET data.
 
 ```text
 specter simulate [OPTIONS] COMMAND [ARGS]...
@@ -10,13 +10,17 @@ specter simulate [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`particles`](#specter-simulate-particles) | Simulate a cryo-EM particle stack and save it as .mrcs + .star. |
-| [`micrograph`](#specter-simulate-micrograph) | Simulate one or more cryo-EM micrographs and save them as .mrcs + .star. |
-| [`tiltseries`](#specter-simulate-tiltseries) | Simulate a cryo-ET tilt series from a pre-built specimen volume (--volume_path) and save it as .mrcs + .star. |
+| [`particles`](#specter-simulate-particles) | Simulate a cryo-EM particle stack. |
+| [`micrograph`](#specter-simulate-micrograph) | Simulate one or more cryo-EM micrographs. |
+| [`tiltseries`](#specter-simulate-tiltseries) | Simulate a cryo-ET tilt series from a specimen volume. |
 
 ## `specter simulate particles` { #specter-simulate-particles }
 
-Simulate a cryo-EM particle stack and save it as .mrcs + .star. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+Simulate a cryo-EM particle stack.
+
+Renders one atomic model (--pdb_source) in ice at sampled or replayed poses and CTFs, and saves the stack as .mrcs + .star.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter simulate particles [OPTIONS]
@@ -39,7 +43,7 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_source` | `TEXT` | _none_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
+| `--pdb_source` | `TEXT` | _required_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
 | `--assembly` | `True` \| `False` | `True` | Fetch the biological assembly. |
 | `--n_pixels` | `INTEGER` | `256` | Number of pixels per axis for the 3-D potential box. |
 | `--pixel_size` | `FLOAT` | `1.0` | Pixel size in Angstrom. |
@@ -67,6 +71,7 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--phase_shift_rad` | `TEXT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad: a single value or 'low,high' ([low, high] in TOML) range. 'phaseshift' is a deprecated alias. |
 | `--phase_plate` | `ideal` \| `volta` \| `laser` | `ideal` | How phase_shift_rad reaches each spatial frequency. 'ideal' shifts every frequency but DC by the full amount. 'volta' shifts frequency k by phase_shift_rad * (1 - exp(-k^2 / (2 r^2))), r = phase_plate_cuton, so frequencies below the cut-on pass with the unscattered beam. 'laser' is the laser phase plate of the lpp_* fields, which it requires along with aberration_backend='torch_ctf'. |
 | `--phase_plate_cuton` | `FLOAT` | _none_ | Gaussian cut-on r of the Volta phase plate, in 1/Angstrom, for phase_plate='volta' only. Unset: 0.005, Parakeet 0.4.7's default. |
 | `--aberration_backend` | `legacy` \| `torch_ctf` | `legacy` | Transfer-function engine. 'legacy' is specter's own; 'torch_ctf' is the torch-ctf engine, verified against it term by term and the only one with the laser phase plate. |
@@ -114,6 +119,7 @@ specter simulate particles [OPTIONS]
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0 \| 0,1,2,3. A comma-separated list splits the stack across the devices, one worker each; the stack is the one a single device makes. |
 | `--batchsize` | `INTEGER` \| `auto` | `auto` | Number of particles per forward pass. 'auto' (the default) takes the smaller of what fits in the memory free on --device at run time and what is worth batching -- past the point where one forward pass already saturates the device, a bigger batch costs memory without going faster. See specter.memory.recommend_batchsize. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for pose, CTF, dose, ice, crowding and noise sampling. Auto-generated and logged if unset. Each particle's crowding, ice and noise are drawn from a generator seeded by (seed, particle index), so the stack is the same for any batchsize and any number of devices. |
 
 **Output & job tracking**{ #specter-simulate-particles-output-job-tracking }
 
@@ -124,14 +130,25 @@ specter simulate particles [OPTIONS]
 | `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]particles/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
-**Advanced**{ #specter-simulate-particles-advanced }
+**Advanced: structure and potential**{ #specter-simulate-particles-advanced-structure-and-potential }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
-| `--readd_hydrogens` | `True` \| `False` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, 'true' always re-adds, 'false' never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
+| `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, 'true' always re-adds, 'false' never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--use_deposited_bfactors` | `True` \| `False` | `False` | Damp each atom by the B-factor its structure deposits, instead of rendering the model statically. Only a PER-ATOM B adds anything an envelope cannot: a uniform one is the same exp(-B k^2/4) as --bfactor, so setting both double-counts. A deposited column is refinement output rather than a measured displacement, and cryo-EM entries often carry a constant or zero one. Requires scattering_factors='shtyrov' and potential_method='analytic'. |
+| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization used to build the structure's scattering potential. |
+| `--potential_method` | `analytic` \| `2d` \| `3d` | `analytic` | Voxelization method for the structure's own potential: 'analytic' (per-atom closed-form, no splat/FFT), '2d' (soft XY, hard Z), or '3d' (trilinear). Ice is built by its own path and is unaffected by this. |
+| `--rcut` | `FLOAT` | _none_ | Cutoff radius in Angstrom for the atomic potential kernel. Auto-detected per-structure if unset. |
+| `--conv_backend` | `fftconvolve` \| `conv3d` \| `auto` | `fftconvolve` | Convolution backend for potential building. Unused for potential_method='analytic'. |
+| `--periodic` | `True` \| `False` | `False` | Wrap atom density across the box faces when voxelizing. Keep false for a particle -- a protein is a finite object, so wrapping smears its edge density onto the opposite face. Requires potential_method='3d'; 'analytic' and '2d' raise. |
+| `--shtyrov_params_path` | `TEXT` | _none_ | Override the bundled Shtyrov parameter table. |
+
+**Advanced: envelopes and detector**{ #specter-simulate-particles-advanced-envelopes-and-detector }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--n_frames` | `INTEGER` | _none_ | Number of movie frames. Defaults to int(dose) if not set. Only affects the image when coincidence_radius &gt; 0, which is what splits the dose into frames; ignored otherwise. |
 | `--convergence_angle` | `FLOAT` | _none_ | Beam convergence semi-angle in mrad, for the Cs (spatial coherence) envelope. |
 | `--cc` | `FLOAT` | `2.7` | Chromatic aberration coefficient in mm, for the temporal coherence loss from the beam's energy spread. Default 2.7, the Titan Krios objective; 0 disables it. On by default since every real image carries it, filtered or not. |
@@ -144,36 +161,48 @@ specter simulate particles [OPTIONS]
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2. |
 | `--coincidence_radius` | `TEXT` | `0.0` | Effective coincidence exclusion radius in pixels (exclusion area = pi*r^2): a single value for constant radius, or 'low,high' ([low, high] in TOML) to sample uniformly per particle. |
 | `--detector_pixel_size` | `FLOAT` | _none_ | Pixel size in Angstrom at which the movies were recorded, when the particles were resampled afterwards (Fourier-cropped or binned). The detector MTF is evaluated on this physical pixel. Unset: the image pixel is the physical pixel. |
+
+**Advanced: ice**{ #specter-simulate-particles-advanced-ice }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice model: 'gd' (samples the pre-generated IceBank cache), 'random' (cheap, low-realism), or 'none'. |
 | `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
-| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset disables crowding. |
-| `--crowd_max_distance_z` | `FLOAT` | _none_ | Maximum z-distance between crowded particles in Angstrom. |
-| `--pad_fft` | `True` \| `False` | `True` | Pad the volume for FFT to avoid edge artifacts. |
-| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to Rytov's and projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
-| `--slice_thickness` | `FLOAT` | _none_ | Multislice slice thickness in A, rounded to whole voxels: each group of voxel slices is projected into one slice and propagated over its depth, as MULTEM and Parakeet build their slices. Unset (the default) is one voxel. On noise-free particle images the image moves by about 0.2-0.35% of its standard deviation per A of slice and its power spectrum by under 0.2% to 0.9 Nyquist; 2.2 A slices run a thick-ice multislice 1.7x faster. |
-| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization used to build the structure's scattering potential. |
-| `--potential_method` | `analytic` \| `2d` \| `3d` | `analytic` | Voxelization method for the structure's own potential: 'analytic' (per-atom closed-form, no splat/FFT), '2d' (soft XY, hard Z), or '3d' (trilinear). Ice is built by its own path and is unaffected by this. |
-| `--rcut` | `FLOAT` | _none_ | Cutoff radius in Angstrom for the atomic potential kernel. Auto-detected per-structure if unset. |
-| `--conv_backend` | `fftconvolve` \| `conv3d` \| `auto` | `fftconvolve` | Convolution backend for potential building. Unused for potential_method='analytic'. |
-| `--periodic` | `True` \| `False` | `False` | Wrap atom density across the box faces when voxelizing. Keep false for a particle -- a protein is a finite object, so wrapping smears its edge density onto the opposite face. Requires potential_method='3d'; 'analytic' and '2d' raise. |
-| `--shtyrov_params_path` | `TEXT` | _none_ | Override the bundled Shtyrov parameter table. |
-| `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Ewald-sphere curvature sign. Reconstruct the stack with the same sign: a mismatch costs resolution wherever the curvature matters. |
-| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
-| `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How the template is turned to each particle's pose. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice and kinematic, and exact for any model once crowding, ice or damage dress the template, which the surface cannot carry. surface: sample the template's transform on the posed Ewald surface. exact: turn the template through its transform with a NUFFT (periodic: it warns when more than 1% of the template could wrap across a face). real/fourier: trilinear interpolation, which keeps about half (real) or 0.8 (fourier) of the amplitude near Nyquist. |
 | `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_relax_steps` | `INTEGER` | `0` | Local MLBOP seam-relaxation steps, only used when ice_model='gd' tiles multiple cached blocks. |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. |
-| `--crowd_chunk_size` | `INTEGER` | `1` | Crowding duplicate volumes rotated per batch. Lowering it to 1 costs no wall time: wall time is flat in this while peak memory grows linearly with it, so raising it above the default buys nothing. |
+
+**Advanced: crowding**{ #specter-simulate-particles-advanced-crowding }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset disables crowding. |
+| `--crowd_max_distance_z` | `FLOAT` | _none_ | Maximum z-distance between crowded particles in Angstrom. |
 | `--crowd_max_distance_xy` | `FLOAT` | _none_ | Maximum xy-distance between crowded particles in Angstrom. |
+| `--crowd_chunk_size` | `INTEGER` | `1` | Crowding duplicate volumes rotated per batch. Lowering it to 1 costs no wall time: wall time is flat in this while peak memory grows linearly with it, so raising it above the default buys nothing. |
 | `--crowd_method` | `2d` \| `3d` | `3d` | Poisson-disk sampling dimensionality for crowding particle placement. |
 | `--crowd_n_points` | `INTEGER` | _none_ | Cap on the number of crowding duplicates. Unset means no cap. |
 | `--crowd_seed` | `origin` \| `random` | `origin` | Crowding placement seed strategy: 'origin' (first point at the structure's center) or 'random'. |
 | `--crowd_move_to_cpu` | `True` \| `False` | `False` | Move crowding intermediates to CPU between steps, to trade speed for lower GPU memory. |
 | `--water_air_interface` | `True` \| `False` | `False` | Model a water-air interface when placing ice/crowding (bimodal density along z instead of uniform). |
-| `--seed` | `INTEGER` | _none_ | RNG seed for pose, CTF, dose, ice, crowding and noise sampling. Auto-generated and logged if unset. Each particle's crowding, ice and noise are drawn from a generator seeded by (seed, particle index), so the stack is the same for any batchsize and any number of devices. |
+
+**Advanced: numerics**{ #specter-simulate-particles-advanced-numerics }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Ewald-sphere curvature sign. Reconstruct the stack with the same sign: a mismatch costs resolution wherever the curvature matters. |
+| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
+| `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How the template is turned to each particle's pose. Unset (the default) pairs it with scattering_model: surface for projection, firstborn and ctf, exact for multislice, and exact for any model once crowding, ice or damage dress the template, which the surface cannot carry. surface: sample the template's transform on the posed Ewald surface. exact: turn the template through its transform with a NUFFT (periodic: it warns when more than 1% of the template could wrap across a face). real/fourier: trilinear interpolation, which keeps about half (real) or 0.8 (fourier) of the amplitude near Nyquist. |
+| `--pad_fft` | `True` \| `False` | `True` | Pad the volume for FFT to avoid edge artifacts. |
+| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
+| `--slice_thickness` | `FLOAT` | _none_ | Multislice slice thickness in A, rounded to whole voxels: each group of voxel slices is projected into one slice and propagated over its depth, as MULTEM and Parakeet build their slices. Unset (the default) is one voxel. On noise-free particle images the image moves by about 0.2-0.35% of its standard deviation per A of slice and its power spectrum by under 0.2% to 0.9 Nyquist; 2.2 A slices run a thick-ice multislice 1.7x faster. |
+
+**Advanced: aberrations**{ #specter-simulate-particles-advanced-aberrations }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--astigmatism` | `TEXT` | `0.0` | Astigmatism magnitude (dfu - dfv) in Angstrom: a single value for constant, or 'low,high' ([low, high] in TOML) to sample uniformly per particle. |
 | `--astigmatism_angle` | `TEXT` | `[0.0, 180.0]` | Astigmatism angle in degrees: a single value or 'low,high' ([low, high] in TOML) range. Irrelevant when astigmatism is 0. |
-| `--phase_shift_rad`, `--phaseshift` | `TEXT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad: a single value or 'low,high' ([low, high] in TOML) range. 'phaseshift' is a deprecated alias. |
 | `--tiltx` | `TEXT` | `0.0` | Beam tilt (x) in radians: a single value or 'low,high' ([low, high] in TOML) range. |
 | `--tilty` | `TEXT` | `0.0` | Beam tilt (y) in radians: a single value or 'low,high' ([low, high] in TOML) range. |
 | `--trefoil1` | `TEXT` | `0.0` | First trefoil (3-fold astigmatism) component in Angstrom^3: a single value or 'low,high' ([low, high] in TOML) range. |
@@ -189,7 +218,11 @@ specter simulate particles [OPTIONS]
 
 ## `specter simulate micrograph` { #specter-simulate-micrograph }
 
-Simulate one or more cryo-EM micrographs and save them as .mrcs + .star. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it. Each micrograph gets an independently regenerated ice/crowding specimen; single-device only.
+Simulate one or more cryo-EM micrographs.
+
+Packs copies of one atomic model (--pdb_source) into an ice layer and saves the micrographs as .mrcs + .star. Each micrograph gets an independently regenerated specimen. Runs on a single device.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter simulate micrograph [OPTIONS]
@@ -205,7 +238,7 @@ specter simulate micrograph [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_source` | `TEXT` | _none_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
+| `--pdb_source` | `TEXT` | _required_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
 | `--assembly` | `True` \| `False` | `True` | Fetch the biological assembly. |
 | `--n_pixels` | `INTEGER` | `256` | Number of pixels per axis for the 3-D particle potential box. |
 | `--pixel_size` | `FLOAT` | `1.0` | Pixel size in Angstrom. |
@@ -227,7 +260,7 @@ specter simulate micrograph [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--phase_shift_rad`, `--phaseshift` | `FLOAT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad (pi/2 for a Volta plate at its working point), the same for every image. 'phaseshift' is a deprecated alias. |
+| `--phase_shift_rad` | `FLOAT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad (pi/2 for a Volta plate at its working point), the same for every image. 'phaseshift' is a deprecated alias. |
 | `--phase_plate` | `ideal` \| `volta` \| `laser` | `ideal` | How phase_shift_rad reaches each spatial frequency. 'ideal' shifts every frequency but DC by the full amount. 'volta' shifts frequency k by phase_shift_rad * (1 - exp(-k^2 / (2 r^2))), r = phase_plate_cuton, so frequencies below the cut-on pass with the unscattered beam. 'laser' is the laser phase plate of the lpp_* fields, which it requires along with aberration_backend='torch_ctf'. |
 | `--phase_plate_cuton` | `FLOAT` | _none_ | Gaussian cut-on r of the Volta phase plate, in 1/Angstrom, for phase_plate='volta' only. Unset: 0.005, Parakeet 0.4.7's default. |
 | `--aberration_backend` | `legacy` \| `torch_ctf` | `legacy` | Transfer-function engine. 'legacy' is specter's own; 'torch_ctf' is the torch-ctf engine, verified against it term by term and the only one with the laser phase plate. |
@@ -271,6 +304,7 @@ specter simulate micrograph [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for CTF, dose, ice, crowding, pose and noise sampling. Auto-generated and logged if unset. |
 
 **Output & job tracking**{ #specter-simulate-micrograph-output-job-tracking }
 
@@ -281,15 +315,20 @@ specter simulate micrograph [OPTIONS]
 | `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]micrographs/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
-**Advanced**{ #specter-simulate-micrograph-advanced }
+**Advanced: structure and potential**{ #specter-simulate-micrograph-advanced-structure-and-potential }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
-| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization used to build the structure's scattering potential. |
-| `--readd_hydrogens` | `True` \| `False` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
+| `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--use_deposited_bfactors` | `True` \| `False` | `False` | Damp each atom by the B-factor its structure deposits, instead of rendering the model statically. Only a PER-ATOM B adds anything an envelope cannot: a uniform one is the same exp(-B k^2/4) as --bfactor, so setting both double-counts. A deposited column is refinement output rather than a measured displacement, and cryo-EM entries often carry a constant or zero one. Requires scattering_factors='shtyrov'. |
+| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization used to build the structure's scattering potential. |
+
+**Advanced: envelopes and detector**{ #specter-simulate-micrograph-advanced-envelopes-and-detector }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--n_frames` | `INTEGER` | _none_ | Number of movie frames. Defaults to int(dose) if not set. Only affects the image when coincidence_radius &gt; 0, which is what splits the dose into frames; ignored otherwise. |
 | `--convergence_angle` | `FLOAT` | _none_ | Beam convergence semi-angle in mrad, for the Cs (spatial coherence) envelope. |
 | `--cc` | `FLOAT` | `2.7` | Chromatic aberration coefficient in mm, for the temporal coherence loss from the beam's energy spread. Default 2.7, the Titan Krios objective; 0 disables it. On by default since every real image carries it, filtered or not. |
@@ -300,9 +339,14 @@ specter simulate micrograph [OPTIONS]
 | `--dose_envelope` | `True` \| `False` | `False` | Apply the Grant & Grigorieff (2015) cumulative-dose envelope. |
 | `--dose_envelope_target` | `transfer_function` \| `specimen` | `transfer_function` | Where the dose envelope acts. 'transfer_function' filters the whole image, solvent included. 'specimen' damages the specimen's own potential before the ice is added, with occupancy read from the undamaged specimen, so the water keeps its 3.7 A ring (raw movies show it does not fade with dose); required for ice_motion_variance. Each micrograph's specimen is built for its own dose. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2. |
-| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
 | `--coincidence_radius` | `TEXT` | `0.0` | Effective coincidence exclusion radius in pixels (exclusion area = pi*r^2): a single value for constant radius, or 'low,high' ([low, high] in TOML) to sample uniformly per micrograph. |
+
+**Advanced: ice**{ #specter-simulate-micrograph-advanced-ice }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice model: 'gd' (samples the pre-generated IceBank cache), 'random' (cheap, low-realism), or 'none'. |
+| `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
 | `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_profile` | `flat` \| `wedge` \| `meniscus` | `flat` | Lateral ice thickness profile. 'flat' is a uniform slab (the default, identical to previous behaviour). 'wedge' ramps linearly across the field; 'meniscus' is the radial film in a foil hole, with the field placed anywhere in it via ice_hole_offset. Note that the volume is sized by the THICKEST column and multislice costs one full-plane FFT per slice regardless of what it holds, so a profile costs what its thickest column costs over the whole field. |
 | `--ice_thickness_range` | `TEXT` | _none_ | ice_profile='wedge' only: thickness in Angstrom across the field's full width, as 'min,max' (e.g. 250,900; in TOML write [250, 900]). Overrides ice_thickness. |
@@ -311,8 +355,12 @@ specter simulate micrograph [OPTIONS]
 | `--ice_rim_thickness` | `FLOAT` | `1500.0` | ice_profile='meniscus' only: ice thickness in Angstrom at the hole rim. |
 | `--ice_hole_offset` | `TEXT` | `0.0` | ice_profile='meniscus' only: position of the hole's centre in field coordinates as 'x,y' in Angstrom ([x, y] in TOML). A micrograph is a small patch of a hole, so this is what decides whether it looks flat, wedged, or strongly curved. |
 | `--ice_tilt` | `FLOAT` | `0.0` | Slope of the ice slab's mid-plane, in Angstrom of z per Angstrom laterally. Moves both surfaces together, leaving thickness unchanged -- a tilted specimen rather than a varying one. Applies to every ice_profile mode. |
-| `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. |
+
+**Advanced: crowding**{ #specter-simulate-micrograph-advanced-crowding }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Defaults to the structure's max diameter; set to 0 to disable crowding. |
 | `--crowd_max_distance_z` | `FLOAT` | _none_ | Maximum z-distance between crowded particles in Angstrom. |
 | `--crowd_chunk_size` | `INTEGER` | `1` | Crowding duplicate volumes rotated per batch. Lowering it to 1 costs no wall time: at micrograph scale wall time is flat in this while peak memory grows linearly with it, so raising it above the default buys nothing. |
@@ -327,15 +375,29 @@ specter simulate micrograph [OPTIONS]
 | `--packing_stall_patience` | `INTEGER` | `5000` | Shape backend's early-stop threshold (consecutive failed attempts before abandoning). packing_backend='shape' only. |
 | `--packing_seed` | `INTEGER` | _none_ | Shape backend's RNG seed. With --seed, mixed into each micrograph's own packing seed. packing_backend='shape' only. |
 | `--n_candidates` | `INTEGER` | _none_ | Shape backend's candidate pool size. Unset: estimated from grid and footprint volume. packing_backend='shape' only. |
+
+**Advanced: numerics**{ #specter-simulate-micrograph-advanced-numerics }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
 | `--pad_fft` | `True` \| `False` | `False` | Pad the volume for FFT to avoid edge artifacts. Not needed for level, uniform ice, whose opposite edges match; needed for a 'wedge' profile or a nonzero ice_tilt, which warn without it. |
-| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to Rytov's and projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
+| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
+
+**Advanced: diagnostics**{ #specter-simulate-micrograph-advanced-diagnostics }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--save_exitwaves` | `True` \| `False` | `False` | Save exit wave magnitude and phase as separate .mrcs files. |
 | `--save_clean_exitwaves` | `True` \| `False` | `False` | Save clean (particle-only, no ice) exit wave magnitude and phase. |
-| `--seed` | `INTEGER` | _none_ | RNG seed for CTF, dose, ice, crowding, pose and noise sampling. Auto-generated and logged if unset. |
 
 ## `specter simulate tiltseries` { #specter-simulate-tiltseries }
 
-Simulate a cryo-ET tilt series from a pre-built specimen volume (--volume_path) and save it as .mrcs + .star. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it. Pass --tomogram_config instead of --volume_path to build the specimen volume first (`specter build tomogram`) and image it in the same command.
+Simulate a cryo-ET tilt series from a specimen volume.
+
+Images a pre-built specimen volume (--volume_path, from `specter build tomogram`) over a tilt scheme and saves the series as .mrcs + .star. Pass --tomogram_config instead of --volume_path to build the specimen first and image it in the same command.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter simulate tiltseries [OPTIONS]
@@ -346,7 +408,7 @@ specter simulate tiltseries [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
-| `--tomogram_config` | `TEXT` | _none_ | Optional TOML config for `specter build tomogram` (TomogramConfig). If given, that specimen volume is built first and its output used as this run's specimen -- chains `specter build tomogram` + `specter simulate tiltseries` in one command. Mutually exclusive with --volume_path/--config's volume_path. Always builds exactly one tomogram -- `--n_tomograms` isn't a TomogramConfig field and isn't settable here; for several tomograms, run `specter build tomogram --n_tomograms N` yourself and call `simulate tiltseries --volume_path ...` once per output volume instead. |
+| `--tomogram_config` | `TEXT` | _none_ | TOML config for `specter build tomogram`. When given, that specimen is built first and used as this run's volume. Mutually exclusive with --volume_path. Always builds exactly one tomogram; for several, run `specter build tomogram --n_tomograms N` and call `specter simulate tiltseries --volume_path ...` once per volume. |
 
 **Specimen**{ #specter-simulate-tiltseries-specimen }
 
@@ -375,7 +437,7 @@ specter simulate tiltseries [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--phase_shift_rad`, `--phaseshift` | `FLOAT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad (pi/2 for a Volta plate at its working point), the same for every image. 'phaseshift' is a deprecated alias. |
+| `--phase_shift_rad` | `FLOAT` | `0.0` | Phase-plate phase shift in radians, as CryoSPARC's ctf/phase_shift_rad (pi/2 for a Volta plate at its working point), the same for every image. 'phaseshift' is a deprecated alias. |
 | `--phase_plate` | `ideal` \| `volta` \| `laser` | `ideal` | How phase_shift_rad reaches each spatial frequency. 'ideal' shifts every frequency but DC by the full amount. 'volta' shifts frequency k by phase_shift_rad * (1 - exp(-k^2 / (2 r^2))), r = phase_plate_cuton, so frequencies below the cut-on pass with the unscattered beam. 'laser' is the laser phase plate of the lpp_* fields, which it requires along with aberration_backend='torch_ctf'. |
 | `--phase_plate_cuton` | `FLOAT` | _none_ | Gaussian cut-on r of the Volta phase plate, in 1/Angstrom, for phase_plate='volta' only. Unset: 0.005, Parakeet 0.4.7's default. |
 | `--aberration_backend` | `legacy` \| `torch_ctf` | `legacy` | Transfer-function engine. 'legacy' is specter's own; 'torch_ctf' is the torch-ctf engine, verified against it term by term and the only one with the laser phase plate. |
@@ -441,6 +503,7 @@ specter simulate tiltseries [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for ice and noise sampling, and for the tomogram --tomogram_config builds when that config sets no seed of its own. Auto-generated and logged if unset. |
 
 **Output & job tracking**{ #specter-simulate-tiltseries-output-job-tracking }
 
@@ -451,11 +514,10 @@ specter simulate tiltseries [OPTIONS]
 | `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]tiltseries/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
-**Advanced**{ #specter-simulate-tiltseries-advanced }
+**Advanced: envelopes and detector**{ #specter-simulate-tiltseries-advanced-envelopes-and-detector }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--micrograph_size` | `INTEGER` | _none_ | Output tilt-image size in pixels (square). Defaults to the XY dimension of the specimen volume, or to the field of view of a tomogram built with max_tilt_angle. |
 | `--convergence_angle` | `FLOAT` | _none_ | Beam convergence semi-angle in mrad, for the Cs (spatial coherence) envelope. |
 | `--cc` | `FLOAT` | `2.7` | Chromatic aberration coefficient in mm, for the temporal coherence loss from the beam's energy spread. Default 2.7, the Titan Krios objective; 0 disables it. On by default since every real image carries it, filtered or not. |
 | `--energy_spread` | `FLOAT` | `0.7` | FWHM of the beam energy spread in eV, used by the Cc envelope. |
@@ -465,14 +527,24 @@ specter simulate tiltseries [OPTIONS]
 | `--dose_envelope` | `True` \| `False` | `False` | Apply the Grant & Grigorieff (2015) cumulative-dose envelope. |
 | `--dose_envelope_target` | `transfer_function` \| `specimen` | `transfer_function` | Where the dose envelope acts. 'transfer_function' filters the whole image, solvent included. 'specimen' damages the specimen's own potential before the ice is added, with occupancy read from the undamaged specimen, so the water keeps its 3.7 A ring (raw movies show it does not fade with dose); required for ice_motion_variance. Each tilt is damaged by its own dose after the pre-exposure of the tilts before it. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2. |
-| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
 | `--coincidence_radius` | `FLOAT` | `0.0` | Effective coincidence exclusion radius in pixels (exclusion area = pi*r^2) for direct-detector modelling. |
+
+**Advanced: ice**{ #specter-simulate-tiltseries-advanced-ice }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice generation algorithm: 'gd' (IceBank cache), 'random' (cheap RandomIcemaker), or 'none'. |
 | `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
+| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_relax_steps` | `INTEGER` | `0` | Local MLBOP relaxation steps used to heal ice tile seams (ice_model='gd' only). |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. Each tilt's ice is filtered at that tilt's own dose. |
-| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
+
+**Advanced: numerics**{ #specter-simulate-tiltseries-advanced-numerics }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--micrograph_size` | `INTEGER` | _none_ | Output tilt-image size in pixels (square). Defaults to the XY dimension of the specimen volume, or to the field of view of a tomogram built with max_tilt_angle. |
+| `--klim` | `FLOAT` | _none_ | Bandlimit for Kirkland's FFT anti-aliasing, as a fraction of Nyquist. Kirkland recommends 0.66 (2/3), which prevents aliasing but discards real spatial frequency content above it. Unset (the default) keeps the full Nyquist range and accepts the aliasing. |
 | `--pad_fft` | `True` \| `False` | `True` | Give the multislice canvas a zero-filled margin so the FFT cannot join the frame's opposite edges. Under tilt those edges cross the slab at different depths, and without the margin the image's edges darken: a uniform slab at 60 degrees is 16% off flat. Costs about 5-9% per tilt. |
-| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to Rytov's and projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
+| `--oversample` | `INTEGER` | `2` | Grid refinement for the multislice recursion, the Fourier-space counterpart of pad_fft: slices are interpolated onto an xy grid this many times finer (same frame, higher Nyquist), so the transmission-times-wave product no longer wraps at Nyquist; the image is formed on that grid as well and its intensity sampled to the pixels. 1 reproduces the volume-grid recursion (0.2-1.1% of the scattered power in error, 1.9% at Nyquist); 2 is at the float32 noise floor for ~3x the multislice time. Also applied to projection's final exponential, which aliases identically, at negligible cost; first Born and ctf are linear and unaffected. |
 | `--interpolation` | `linear` \| `cubic` | `cubic` | How each tilt reads the volume between its voxels: cubic (a cubic B-spline) \| linear (trilinear). Trilinear takes about 0.6 of the time per tilt and attenuates fine detail: at a period of 2.5 voxels it keeps 0.5 of the power, where the spline keeps 0.9. |
-| `--seed` | `INTEGER` | _none_ | RNG seed for ice and noise sampling, and for the tomogram --tomogram_config builds when that config sets no seed of its own. Auto-generated and logged if unset. |

@@ -1,7 +1,7 @@
 """
 Figures and printed output for docs/user-guide/reconstruction.md.
 
-A real gold-standard `specter reconstruct particle` run on data whose answer
+A real gold-standard `specter reconstruct particles` run on data whose answer
 is known. The 64-row EMPIAR-11377 refinement in docs-figures/data/ supplies a
 template .cs; 1000 rows with random poses are written from it, `specter
 simulate particles --cs_path` images 8B0X at those poses, and the guide's
@@ -51,11 +51,11 @@ SIMULATE = f"""specter simulate particles \\
     --seed 0 \\
     --device {DEVICE} \\
     --output_dir particles"""
-RECONSTRUCT = f"""specter reconstruct particle \\
+RECONSTRUCT = f"""specter reconstruct particles \\
     --config configs/reconstruct.toml \\
-    --cs_file particles.cs \\
-    --mrc_file particles/particles.mrcs \\
-    --dose_per_angstrom 40 \\
+    --cs_path particles.cs \\
+    --images_path particles/particles.mrcs \\
+    --dose 40 \\
     --fsc_ref reference.mrc \\
     --device {DEVICE} \\
     --output_dir ."""

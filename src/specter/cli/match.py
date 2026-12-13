@@ -52,7 +52,7 @@ def build_match_group() -> click.RichGroup:
     """Build the `match` command group and its subcommands."""
     group = click.RichGroup(
         name="match",
-        help="Derive simulation settings that match an experimental dataset",
+        help="Derive simulation settings that match an experimental dataset.",
         context_settings=CONTEXT_SETTINGS,
     )
     group.add_command(
@@ -62,13 +62,15 @@ def build_match_group() -> click.RichGroup:
             MATCH_HELP,
             _MATCH_PARTICLE_GROUPS,
             _particles_callback,
-            help="Derive a simulation config that matches a real particle set. Takes a "
-            "refined particle set (.cs or .star), its images and the atomic model, "
-            "checks that the poses reproduce the experimental views, sets the "
-            "detector, coincidence and damage terms from the acquisition card, probes "
-            "ice thickness and neighbour spacing against the images, and writes a "
-            "matched.toml for `specter simulate particles` together with a report of "
-            "how close the match is and what, if anything, no parameter can close.",
+            summary="Derive a simulation config that matches a real particle set.",
+            help="Takes a refined particle set (.cs or .star), its images and "
+            "the atomic model, and checks that the poses reproduce the "
+            "experimental views. Sets the detector, coincidence and damage "
+            "terms from the acquisition card, and probes ice thickness and "
+            "neighbour spacing against the images.\n\n"
+            "Writes a matched.toml for `specter simulate particles`, together "
+            "with a report of how close the match is and what, if anything, no "
+            "parameter can close.",
         )
     )
     return group

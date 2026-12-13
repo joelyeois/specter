@@ -209,8 +209,8 @@ against the model at 4.04 Å, the edge of the band.
 
 ## Real data
 
-For a real dataset, use `specter reconstruct particle` (also available as
-`specter ghostbuster particle`) or the `Ghostbuster` class it calls. Both
+For a real dataset, use `specter reconstruct particles` (also available as
+`specter ghostbuster particles`) or the `Ghostbuster` class it calls. Both
 read poses and transfer functions from a CryoSPARC `.cs` file, bring a
 normalized particle stack back to counts, split it into gold-standard halves
 by default, compute the half-map FSC after every epoch, and record the run as

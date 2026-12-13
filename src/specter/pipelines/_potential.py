@@ -65,7 +65,7 @@ def run_build_potential(config: PotentialConfig) -> None:
     config : PotentialConfig
         Fully-resolved run configuration, e.g. from
         :func:`specter.config.load_config`, or constructed directly in
-        Python. ``config.box`` unset sizes the box from the structure.
+        Python. ``config.n_pixels`` unset sizes the box from the structure.
     """
     validate_config(config)
     specter.set_verbosity(logging.INFO)
@@ -81,16 +81,16 @@ def run_build_potential(config: PotentialConfig) -> None:
         monomer_library_path=config.monomer_library_path,
     )
     extent = _required_extent(structure, config.use_deposited_bfactors)
-    box = config.box
+    box = config.n_pixels
     if box is None:
         box = _auto_box(extent, config.voxel_size)
     elif box * config.voxel_size < extent:
         warnings.warn(
-            f"run_build_potential: box={box} at voxel_size={config.voxel_size} A "
+            f"run_build_potential: n_pixels={box} at voxel_size={config.voxel_size} A "
             f"is {box * config.voxel_size:.0f} A across, and the structure needs "
             f"{extent:.0f} A to fit in every orientation "
-            f"(box={_auto_box(extent, config.voxel_size)}). Atoms outside the "
-            "box are left out of the map. Leave box unset to size it from the "
+            f"(n_pixels={_auto_box(extent, config.voxel_size)}). Atoms outside the "
+            "box are left out of the map. Leave n_pixels unset to size it from the "
             "structure.",
             stacklevel=2,
         )

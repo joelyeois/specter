@@ -83,6 +83,7 @@ save_exitwaves = false
 [compute]
 device = "cuda"                    # cpu | cuda | cuda:0 -- "cuda" falls back to the CPU with
                                    # a warning when none is available; "cuda:0" does not
+# seed = 0                         # RNG seed; auto-generated and logged if unset
 
 [output]
 output_dir = "tiltseries"
@@ -96,12 +97,10 @@ filename = "tilt_series"
 # unset to default that root to the project root found by walking up
 # from cwd for an existing .specter marker, like git finds .git.
 
+# The `Advanced: ...` panels of --help, one comment section each, in order.
 [advanced]
 
-# --- Field of view ---
-# micrograph_size = 3000         # pixels, square; defaults to the loaded volume's XY extent
-
-# --- Envelopes and dose fractionation ---
+# --- Advanced: envelopes and detector ---
 # convergence_angle = 0.01       # mrad, illumination 1/e half-angle; enables the spatial-coherence envelope
 cc = 2.7                       # mm, Titan Krios objective; 0 disables the Cc focal spread
 energy_spread = 0.7                # eV (FWHM)
@@ -114,7 +113,7 @@ dose_envelope = false
 # bfactor = 50.0               # Å², uncomment to enable a B-factor envelope
 coincidence_radius = 0.0           # pixels; 0 = plain Poisson, no coincidence loss
 
-# --- Ice ---
+# --- Advanced: ice ---
 ice_model = "gd"                   # gd | random | none
 # ice_cache_dir = "ice"            # defaults to the cache bundled in the package
 ice_relax_steps = 0                # local MLBOP seam-relaxation steps, ice_model="gd" only
@@ -122,7 +121,8 @@ ice_relax_steps = 0                # local MLBOP seam-relaxation steps, ice_mode
 bulk_scattering_factors = "kirkland"  # kirkland | lobato | shtyrov; the ice and any
                                    # other non-biomolecular material
 
-# --- Numerics ---
+# --- Advanced: numerics ---
+# micrograph_size = 3000         # pixels, square; defaults to the loaded volume's XY extent
 # klim = 0.66                   # fraction of Nyquist, Kirkland's anti-aliasing bandlimit;
                                  # unset keeps the full Nyquist range
 pad_fft = true                    # real-space FFT headroom: a wider frame, same pixels, so the
@@ -133,6 +133,3 @@ oversample = 2                  # the Fourier-space counterpart of pad_fft: fine
                                  # Nyquist; 1 = the volume's own grid (aliases), 2 = converged
 interpolation = "cubic"         # cubic | linear: how a tilt reads the volume between voxels;
                                  # linear takes about 0.6 of the time and blurs fine detail
-
-# --- Reproducibility ---
-# seed = 0                       # RNG seed; auto-generated and logged if unset

@@ -1,4 +1,4 @@
-"""Tests for `specter reconstruct particle` and the pipeline behind it.
+"""Tests for `specter reconstruct particles` and the pipeline behind it.
 
 The end-to-end tests fake the CryoSPARC `.cs` reader (the same `_FakeDataset`
 trick as `test_cryosparc.py`) so a real reconstruction runs on CPU against a
@@ -151,9 +151,9 @@ def _config(cs_file: Path, mrc_file: Path, output_dir: Path) -> ReconstructionCo
     instead.
     """
     return ReconstructionConfig(
-        cs_file=str(cs_file),
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=40.0,
+        cs_path=str(cs_file),
+        images_path=str(mrc_file),
+        dose=40.0,
         test_run=True,
         bin_factor=4,
         batchsize=2,
@@ -176,7 +176,7 @@ def test_ghostbuster_kwargs_are_all_real_constructor_arguments() -> None:
     would otherwise surface as a TypeError only once someone runs the
     command with real data.
     """
-    config = ReconstructionConfig(cs_file="a.cs", mrc_file="b.mrc", dose_per_angstrom=1)
+    config = ReconstructionConfig(cs_path="a.cs", images_path="b.mrc", dose=1)
     accepted = set(inspect.signature(Ghostbuster.__init__).parameters)
     forwarded = set(_ghostbuster_kwargs(config))
 
@@ -191,10 +191,13 @@ def test_every_config_field_is_forwarded_or_deliberately_held_back() -> None:
     fields the pipeline consumes itself. There is no third category, and a
     field that fell into one would be accepted by the CLI and then ignored.
     """
-    from specter.pipelines._reconstruct import _NON_GHOSTBUSTER_FIELDS
+    from specter.pipelines._reconstruct import (
+        _GHOSTBUSTER_NAMES,
+        _NON_GHOSTBUSTER_FIELDS,
+    )
     from specter.settings import Propagation
 
-    config = ReconstructionConfig(cs_file="a.cs", mrc_file="b.mrc", dose_per_angstrom=1)
+    config = ReconstructionConfig(cs_path="a.cs", images_path="b.mrc", dose=1)
     all_fields = {f.name for f in fields(config)}
     kwargs = _ghostbuster_kwargs(config)
     # The Propagation fields are forwarded as one `propagation` argument,
@@ -204,7 +207,12 @@ def test_every_config_field_is_forwarded_or_deliberately_held_back() -> None:
     assert propagation_fields - {"alpha"} <= _NON_GHOSTBUSTER_FIELDS
     assert "alpha" in kwargs
     assert isinstance(kwargs["propagation"], Propagation)
-    assert all_fields == (set(kwargs) - {"propagation"}) | _NON_GHOSTBUSTER_FIELDS
+    # Three inputs reach Ghostbuster under its own argument names.
+    forwarded = {field for field in all_fields - _NON_GHOSTBUSTER_FIELDS}
+    renamed = {_GHOSTBUSTER_NAMES.get(field, field) for field in forwarded}
+    assert renamed == set(kwargs) - {"propagation"}
+    assert kwargs["cs_file"] == "a.cs" and kwargs["mrc_file"] == "b.mrc"
+    assert kwargs["dose_per_angstrom"] == 1
 
 
 @pytest.mark.parametrize("alpha", [None, 0.0, 0.25])
@@ -213,7 +221,7 @@ def test_alpha_override_reaches_ghostbuster(alpha: float | None) -> None:
     one (None) still builds a valid `Propagation` rather than handing it a
     None it would reject."""
     config = ReconstructionConfig(
-        cs_file="a.cs", mrc_file="b.mrc", dose_per_angstrom=1, alpha=alpha
+        cs_path="a.cs", images_path="b.mrc", dose=1, alpha=alpha
     )
     kwargs = _ghostbuster_kwargs(config)
     assert kwargs["alpha"] == alpha
@@ -256,9 +264,9 @@ def test_gold_halfset_b_gets_its_own_cryosparc_reference() -> None:
     which is where the pair is resolved.
     """
     config = ReconstructionConfig(
-        cs_file="a.cs",
-        mrc_file="b.mrc",
-        dose_per_angstrom=1,
+        cs_path="a.cs",
+        images_path="b.mrc",
+        dose=1,
         cryosparc_ref="half_A.mrc,half_B.mrc",
     )
 
@@ -314,11 +322,11 @@ def test_cryosparc_ref_rejects_malformed_and_meaningless_pairs(
 
 def test_missing_input_file_fails_before_any_work(tmp_path: Path) -> None:
     config = ReconstructionConfig(
-        cs_file=str(tmp_path / "nope.cs"),
-        mrc_file=str(tmp_path / "nope.mrc"),
-        dose_per_angstrom=40.0,
+        cs_path=str(tmp_path / "nope.cs"),
+        images_path=str(tmp_path / "nope.mrc"),
+        dose=40.0,
     )
-    with pytest.raises(ValueError, match="cs_file"):
+    with pytest.raises(ValueError, match="cs_path"):
         run_reconstruction(config)
 
 
@@ -537,7 +545,7 @@ def test_a_mask_off_the_grid_warns_unless_binning_explains_it(
     with mrcfile.new(str(path)) as m:
         m.set_data(np.ones((_BOX, _BOX, _BOX), dtype=np.float32))
     config = dataclasses.replace(
-        ReconstructionConfig(cs_file="x.cs", mrc_file="x.mrcs", dose_per_angstrom=40.0),
+        ReconstructionConfig(cs_path="x.cs", images_path="x.mrcs", dose=40.0),
         fsc_mask=str(path),
         test_run=test_run,
     )
@@ -643,12 +651,12 @@ def test_cli_reconstruct_particle_help_smoke(group: str) -> None:
     typed.
     """
     result = proc.run(
-        [sys.executable, "-m", "specter.cli._cli", group, "particle", "--help"],
+        [sys.executable, "-m", "specter.cli._cli", group, "particles", "--help"],
         capture_output=True,
         encoding="utf-8",
     )
     assert result.returncode == 0
-    assert "--cs_file" in result.stdout
+    assert "--cs_path" in result.stdout
     assert "--test_run" in result.stdout
     assert "--project" in result.stdout
     assert f"specter {group} particle" in result.stdout
@@ -660,9 +668,9 @@ def test_cli_reconstruct_particle_reports_a_missing_stack(tmp_path: Path) -> Non
     config_path.write_text(
         f"""
 [data]
-cs_file = "{tmp_path / "nope.cs"}"
-mrc_file = "{tmp_path / "nope.mrc"}"
-dose_per_angstrom = 40.0
+cs_path = "{tmp_path / "nope.cs"}"
+images_path = "{tmp_path / "nope.mrc"}"
+dose = 40.0
 """
     )
     result = proc.run(
@@ -671,7 +679,7 @@ dose_per_angstrom = 40.0
             "-m",
             "specter.cli._cli",
             "reconstruct",
-            "particle",
+            "particles",
             "--config",
             str(config_path),
         ],
@@ -679,7 +687,7 @@ dose_per_angstrom = 40.0
         encoding="utf-8",
     )
     assert result.returncode != 0
-    assert "cs_file" in result.stderr
+    assert "cs_path" in result.stderr
     assert "no such file" in result.stderr
 
 
@@ -765,9 +773,9 @@ def test_a_multi_gpu_reconstruction_numbers_its_own_job(
     for name in ("a.cs", "b.mrc"):
         (tmp_path / name).touch()
     config = ReconstructionConfig(
-        cs_file=str(tmp_path / "a.cs"),
-        mrc_file=str(tmp_path / "b.mrc"),
-        dose_per_angstrom=1,
+        cs_path=str(tmp_path / "a.cs"),
+        images_path=str(tmp_path / "b.mrc"),
+        dose=1,
         halfset=halfset,  # type: ignore[arg-type]
         device="0,1",
     )

@@ -192,7 +192,7 @@ those recovered: far enough to sit nearer a neighbour's site than their own.
 
 ## From the command line
 
-`specter reconstruct particle` runs the same machinery on a map rather than
+`specter reconstruct particles` runs the same machinery on a map rather than
 on coordinates, and its `--lr_R`, `--lr_T` and `--lr_D` flags refine each
 particle's rotation, shift and defocus alongside the map. That refinement is
 not yet validated against ground truth; see

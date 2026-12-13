@@ -74,9 +74,9 @@ in a single image; each is low-pass filtered to 15 Å for display.
   below).
 
 Everything else (ice model, crowding, aberration richness, potential
-building method, and so on) lives under
-["Advanced"](../api/cli/simulate.md#specter-simulate-particles-advanced) in both the
-TOML and the command reference; [Configure a run](configuration.md)
+building method, and so on) lives under `[advanced]` in the TOML and the
+["Advanced: ..."](../api/cli/simulate.md#specter-simulate-particles-advanced-structure-and-potential)
+panels of the command reference; [Configure a run](configuration.md)
 documents it field-by-field.
 
 ## Per-particle sampling ranges

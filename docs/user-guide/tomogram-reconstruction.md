@@ -13,7 +13,7 @@ stack, its `.aln` alignment and its per-tilt CTF file.
 
 ```bash
 specter reconstruct tomogram \
-    --tilt_series TS_69_2.mrc --aln_file TS_69_2.aln --ctf_file TS_69_2_CTF.txt \
+    --tilt_series_path TS_69_2.mrc --aln_path TS_69_2.aln --ctf_path TS_69_2_CTF.txt \
     --pixel_size 1.54 --voxel_size 10 --thickness 1840 --smoothness 3
 ```
 
@@ -181,7 +181,7 @@ frame at `M r`.
 
 The reconstructed potential is relative to the specimen's mean. A uniform
 slab shifts the phase of the whole wave and leaves no contrast, so the mean
-is not determined. With `dose_per_angstrom=None` (the default) each tilt's
+is not determined. With `dose_per_tilt` unset (the default) each tilt's
 dose is read off its own mean counts, which needs no dose calibration and
 makes the empty space around the volume stand for more of the same specimen
 rather than for vacuum. Experimental images whose illumination is uneven

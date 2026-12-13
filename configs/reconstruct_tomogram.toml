@@ -4,17 +4,17 @@
 
 # Full field docs: docs/user-guide/tomogram-reconstruction.md.
 
-# Like `specter reconstruct particle`, this one has no runnable default: the
+# Like `specter reconstruct particles`, this one has no runnable default: the
 # paths under [data] are placeholders for an AreTomo3-aligned tilt series. The
 # example values are those of CZII dataset 10440, run TS_69_2.
 
 [data]
-tilt_series = "path/to/TS_69_2.mrc"            # one image per tilt, as the .aln's SEC column indexes them
-aln_file = "path/to/TS_69_2.aln"               # AreTomo3 alignment; poses and shifts are held fixed
-ctf_file = "path/to/TS_69_2_CTF.txt"           # per-tilt defocus, CTFFIND columns + dfHand
+tilt_series_path = "path/to/TS_69_2.mrc"       # one image per tilt, as the .aln's SEC column indexes them
+aln_path = "path/to/TS_69_2.aln"               # AreTomo3 alignment; poses and shifts are held fixed
+ctf_path = "path/to/TS_69_2_CTF.txt"           # per-tilt defocus, CTFFIND columns + dfHand
 pixel_size = 1.54                              # Angstrom, of the tilt series
 image_units = "counts"                         # counts | normalized
-# dose_per_angstrom = 3.87                     # e-/A^2 per tilt; unset reads it off each tilt's mean counts
+# dose_per_tilt = 3.87                     # e-/A^2 per tilt; unset reads it off each tilt's mean counts
 voltage = 300.0                                # kV
 cs = 2.7                                       # mm
 defocus_hand = "auto"                          # auto (from dfHand) | negative | positive

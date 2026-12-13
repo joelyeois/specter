@@ -4,12 +4,12 @@ Ghostbuster is the inverse of the forward simulator: it refines a 3D
 scattering potential (and, optionally, per-particle rotations, translations,
 and defocus) so that the same forward model `specter simulate particles`
 uses reproduces a stack of experimental images. The forward pipeline goes
-coordinates &rarr; images; `specter reconstruct particle` goes the other
+coordinates &rarr; images; `specter reconstruct particles` goes the other
 way, images &rarr; volume. See [Pipeline overview](../concepts/pipeline-overview.md)
 and [Forward simulation](../concepts/forward-simulation.md) for the model it
 fits against.
 
-`specter reconstruct particle` is also reachable as `specter ghostbuster
+`specter reconstruct particles` is also reachable as `specter ghostbuster
 particle`: the two names run the same command, so it answers to whichever
 one you or the docs use.
 
@@ -24,7 +24,7 @@ Every run loads a TOML config first, then applies any flags you pass on the
 command line as overrides:
 
 ```bash
-specter reconstruct particle --config configs/reconstruct.toml
+specter reconstruct particles --config configs/reconstruct.toml
 ```
 
 `configs/reconstruct.toml` has no runnable default: unlike the simulator
@@ -33,13 +33,13 @@ configs, its `[data]` section must name a real CryoSPARC (Punjani et al.
 
 ```toml
 [data]
-cs_file = "path/to/particles.cs"
-mrc_file = "path/to/particles.mrcs"
-dose_per_angstrom = 40.0
+cs_path = "path/to/particles.cs"
+images_path = "path/to/particles.mrcs"
+dose = 40.0
 ```
 
-`cs_file` supplies poses, CTF parameters, and per-particle scale; `mrc_file`
-is the particle stack it pairs with. `dose_per_angstrom` sets the Poisson
+`cs_path` supplies poses, CTF parameters, and per-particle scale; `images_path`
+is the particle stack it pairs with. `dose` sets the Poisson
 statistics that weight the loss, so match it to the dataset's real fluence,
 not a placeholder. Reconstruction currently reads CryoSPARC `.cs` only:
 there is no RELION `.star` equivalent yet, unlike the [CryoSPARC dataset
@@ -52,7 +52,7 @@ brought into those units before the fit. `image_units` states what the
 stack holds. The default, `"normalized"`, is a CryoSPARC or RELION stack:
 zero mean and unit variance. Each image is first brought to the polarity
 the detector recorded by its `blob/sign` (-1, inverted contrast, when the
-`.cs` file does not record one), then mapped to counts as `sqrt(N) * x + N`, where `N` is `dose_per_angstrom` times the
+`.cs` file does not record one), then mapped to counts as `sqrt(N) * x + N`, where `N` is `dose` times the
 pixel area. `"counts"` is a stack already in electrons per pixel, such as
 one written by `specter simulate particles` with
 `normalize_particles = false`, and is used unchanged. The units are never
@@ -120,27 +120,27 @@ particle group is present. Or skip it and read the CryoSPARC stack in place,
 unchanged:
 
 ```bash
-specter reconstruct particle ... --address_by_blob_idx true
+specter reconstruct particles ... --address_by_blob_idx true
 ```
 
 Before committing to a full run, exercise every code path on a fraction of
 the cost:
 
 ```bash
-specter reconstruct particle --config configs/reconstruct.toml --test_run true
+specter reconstruct particles --config configs/reconstruct.toml --test_run true
 ```
 
 `--test_run` fits one epoch on `--bin_factor`-binned images (default 8) and
 stops. It touches every `.cs` field, every physics setting, and the output
 layout a full run would, so a config mistake surfaces in seconds instead of
 after a multi-hour job. The
-[command reference](../api/cli/reconstruct.md#specter-reconstruct-particle) documents
+[command reference](../api/cli/reconstruct.md#specter-reconstruct-particles) documents
 every field.
 
 ## The gold-standard workflow
 
 `--halfset gold` is the default, not `--halfset all`. A bare `specter
-reconstruct particle` run splits the particle stack into two halves, A and
+reconstruct particles` run splits the particle stack into two halves, A and
 B, reconstructs each independently, and computes the FSC (Harauz & van Heel
 1986) between the two resulting half-maps. This is the same
 independent-validation idea CryoSPARC and RELION use to report resolution
@@ -347,9 +347,9 @@ directory. This is useful for running each half on a different machine or
 at a different time:
 
 ```bash
-specter reconstruct particle --config configs/reconstruct.toml \
+specter reconstruct particles --config configs/reconstruct.toml \
     --halfset A --job_id J004
-specter reconstruct particle --config configs/reconstruct.toml \
+specter reconstruct particles --config configs/reconstruct.toml \
     --halfset B --job_id J004
 ```
 

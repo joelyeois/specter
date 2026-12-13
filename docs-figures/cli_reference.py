@@ -26,8 +26,8 @@ Two things it cannot express are the reason for this script:
 - **Defaults.** `build_config_options` gives every option a real `default` of
   `None`, so that `ctx.get_parameter_source` can tell "the caller passed this"
   from "the caller left it alone" and unset flags never clobber the TOML. The
-  value a field actually falls back to is carried separately, as a string, in
-  `show_default`. `mkdocs-click` renders `option.default`, so it would print
+  value a field actually falls back to is carried separately, in the option's
+  `shown_default`. `mkdocs-click` renders `option.default`, so it would print
   `None` for 297 of this CLI's 299 options -- exactly the column a reader came
   for, uniformly wrong.
 - **Panels.** The `_*_GROUPS` lists in `cli/` are the single source of truth
@@ -35,7 +35,7 @@ Two things it cannot express are the reason for this script:
   table. `mkdocs-click` emits one flat table per command, which drops the
   grouping the rest of the documentation is written against.
 
-Both live on attributes this script reads directly (`show_default`, `panel`).
+Both live on attributes this script reads directly (`shown_default`, `panel`).
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ import click
 from specter.cli._cli import cli
 
 #: Commands that are a second name for another command rather than their own.
-#: `specter ghostbuster particle` and `specter reconstruct particle` are built
+#: `specter ghostbuster particles` and `specter reconstruct particles` are built
 #: by the same `build_reconstruct_group()` call, so documenting both in full
 #: would print 38 identical options twice and invite them to drift apart in a
 #: reader's mind. The alias gets a pointer instead.
@@ -77,7 +77,7 @@ def anchor(path: tuple[str, ...]) -> str:
     str
         Anchor id, e.g. ``specter-build-tomogram``. Derived from the full path
         rather than the leaf name because two different commands share a leaf
-        (``reconstruct particle`` and ``ghostbuster particle``), and a leaf-only
+        (``reconstruct particles`` and ``ghostbuster particles``), and a leaf-only
         id would silently collide.
     """
     return "-".join(path)
@@ -207,25 +207,24 @@ def default_repr(option: click.Option) -> str:
     -------
     str
         The value the field falls back to when the flag is not passed. Read
-        from ``show_default`` rather than ``default``: a config-driven option's
+        from ``shown_default`` rather than ``default``: a config-driven option's
         real ``default`` is always ``None`` so that an unpassed flag can be
         told apart from one passed explicitly, and the true fallback is carried
-        as a display string alongside it. Options built by hand (``--yes`` on
-        ``specter cache clean``) carry no such string and fall back to their
-        real ``default``. An option with neither is a required input the run is
-        about, and says so.
+        alongside it. An option marked required is an input the run is about,
+        and says so. Options built by hand (``--yes`` on ``specter cache
+        clean``) carry no ``shown_default`` and fall back to their real
+        ``default``.
 
-        A field whose fallback genuinely is nothing renders as ``_none_``
-        rather than as the string ``"None"`` ``--help`` prints, so that it
-        cannot be misread as a literal value to pass.
+        A field whose fallback genuinely is nothing renders as ``_none_``,
+        where ``--help`` shows no default at all.
     """
-    shown = option.show_default
-    if isinstance(shown, str) and shown != "None":
+    shown = getattr(option, "shown_default", None)
+    if shown is not None:
         return f"`{shown}`"
-    if not isinstance(shown, str) and option.default is not None:
-        return f"`{option.default}`"
     if option.required:
         return "_required_"
+    if not hasattr(option, "shown_default") and option.default is not None:
+        return f"`{option.default}`"
     return "_none_"
 
 
@@ -295,11 +294,15 @@ def walk(
     list of (tuple of str, click.Command)
         Every command reachable from ``cmd``, including ``cmd``. Subcommands
         keep the order they were added in, so the reference lists them in the
-        order the CLI itself does rather than alphabetically.
+        order the CLI itself does rather than alphabetically. A hidden
+        command, kept only as the deprecated name of another, is left out, as
+        it is from ``--help``.
     """
     found = [(path, cmd)]
     if isinstance(cmd, click.Group):
         for name, sub in cmd.commands.items():
+            if sub.hidden:
+                continue
             found.extend(walk(sub, path + (name,)))
     return found
 
@@ -336,6 +339,8 @@ def render_command(path: tuple[str, ...], cmd: click.Command, level: int) -> lis
     if isinstance(cmd, click.Group):
         out += ["| Command | Description |", "| --- | --- |"]
         for name, sub in cmd.commands.items():
+            if sub.hidden:
+                continue
             link = f"[`{name}`](#{anchor(path + (name,))})"
             out.append(f"| {link} | {cell(sub.get_short_help_str(limit=200))} |")
         out.append("")
@@ -455,6 +460,8 @@ def render_index() -> str:
         if not isinstance(cmd, click.Group):
             continue
         for name, sub in cmd.commands.items():
+            if sub.hidden:
+                continue
             path = ("specter", group, name)
             out.append(
                 f"| [`specter {group} {name}`]({page}#{anchor(path)}) "

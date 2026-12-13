@@ -144,6 +144,7 @@ accumulator_device = "auto"         # where the canvas lives; "auto" spills it t
                                     # when it would crowd out `device`
 render_workers = "auto"             # species rendered concurrently; "auto" is min(n_species, 8)
 render_chunk_size = 64              # instances rotated per GPU batch, per species
+# seed = 11                         # uncomment for reproducible packing
 
 [output]
 output_dir = "tomograms"
@@ -189,6 +190,3 @@ bulk_scattering_factors = "kirkland"  # the carbon film and gold beads. No ice
 # One number, or a [low, high] pair drawn per bead so the population mixes
 # near-round and misshapen particles. 0.0 gives clean spheres.
 bead_roughness = [0.0, 0.2]
-
-# --- Reproducibility ---
-# seed = 11                      # uncomment for reproducible packing

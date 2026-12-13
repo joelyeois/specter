@@ -2,26 +2,26 @@
 
 | Command | Description |
 | --- | --- |
-| [`specter simulate`](simulate.md#specter-simulate) | Simulate cryo-EM/cryo-ET data |
-| [`specter simulate particles`](simulate.md#specter-simulate-particles) | Simulate a cryo-EM particle stack and save it as .mrcs + .star. |
-| [`specter simulate micrograph`](simulate.md#specter-simulate-micrograph) | Simulate one or more cryo-EM micrographs and save them as .mrcs + .star. |
-| [`specter simulate tiltseries`](simulate.md#specter-simulate-tiltseries) | Simulate a cryo-ET tilt series from a pre-built specimen volume (--volume_path) and save it as .mrcs + .star. |
-| [`specter build`](build.md#specter-build) | Build specimen volumes and reusable assets |
-| [`specter build tomogram`](build.md#specter-build-tomogram) | Build a specimen tomogram from any combination of: one or more composited organic membranes (--config's TOML [[membrane]] entries, each an organelle kind), filament species scattered through it... |
-| [`specter build ice`](build.md#specter-build-ice) | Generate a library of amorphous-ice configurations for `IceBank` to draw from, as an alternative to the one bundled with specter. |
-| [`specter build potential`](build.md#specter-build-potential) | Render the electrostatic potential of one atomic model (--pdb_source, an accession code or a local .cif/.pdb) and save it as .mrc, in volts, with the voxel size in the header: the model alone, in... |
-| [`specter reconstruct`](reconstruct.md#specter-reconstruct) | Reconstruct 3D volumes from experimental images |
-| [`specter reconstruct particle`](reconstruct.md#specter-reconstruct-particle) | Reconstruct a 3D volume from an experimental single-particle stack, by fitting the same physics-based forward model `specter simulate particles` generates with. |
-| [`specter reconstruct tomogram`](reconstruct.md#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. |
-| [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset |
+| [`specter simulate`](simulate.md#specter-simulate) | Simulate cryo-EM and cryo-ET data. |
+| [`specter simulate particles`](simulate.md#specter-simulate-particles) | Simulate a cryo-EM particle stack. |
+| [`specter simulate micrograph`](simulate.md#specter-simulate-micrograph) | Simulate one or more cryo-EM micrographs. |
+| [`specter simulate tiltseries`](simulate.md#specter-simulate-tiltseries) | Simulate a cryo-ET tilt series from a specimen volume. |
+| [`specter build`](build.md#specter-build) | Build specimen volumes and reusable assets. |
+| [`specter build tomogram`](build.md#specter-build-tomogram) | Build a crowded cellular specimen volume for cryo-ET. |
+| [`specter build ice`](build.md#specter-build-ice) | Generate a library of amorphous-ice configurations. |
+| [`specter build potential`](build.md#specter-build-potential) | Render the electrostatic potential of one atomic model. |
+| [`specter reconstruct`](reconstruct.md#specter-reconstruct) | Reconstruct 3D volumes from experimental images. |
+| [`specter reconstruct particles`](reconstruct.md#specter-reconstruct-particles) | Reconstruct a 3D volume from a single-particle stack. |
+| [`specter reconstruct tomogram`](reconstruct.md#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series. |
+| [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset. |
 | [`specter match particles`](match.md#specter-match-particles) | Derive a simulation config that matches a real particle set. |
 | [`specter align`](align.md#specter-align) | Align a map to its symmetry axes, or to another map. |
 | [`specter align symmetry`](align.md#specter-align-symmetry) | Align a map to the axes of its point-group symmetry. |
 | [`specter align volumes`](align.md#specter-align-volumes) | Align one map to another by a rotation and a shift. |
 | [`specter jobs`](jobs.md#specter-jobs) | Inspect and compare tracked SPECTER jobs. |
-| [`specter jobs list`](jobs.md#specter-jobs-list) | List all jobs. |
-| [`specter jobs show`](jobs.md#specter-jobs-show) | Show full details for a job. |
-| [`specter jobs diff`](jobs.md#specter-jobs-diff) | Diff params of two jobs. |
+| [`specter jobs list`](jobs.md#specter-jobs-list) | List tracked jobs, with their status and a few parameters. |
+| [`specter jobs show`](jobs.md#specter-jobs-show) | Print everything recorded for one job, as JSON. |
+| [`specter jobs diff`](jobs.md#specter-jobs-diff) | Show the parameters that differ between two jobs. |
 | [`specter cache`](cache.md#specter-cache) | Inspect and clear the cache of downloaded PDB/mmCIF structures. |
 | [`specter cache dir`](cache.md#specter-cache-dir) | Print the cache directory. |
 | [`specter cache info`](cache.md#specter-cache-info) | Show the cache directory, structure and parsed-entry counts, and size. |

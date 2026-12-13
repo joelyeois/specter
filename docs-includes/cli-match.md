@@ -2,7 +2,7 @@
 
 # `specter match` { #specter-match }
 
-Derive simulation settings that match an experimental dataset
+Derive simulation settings that match an experimental dataset.
 
 ```text
 specter match [OPTIONS] COMMAND [ARGS]...
@@ -14,7 +14,13 @@ specter match [OPTIONS] COMMAND [ARGS]...
 
 ## `specter match particles` { #specter-match-particles }
 
-Derive a simulation config that matches a real particle set. Takes a refined particle set (.cs or .star), its images and the atomic model, checks that the poses reproduce the experimental views, sets the detector, coincidence and damage terms from the acquisition card, probes ice thickness and neighbour spacing against the images, and writes a matched.toml for `specter simulate particles` together with a report of how close the match is and what, if anything, no parameter can close.
+Derive a simulation config that matches a real particle set.
+
+Takes a refined particle set (.cs or .star), its images and the atomic model, and checks that the poses reproduce the experimental views. Sets the detector, coincidence and damage terms from the acquisition card, and probes ice thickness and neighbour spacing against the images.
+
+Writes a matched.toml for `specter simulate particles`, together with a report of how close the match is and what, if anything, no parameter can close.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter match particles [OPTIONS]
@@ -30,9 +36,9 @@ specter match particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--metadata_path` | `TEXT` | _none_ | Refined particle set: a CryoSPARC passthrough .cs or a RELION .star. Supplies voltage, Cs, amplitude contrast, pixel size, per-particle defocus and poses. The refinement must be aligned to the atomic model (an Align 3D of its map against the model, then re-extract the particles from it); the pose-alignment check fails otherwise. |
+| `--metadata_path` | `TEXT` | _required_ | Refined particle set: a CryoSPARC passthrough .cs or a RELION .star. Supplies voltage, Cs, amplitude contrast, pixel size, per-particle defocus and poses. The refinement must be aligned to the atomic model (an Align 3D of its map against the model, then re-extract the particles from it); the pose-alignment check fails otherwise. |
 | `--images_path` | `TEXT` | _none_ | Particle image stack (.mrcs) in the same order as --metadata_path. Unset reads the images the metadata file points at. |
-| `--pdb_source` | `TEXT` | _none_ | Atomic model matching the particles: a local .cif/.pdb file or a 4-character PDB accession code. |
+| `--pdb_source` | `TEXT` | _required_ | Atomic model matching the particles: a local .cif/.pdb file or a 4-character PDB accession code. |
 | `--assembly` | `True` \| `False` | `True` | Fetch the biological assembly of --pdb_source. |
 
 **Acquisition**{ #specter-match-particles-acquisition }
@@ -40,7 +46,7 @@ specter match particles [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--detector_model` | `unknown` \| `perfect` \| `k3_300kv` \| `k3_200kv` \| `k2_300kv` \| `falcon4i_300kv` \| `falcon4i_200kv` \| `falcon3ec_300kv` | `unknown` | Detector the data were recorded on. Supplies the MTF, DQE(0), the coincidence exclusion radius and the hardware frame rate. 'unknown' applies none of them and is reported as such. |
-| `--dose` | `FLOAT` | _none_ | Total electron dose per movie in e-/Angstrom^2, from the methods section or the EMDB record. Drives the radiation-damage envelope. |
+| `--dose` | `FLOAT` | _required_ | Total electron dose per movie in e-/Angstrom^2, from the methods section or the EMDB record. Drives the radiation-damage envelope. |
 | `--dose_rate` | `FLOAT` | _none_ | Incident dose rate in electrons per physical pixel per second, from the acquisition notes. Sets the coincidence-loss occupancy. Unset falls back to the detector's typical operating rate, and the report says so. |
 | `--energy_filter` | `True` \| `False` | _none_ | Whether an energy filter (slit) was used. Recorded in the report: the forward model removes inelastically scattered electrons without adding their image back, so unfiltered data are expected to leave a residual. |
 | `--cc` | `FLOAT` | `2.7` | Chromatic aberration coefficient of the objective lens, in mm (2.7 for a Titan Krios). With energy_spread it sets the temporal coherence loss every probe carries. No particle file records it; 0 disables it. |

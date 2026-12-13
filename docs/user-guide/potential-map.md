@@ -51,13 +51,13 @@ run as a numbered job under `<output_dir>/[<project>/]potentials/`; see
 
 ## Box size
 
-With `box` unset, the box is the smallest even number of voxels that holds
+With `n_pixels` unset, the box is the smallest even number of voxels that holds
 the model in every orientation about its centre. Its side is twice the
 distance of the farthest atom from the centre, plus the radius out to which
 each atom is rendered on either side. A map sized this way can be rotated
 without any density leaving the box.
 
-An explicit `--box` fixes the size instead, for example to match the box of an
+An explicit `--n_pixels` fixes the size instead, for example to match the box of an
 experimental map. The renderer leaves out atoms that fall outside the box, so
 a box smaller than the automatic one produces a clipped map; the command warns
 when this happens and reports the size the structure needs.

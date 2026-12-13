@@ -40,7 +40,7 @@ def build_convert_group() -> click.RichGroup:
         "image address and the pose/CTF across two files.",
     )
     @click.option(
-        "--image-prefix",
+        "--image_prefix",
         type=click.Path(file_okay=False),
         default=None,
         help="Prepended to each image path. CryoSPARC records them relative "
@@ -48,7 +48,7 @@ def build_convert_group() -> click.RichGroup:
         "readable from anywhere.",
     )
     @click.option(
-        "--image-basename",
+        "--image_basename",
         is_flag=True,
         default=False,
         help="Write image paths as bare filenames. CryoSPARC's particle "
@@ -81,7 +81,7 @@ def build_convert_group() -> click.RichGroup:
         the job directory holds more than one.
 
         Image paths are written as CryoSPARC stored them, relative to the
-        project directory. Pass --image-prefix <project dir> to make them
+        project directory. Pass --image_prefix <project dir> to make them
         absolute, so the .star can be read from anywhere.
 
         Writes one file holding the two data blocks RELION 3.1 expects,

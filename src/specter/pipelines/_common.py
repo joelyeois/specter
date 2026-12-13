@@ -213,7 +213,7 @@ def resolve_output_dir(
     tracked : bool, optional
         Whether the run is tracked. Default `is_tracked`: whether ``project``
         or ``job_id`` is set. A command that tracks every run, as
-        ``specter reconstruct particle`` does, passes ``True``; reading its
+        ``specter reconstruct particles`` does, passes ``True``; reading its
         unset ``project``/``job_id`` as untracked would hand ``Job`` the
         ``<job_type>/`` default and nest the run in
         ``<job_type>/<job_type>/J001``.

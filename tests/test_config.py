@@ -329,7 +329,7 @@ def test_an_int_or_auto_flag_takes_either(given: str | None, expected: object) -
     @click.command(params=build_config_options(ReconstructionConfig))
     @click.pass_context
     def cmd(ctx: click.Context, **_: object) -> None:
-        config = ReconstructionConfig("a.cs", "a.mrc", dose_per_angstrom=40.0)
+        config = ReconstructionConfig("a.cs", "a.mrc", dose=40.0)
         apply_overrides(config, collect_overrides(ctx, exclude=set()))
         click.echo(repr(config.micro_batchsize))
 

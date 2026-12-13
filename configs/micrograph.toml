@@ -60,6 +60,7 @@ normalize_micrographs = false
 [compute]
 device = "cuda"                  # cpu | cuda | cuda:0 -- "cuda" falls back to the CPU with
                                  # a warning when none is available; "cuda:0" does not
+# seed = 0                       # RNG seed; auto-generated and logged if unset
 
 [output]
 output_dir = "micrographs"
@@ -73,9 +74,10 @@ filename = "micrographs"
 # unset to default that root to the project root found by walking up
 # from cwd for an existing .specter marker, like git finds .git.
 
+# The `Advanced: ...` panels of --help, one comment section each, in order.
 [advanced]
 
-# --- Structure handling ---
+# --- Advanced: structure and potential ---
 scattering_factors = "shtyrov"   # shtyrov | kirkland | lobato
 # pdb_cache_dir = "~/.cache/specter/pdb"   # default; set $SPECTER_PDB_CACHE to move it,
 # monomer_library_path = "~/monomers" #  point to Monomer library or set at $CLIBD_MON
@@ -89,7 +91,7 @@ scattering_factors = "shtyrov"   # shtyrov | kirkland | lobato
 # below, so setting both double-counts. Needs scattering_factors = "shtyrov".
 # use_deposited_bfactors = false
 
-# --- Envelopes and dose fractionation ---
+# --- Advanced: envelopes and detector ---
 # n_frames = 20                # frames, uncomment to override default (int(dose) if None)
 # convergence_angle = 0.01     # mrad, illumination 1/e half-angle; enables the spatial-coherence envelope
 cc = 2.7                       # mm, Titan Krios objective; 0 disables the Cc focal spread
@@ -103,7 +105,7 @@ dose_envelope = false
 # bfactor = 50.0               # Å², uncomment to enable a B-factor envelope
 coincidence_radius = 0.0       # pixels; 0 = plain Poisson, no coincidence loss; single value or [low, high]
 
-# --- Ice model and thickness profile ---
+# --- Advanced: ice ---
 # The volume is sized by the THICKEST column and multislice costs one full-plane
 # FFT per slice regardless of what it holds, so a profile costs what its
 # thickest column costs over the whole field.
@@ -121,7 +123,7 @@ ice_profile = "flat"             # flat | wedge | meniscus
 # ice_cache_dir = "ice"          # defaults to the cache bundled in the package
 # ice_motion_variance = 0.38     # Å² per e⁻/Å², beam-induced water motion; unset = frozen ice
 
-# --- Crowding ---
+# --- Advanced: crowding ---
 # crowd_min_distance = 100.0     # Å, uncomment to crowd particles; defaults to pdb.max_diameter
 # crowd_max_distance_z = 50.0    # Å
 crowd_chunk_size = 1             # duplicate volumes rotated per batch; rotating them all at
@@ -145,7 +147,7 @@ packing_backend = "poisson_disk"  # poisson_disk | shape -- 'shape' collides the
 # packing_seed = 1                # shape backend only
 # n_candidates = 5000             # shape backend only; unset = auto-estimated
 
-# --- Numerics ---
+# --- Advanced: numerics ---
 # klim = 0.66                   # fraction of Nyquist, Kirkland's anti-aliasing bandlimit;
                                  # unset keeps the full Nyquist range
 pad_fft = false                   # real-space FFT headroom: a wider frame, same pixels, so the
@@ -154,7 +156,6 @@ oversample = 2                  # the Fourier-space counterpart of pad_fft: fine
                                  # frame, so the transmission x wave product has room below
                                  # Nyquist; 1 = the volume's own grid (aliases), 2 = converged
 
-# --- Diagnostics and reproducibility ---
+# --- Advanced: diagnostics ---
 save_exitwaves = false
 save_clean_exitwaves = false
-# seed = 0                       # RNG seed; auto-generated and logged if unset

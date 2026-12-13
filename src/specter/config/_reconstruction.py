@@ -9,7 +9,7 @@ from ._common_fields import (
 )
 from .._defaults import LR_DECAY, SCHEDULER
 from ._field import help_of, setting
-from typing import Literal
+from typing import ClassVar, Literal
 from specter.options import (
     EwaldSphereSign,
     ImageUnits,
@@ -28,18 +28,27 @@ class ReconstructionConfig:
     these fields and fits it. Every field maps one-to-one onto a `Ghostbuster`
     constructor argument, except the output/job fields, which decide where the
     run writes, and `test_run`/`bin_factor`, which pick `test_run()` over
-    `run()`.
+    `run()`. Three inputs are spelled as the other commands spell them and
+    reach `Ghostbuster` under its own names: `cs_path` (`cs_file`),
+    `images_path` (`mrc_file`) and `dose` (`dose_per_angstrom`).
 
     One of `Ghostbuster`'s arguments has no field here: `lpp_params`, a nested
     table of laser-phase-plate settings, has no spelling a config field or a
     CLI flag can carry, so it remains Python-API-only.
     """
 
+    #: Keys and flags this config was first released with, still accepted.
+    DEPRECATED_ALIASES: ClassVar[dict[str, str]] = {
+        "cs_file": "cs_path",
+        "mrc_file": "images_path",
+        "dose_per_angstrom": "dose",
+    }
+
     # --- Data ---
     # The CryoSPARC .cs file supplying poses, CTF parameters and per-particle
     # scale, and the particle stack it indexes into. No .star equivalent yet:
     # Ghostbuster reads .cs only (io/_relion.py's reader is not wired in).
-    cs_file: str = setting(
+    cs_path: str = setting(
         help=(
             "CryoSPARC .cs file holding the particle poses, CTF "
             "parameters and per-particle scale."
@@ -50,7 +59,7 @@ class ReconstructionConfig:
     # slice i of this stack. Checked against blob/idx rather than assumed -- a
     # CryoSPARC restack does not write its stack in row order, and reading one as
     # if it did pairs every pose with another particle's image, silently.
-    mrc_file: str = setting(
+    images_path: str = setting(
         help=(
             "Particle stack (.mrc/.mrcs) in the .cs file's row order: row i of "
             "the .cs is slice i of the stack. Refused when the .cs file's own "
@@ -60,7 +69,7 @@ class ReconstructionConfig:
     )
     # Total fluence per image, e-/A^2. Sets the Poisson statistics the loss is
     # weighted by, so it has to be the real value for the dataset.
-    dose_per_angstrom: float = setting(
+    dose: float = setting(
         help=(
             "Total fluence per image in e-/Angstrom^2. Sets the "
             "Poisson statistics the loss is weighted by, so it must be the dataset's "
@@ -75,8 +84,8 @@ class ReconstructionConfig:
     image_units: ImageUnits = setting(
         "normalized",
         help=(
-            "What mrc_file's values are: 'normalized' (a CryoSPARC/RELION stack, "
-            "mapped back to counts from dose_per_angstrom) or 'counts' (electrons "
+            "What images_path's values are: 'normalized' (a CryoSPARC/RELION stack, "
+            "mapped back to counts from dose) or 'counts' (electrons "
             "per pixel, used as is)."
         ),
     )
@@ -86,7 +95,7 @@ class ReconstructionConfig:
     address_by_blob_idx: bool = setting(
         False,
         help=(
-            "Read mrc_file at the .cs file's blob/idx instead of by row, for a "
+            "Read images_path at the .cs file's blob/idx instead of by row, for a "
             "stack that is not in row order (a CryoSPARC restack). Otherwise such "
             "a stack is refused rather than read wrong."
         ),
@@ -453,10 +462,14 @@ class ReconstructionConfig:
         ),
         check="non_negative",
     )
-    # Hard frequency cutoff (1/A) applied to the simulated images.
+    # Fraction of Nyquist, as in the simulator: Propagation rejects a value
+    # outside (0, 1].
     klim: float | None = setting(
         None,
-        help="Hard frequency cutoff (1/Angstrom) applied to the simulated images.",
+        help=(
+            "Bandlimit applied to the simulated images, as a fraction of "
+            "Nyquist in (0, 1]. Unset keeps the full band."
+        ),
         check="non_negative",
     )
     # Unset pairs the mode with scattering_model (Propagation.rotation):

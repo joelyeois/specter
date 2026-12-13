@@ -30,13 +30,13 @@ Tracking is opt-in for most commands, never available for
 | `specter build tomogram` | `tomograms` | No -- set `--project` or `--job_id` |
 | `specter match particles` | `match` | No -- set `--project` or `--job_id` |
 | `specter build ice` | -- | Never -- no `--project`/`--job_id` flags exist |
-| `specter reconstruct particle` (`specter ghostbuster particle`) | `reconstructions` | **Always** |
+| `specter reconstruct particles` (`specter ghostbuster particles`) | `reconstructions` | **Always** |
 
 `specter.pipelines._common.is_tracked` makes this decision for the
 opt-in commands: a config is tracked if `project` or `job_id` is set,
 and otherwise gets a flat, untracked write to `output_dir`.
 Reconstruction has no untracked mode (neither RELION nor CryoSPARC has
-one), so `specter reconstruct particle` always opens a job, with or
+one), so `specter reconstruct particles` always opens a job, with or
 without `--project`.
 
 `specter build ice` writes a replacement `IceBank` library rather than a
@@ -248,7 +248,7 @@ or disagree with it in the first place.
 Lists every job under a base directory, one row per job, newest last:
 
 ```bash
-specter jobs list --base-dir particles --project apoferritin-demo
+specter jobs list --base_dir particles --project apoferritin-demo
 ```
 
 ```text
@@ -262,7 +262,7 @@ specter jobs list --base-dir particles --project apoferritin-demo
 
 `Status` is colour-coded (green `complete`, yellow `running`, red
 `failed`) in a terminal that supports it. Omit `--project` and the
-command lists every job under `--base-dir`, across every project.
+command lists every job under `--base_dir`, across every project.
 
 The default `Params` column shows the first four *scalar* params in
 whatever order they were logged, not necessarily the ones that
@@ -270,7 +270,7 @@ distinguish one run from another. Pass `--show` with the exact keys to
 display instead:
 
 ```bash
-specter jobs list --base-dir particles --show n_particles,defocus
+specter jobs list --base_dir particles --show n_particles,defocus
 ```
 
 ```text
@@ -290,11 +290,11 @@ every field worth comparing across a batch of jobs (`--show
 resolution_gold_standard,lr,epochs`) and read them off one table, instead
 of opening each job's directory in turn.
 
-### Locating `--base-dir`
+### Locating `--base_dir`
 
 `specter jobs` resolves its base directory independently of `.specter`.
 It does **not** walk up from the current directory looking for a project
-marker the way a tracked *write* does. Pass `--base-dir` explicitly, set
+marker the way a tracked *write* does. Pass `--base_dir` explicitly, set
 `SPECTER_JOBS_DIR` in the environment, or (from Python) call
 `jobs.base_directory(...)` beforehand; without one of these, it raises
 rather than guessing:
@@ -314,7 +314,7 @@ default), that root is the project root, and `export
 SPECTER_JOBS_DIR=$(pwd)` from anywhere under it works for every
 subsequent `specter jobs` call. For a project run against the shipped
 `configs/particle.toml`, whose `output_dir = "particles"` SPECTER uses
-verbatim even when tracked (see above), `--base-dir particles` is the
+verbatim even when tracked (see above), `--base_dir particles` is the
 value that matches, not the project root.
 
 ## `specter jobs show`
@@ -322,7 +322,7 @@ value that matches, not the project root.
 Prints one job's complete `job.json`:
 
 ```bash
-specter jobs show J002 --project apoferritin-demo --base-dir particles
+specter jobs show J002 --project apoferritin-demo --base_dir particles
 ```
 
 ```json
@@ -365,7 +365,7 @@ No job 'J999' found under particles/apoferritin-demo (searched every job-type su
 Compares two jobs' `params` dicts and prints only the keys that differ:
 
 ```bash
-specter jobs diff J001 J002 --project apoferritin-demo --base-dir particles
+specter jobs diff J001 J002 --project apoferritin-demo --base_dir particles
 ```
 
 ```text
@@ -405,9 +405,9 @@ particles/apoferritin-demo/particles/J001/{job.json,particles.mrcs,particles.sta
 particles/apoferritin-demo/particles/J002/{job.json,particles.mrcs,particles.star}
 ```
 
-From there, `specter jobs list --base-dir particles`, `specter jobs show
-J002 --project apoferritin-demo --base-dir particles`, and `specter jobs
-diff J001 J002 --project apoferritin-demo --base-dir particles` are the
+From there, `specter jobs list --base_dir particles`, `specter jobs show
+J002 --project apoferritin-demo --base_dir particles`, and `specter jobs
+diff J001 J002 --project apoferritin-demo --base_dir particles` are the
 three commands shown above, run against exactly this pair of jobs. The
 second run's `--n_particles 4 --defocus 8000` overrides are what `diff`
 reports as changed.

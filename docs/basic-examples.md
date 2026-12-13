@@ -160,10 +160,10 @@ shows the Python route.
 === "Command line"
 
     ```bash
-    specter reconstruct particle \
-        --cs_file J205_particles.cs \
-        --mrc_file particles.mrcs \
-        --dose_per_angstrom 40
+    specter reconstruct particles \
+        --cs_path J205_particles.cs \
+        --images_path particles.mrcs \
+        --dose 40
     ```
 
     The run reconstructs half-sets A and B and writes their FSC, under a

@@ -16,13 +16,23 @@ from specter.progress import console
 from ._database import JobDatabase
 
 
-CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
+#: As `specter.cli._click_options.CONTEXT_SETTINGS`, restated so this module
+#: stays importable without the rest of the CLI: flags are spelled with
+#: underscores, and the hyphenated spelling is accepted too.
+CONTEXT_SETTINGS = {
+    "help_option_names": ["-h", "--help"],
+    "token_normalize_func": lambda token: token.replace("-", "_"),
+}
 
 _BASE_DIR_OPTION = click.option(
-    "--base-dir", default=None, help="Override SPECTER_JOBS_DIR"
+    "--base_dir",
+    default=None,
+    help="Root of the job tree. Unset uses $SPECTER_JOBS_DIR.",
 )
 _PROJECT_OPTION = click.option(
-    "--project", default=None, help="Project name (omit for a no-project job)"
+    "--project",
+    default=None,
+    help="Project the job belongs to. Omit for a job outside any project.",
 )
 
 
@@ -83,17 +93,17 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
         """Inspect and compare tracked SPECTER jobs."""
 
     @jobs.command("list")
-    @click.option("--project", default=None, help="Filter by project name")
+    @click.option("--project", default=None, help="List only the jobs of this project.")
     @click.option(
         "--show",
         default=None,
-        help="Comma-separated param keys to display in the Params column, "
-        "e.g. resolution_gold_standard,lr (default: first 4 scalar params, "
-        "in whatever order they were logged)",
+        help="Comma-separated parameter keys to display in the Params column, "
+        "e.g. resolution_gold_standard,lr. Unset shows the first 4 scalar "
+        "parameters, in the order they were logged.",
     )
     @_BASE_DIR_OPTION
     def list_cmd(project: str | None, show: str | None, base_dir: str | None) -> None:
-        """List all jobs."""
+        """List tracked jobs, with their status and a few parameters."""
         db = JobDatabase(base_dir=base_dir)
         entries = db.list(project=project or None)
         if not entries:
@@ -132,7 +142,7 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
     @_PROJECT_OPTION
     @_BASE_DIR_OPTION
     def show_cmd(job_id: str, project: str | None, base_dir: str | None) -> None:
-        """Show full details for a job."""
+        """Print everything recorded for one job, as JSON."""
         db = JobDatabase(base_dir=base_dir)
         try:
             entry = db.get(project, job_id)
@@ -149,7 +159,7 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
     def diff_cmd(
         job_id_a: str, job_id_b: str, project: str | None, base_dir: str | None
     ) -> None:
-        """Diff params of two jobs."""
+        """Show the parameters that differ between two jobs."""
         db = JobDatabase(base_dir=base_dir)
         try:
             diff = db.diff(project, job_id_a, job_id_b)

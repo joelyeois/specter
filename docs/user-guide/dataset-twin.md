@@ -164,7 +164,7 @@ same RELION format, for example to pool both sets through one import path,
 [`specter convert cs2star`](../api/cli/convert.md) converts a CryoSPARC
 particle `.cs` (joined with its passthrough file where the job splits them)
 into a RELION 3.1 `.star`. It converts metadata only and leaves the image
-stacks where they are; `--image-basename` writes image paths in the form
+stacks where they are; `--image_basename` writes image paths in the form
 CryoSPARC's particle importer expects.
 
 It does not fit a B-factor, a potential scale or a coincidence radius to

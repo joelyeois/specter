@@ -89,41 +89,41 @@ def _load_series(config: TomogramReconstructionConfig) -> dict[str, Any]:
     from specter.io import read_mrc
     from specter.tilt import read_aretomo3_aln, read_aretomo3_ctf, turn_to_tilt_axis
 
-    stack, _ = read_mrc(config.tilt_series)
+    stack, _ = read_mrc(config.tilt_series_path)
     if stack.ndim != 3:
         raise ValueError(
-            f"{config.tilt_series} is not a stack of images: shape {tuple(stack.shape)}"
+            f"{config.tilt_series_path} is not a stack of images: shape {tuple(stack.shape)}"
         )
     n_sections, height, width = stack.shape
     if height != width:
         raise ValueError(
-            f"{config.tilt_series} has {height} x {width} images; the reconstructor needs square images"
+            f"{config.tilt_series_path} has {height} x {width} images; the reconstructor needs square images"
         )
-    sections, raw_width = _aln_sections(config.aln_file)
+    sections, raw_width = _aln_sections(config.aln_path)
     if sections.max() >= n_sections:
         raise ValueError(
-            f"{config.aln_file} aligns section {sections.max()}, but {config.tilt_series} "
+            f"{config.aln_path} aligns section {sections.max()}, but {config.tilt_series_path} "
             f"has {n_sections} sections"
         )
     # The .aln's shifts are in pixels of its RawSize images; the stack may be binned.
     quaternions, translations = read_aretomo3_aln(
-        config.aln_file, pixel_size=config.pixel_size * width / raw_width
+        config.aln_path, pixel_size=config.pixel_size * width / raw_width
     )
 
-    ctf, file_hand = read_aretomo3_ctf(config.ctf_file)
+    ctf, file_hand = read_aretomo3_ctf(config.ctf_path)
     rows = len(ctf["dfu"])
     if rows == n_sections:
         ctf = {k: v[torch.as_tensor(sections)] for k, v in ctf.items()}
     elif rows != len(sections):
         raise ValueError(
-            f"{config.ctf_file} has {rows} rows; expected one per section of the tilt "
+            f"{config.ctf_path} has {rows} rows; expected one per section of the tilt "
             f"series ({n_sections}) or one per aligned tilt ({len(sections)})"
         )
     ctf["cs"] = torch.full_like(ctf["dfu"], config.cs * 1e7)  # mm -> Angstrom
     hand = file_hand if config.defocus_hand == "auto" else config.defocus_hand
     if hand is None:
         raise ValueError(
-            f"{config.ctf_file} has no dfHand column; set defocus_hand to "
+            f"{config.ctf_path} has no dfHand column; set defocus_hand to "
             "'negative' or 'positive'"
         )
 
@@ -172,9 +172,9 @@ def run_tomogram_reconstruction(config: TomogramReconstructionConfig) -> None:
     from specter.settings import Propagation
 
     validate_config(config)
-    if config.image_units == "normalized" and config.dose_per_angstrom is None:
+    if config.image_units == "normalized" and config.dose_per_tilt is None:
         raise ValueError(
-            "image_units 'normalized' needs dose_per_angstrom: a normalised "
+            "image_units 'normalized' needs dose_per_tilt: a normalised "
             "series is mapped back to counts from the dose"
         )
     start = time.time()
@@ -186,7 +186,7 @@ def run_tomogram_reconstruction(config: TomogramReconstructionConfig) -> None:
     n_tilts = len(data["images"])
     nz = max(1, round(config.thickness / data["voxel"]))
     console.print(
-        f"  {Path(config.tilt_series).name}  |  {n_tilts} tilts  |  "
+        f"  {Path(config.tilt_series_path).name}  |  {n_tilts} tilts  |  "
         f"{data['voxel']:.3f} A per voxel, {nz} slices  |  {config.scattering_model}, "
         f"defocus hand {data['hand']}  |  tilt axis turned {data['turn_deg']:+.2f} deg"
     )
@@ -207,7 +207,7 @@ def run_tomogram_reconstruction(config: TomogramReconstructionConfig) -> None:
             voxel_size=data["voxel"],
             voltage=config.voltage,
             ctf_params=data["ctf"],
-            dose_per_angstrom=config.dose_per_angstrom,
+            dose_per_angstrom=config.dose_per_tilt,
             quaternions=data["quaternions"],
             translations=data["translations"],
             nz=nz,

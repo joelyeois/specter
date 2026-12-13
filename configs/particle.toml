@@ -25,8 +25,9 @@ cs = 2.0                       # mm
 alpha = 0.1                    # unitless, amplitude contrast ratio
 
 [phase_plate]
-# Every key here is optional, and the table is empty as shipped: no plate.
-# phase_plate = "volta"            # ideal | volta | laser -- how phase_shift_rad ([advanced]) reaches each
+# No plate as shipped: a shift of 0.
+phase_shift_rad = 0.0              # radians; single value or [low, high]
+# phase_plate = "volta"            # ideal | volta | laser -- how phase_shift_rad reaches each
                                    # frequency; default "ideal" shifts all but DC in full
 # phase_plate_cuton = 0.005        # 1/Å, volta only: frequencies below it pass unshifted
 # aberration_backend = "torch_ctf" # legacy | torch_ctf; the laser plate needs torch_ctf
@@ -48,6 +49,9 @@ absorption_model = "alpha"         # alpha | inelastic_mfp -- inelastic_mfp deri
 # inelastic_mfp_solvent = 3950.0   # Å; unset = measured ice value at the run's voltage
 # inelastic_mfp_specimen = 2460.0  # Å; unset = the ice's value (no absorption contrast)
 # objective_aperture = 12.0        # mrad, inelastic_mfp only (70 µm on a Krios)
+# dose_weights_path = "path/to/refm_empirical_dw.npy"  # per-frame exposure-filter weights;
+                                 # frames then summed in Fourier space under them
+# dose_weights_max_frequency = 0.5  # 1/Å of the weights' last bin; unset derives it
 
 [sampling]
 defocus = [5000.0, 15000.0]    # Å; single value, or [low, high] to sample per particle
@@ -71,6 +75,10 @@ save_clean_exitwaves = false
 device = "cuda"                  # cpu | cuda | cuda:0 | 0,1,2,3 (multi-GPU)
 batchsize = "auto"               # particles per forward pass; "auto" takes the smaller of what
                                  # fits the free memory on `device` and what is worth batching.
+# seed = 20260731                # RNG seed for pose/CTF/dose/ice/crowding/noise sampling;
+                                 # auto-generated and logged if unset. Per-particle draws are
+                                 # derived from (seed, particle index), so any batchsize and
+                                 # any number of devices reproduce the same stack.
 
 [output]
 output_dir = "particles"
@@ -84,9 +92,10 @@ filename = "particles"
 # unset to default that root to the project root found by walking up
 # from cwd for an existing .specter marker, like git finds .git.
 
+# The `Advanced: ...` panels of --help, one comment section each, in order.
 [advanced]
 
-# --- Structure handling ---
+# --- Advanced: structure and potential ---
 # pdb_cache_dir = "~/.cache/specter/pdb"   # default; set $SPECTER_PDB_CACHE to move it,
 # monomer_library_path = "~/monomers" #  point to Monomer library or set at $CLIBD_MON
 # The default, "auto", needs no setting: it keeps hydrogens the file already
@@ -99,7 +108,6 @@ filename = "particles"
 # below, so setting both double-counts. Needs scattering_factors = "shtyrov".
 # use_deposited_bfactors = false
 
-# --- Potential building ---
 scattering_factors = "shtyrov"   # shtyrov | kirkland | lobato
 potential_method = "analytic"    # analytic | 2d | 3d -- applies to the structure's own
                                  # potential; ice is built separately
@@ -111,7 +119,7 @@ periodic = false                 # wrap atom density across the box faces when v
 # atom_species = ["C.3", "N.ar"]  # per-atom bonded species; auto-detected from PDB bonds if unset
 # shtyrov_params_path = "path/to/params.json"  # override the bundled Shtyrov parameter table
 
-# --- Envelopes and dose fractionation ---
+# --- Advanced: envelopes and detector ---
 # n_frames = 20                # frames, uncomment to override default (int(dose) if None)
 # convergence_angle = 0.01     # mrad, illumination 1/e half-angle; enables the spatial-coherence envelope
 cc = 2.7                       # mm, Titan Krios objective; 0 disables the Cc focal spread
@@ -124,28 +132,10 @@ dose_envelope = false
 # dose_envelope_target = "specimen"  # damage the specimen, not its ice (default transfer_function)
 # bfactor = 50.0               # Å², uncomment to enable a B-factor envelope
 coincidence_radius = 0.0       # pixels; single value, or [low, high] to sample per particle
-# dose_weights_path = "path/to/refm_empirical_dw.npy"  # per-frame exposure-filter weights;
-                                 # frames then summed in Fourier space under them
-# dose_weights_max_frequency = 0.5  # 1/Å of the weights' last bin; unset derives it
 # detector_pixel_size = 0.83    # Å, the movies' physical pixel when the particles were
                                  # resampled; the detector MTF is evaluated on it
 
-# --- Scattering and numerics ---
-ews_curvature_sign = "negative"  # negative | positive, matches CryoSPARC's convention
-# klim = 0.66                   # fraction of Nyquist, Kirkland's anti-aliasing bandlimit;
-                                 # unset keeps the full Nyquist range
-# rotate_mode = "exact"          # unset pairs it with scattering_model: surface (sample the
-                                 # template's transform on the posed Ewald surface) for
-                                 # projection/firstborn/rytov/ctf on a bare template, exact (turn
-                                 # it through its transform) for multislice and for any template
-                                 # with crowding, ice or damage; real/fourier are trilinear
-pad_fft = true                   # real-space FFT headroom: a wider frame, same pixels, so the
-                                 # wave cannot wrap at the frame edge
-oversample = 2                  # the Fourier-space counterpart of pad_fft: finer pixels, same
-                                 # frame, so the transmission x wave product has room below
-                                 # Nyquist; 1 = the volume's own grid (aliases), 2 = converged
-
-# --- Ice ---
+# --- Advanced: ice ---
 ice_model = "gd"                 # gd | random | none
 # ice_cache_dir = "ice"          # defaults to the cache bundled in the package
 bulk_scattering_factors = "kirkland"  # the ice, and any other non-biomolecular
@@ -155,7 +145,7 @@ ice_relax_steps = 0              # local MLBOP seam-relaxation steps, only used 
                                  # ice_model="gd" tiles multiple cached blocks
 # ice_motion_variance = 0.38     # Å² per e⁻/Å², beam-induced water motion; unset = frozen ice
 
-# --- Crowding ---
+# --- Advanced: crowding ---
 # crowd_min_distance = 100.0      # Å, uncomment to crowd particles; defaults to pdb.max_diameter
 # crowd_max_distance_z = 50.0     # Å, depth of the slab neighbours are placed in.
                                   # Defaults to the particle box's own depth and
@@ -172,10 +162,25 @@ crowd_seed = "origin"             # origin | random
 crowd_move_to_cpu = false
 water_air_interface = false
 
-# --- Aberrations (synthetic generation only; a .cs/.star file brings its own) ---
+# --- Advanced: numerics ---
+ews_curvature_sign = "negative"  # negative | positive, matches CryoSPARC's convention
+# klim = 0.66                   # fraction of Nyquist, Kirkland's anti-aliasing bandlimit;
+                                 # unset keeps the full Nyquist range
+# rotate_mode = "exact"          # unset pairs it with scattering_model: surface (sample the
+                                 # template's transform on the posed Ewald surface) for
+                                 # projection/firstborn/rytov/ctf on a bare template, exact (turn
+                                 # it through its transform) for multislice and for any template
+                                 # with crowding, ice or damage; real/fourier are trilinear
+pad_fft = true                   # real-space FFT headroom: a wider frame, same pixels, so the
+                                 # wave cannot wrap at the frame edge
+oversample = 2                  # the Fourier-space counterpart of pad_fft: finer pixels, same
+                                 # frame, so the transmission x wave product has room below
+                                 # Nyquist; 1 = the volume's own grid (aliases), 2 = converged
+
+# --- Advanced: aberrations ---
+# Synthetic generation only; a .cs/.star file brings its own.
 astigmatism = 0.0                # Å, magnitude of dfu - dfv; single value or [low, high]
 astigmatism_angle = [0.0, 180.0] # degrees, dfang; irrelevant when astigmatism is 0
-phase_shift_rad = 0.0                 # radians
 tiltx = 0.0                      # radians
 tilty = 0.0                      # radians
 trefoil1 = 0.0                   # Å^3, k^3 sin(3θ)
@@ -185,14 +190,8 @@ tetrafoil2 = 0.0                 # Å^4, k^4 sin(2θ)  -- secondary astigmatism
 tetrafoil3 = 0.0                 # Å^4, k^4 cos(4θ)  -- 4-fold tetrafoil
 tetrafoil4 = 0.0                 # Å^4, k^4 sin(4θ)  -- 4-fold tetrafoil
 
-# --- Anisotropic magnification (identity = no correction) ---
+# Anisotropic magnification (identity = no correction)
 anisomag_m00 = 1.0
 anisomag_m01 = 0.0
 anisomag_m10 = 0.0
 anisomag_m11 = 1.0
-
-# --- Reproducibility ---
-# seed = 20260731                # RNG seed for pose/CTF/dose/ice/crowding/noise sampling;
-                                 # auto-generated and logged if unset. Per-particle draws are
-                                 # derived from (seed, particle index), so any batchsize and
-                                 # any number of devices reproduce the same stack.

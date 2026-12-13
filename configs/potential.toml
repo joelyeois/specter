@@ -14,7 +14,7 @@ assembly = true        # the biological assembly rather than the deposited chain
 
 [grid]
 voxel_size = 1.0       # A/voxel
-# box = 256            # voxels per side. Unset takes the smallest even box that
+# n_pixels = 256       # voxels per side. Unset takes the smallest even box that
                        # holds the structure in any orientation about its centre;
                        # a smaller one clips the model, with a warning.
 

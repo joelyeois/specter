@@ -163,8 +163,8 @@ reconstruction, and job management — lives in the docs:
 
 Simulation is driven by the `specter` command (`specter simulate particles`,
 `micrograph`, `tiltseries`, `specter build tomogram`, `specter build ice`),
-and reconstruction by `specter reconstruct particle`, also spelled
-`specter ghostbuster particle`. `specter match particles` derives a
+and reconstruction by `specter reconstruct particles`, also spelled
+`specter ghostbuster particles`. `specter match particles` derives a
 simulation config from a real particle set, and `specter convert cs2star`
 converts CryoSPARC particle metadata to RELION. The
 [tutorials](https://joelyeois.github.io/specter/tutorials/) give copy-and-paste
@@ -181,7 +181,7 @@ Python examples, from short recipes to full workflows.
 | `specter build tomogram` | Composite a specimen volume from membranes, filaments, microtubules, beads, and packed protein species. |
 | `specter simulate tiltseries` | A cryo-ET tilt series through a tomogram specimen volume, with dose accumulation across tilts. |
 | `specter build ice` | A replacement `IceBank` library at a pixel size the bundled cache doesn't cover. |
-| `specter reconstruct particle` (alias: `specter ghostbuster particle`) | Reconstruct a 3D map from a particle stack. Pose, translation, and defocus refinement are off by default and not yet validated. |
+| `specter reconstruct particles` (alias: `specter ghostbuster particles`) | Reconstruct a 3D map from a particle stack. Pose, translation, and defocus refinement are off by default and not yet validated. |
 | `specter match particles` | Derive a `matched.toml` for `specter simulate particles` from a real particle set, with a report of how close the match is. |
 | `specter align symmetry/volumes` | Align a map to the axes of its point-group symmetry, or to another map, by one rotation and one shift. |
 | `specter convert cs2star` | Convert a CryoSPARC particle `.cs` file to a RELION `.star` file, pointing at the same image stacks. |

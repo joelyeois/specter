@@ -53,7 +53,7 @@ specter align symmetry [OPTIONS] VOLUME OUTPUT
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--sym` | `TEXT` | `Sentinel.UNSET` | Point group of the map: Cn, Dn, T, O or I. |
+| `--sym` | `TEXT` | _required_ | Point group of the map: Cn, Dn, T, O or I. |
 | `--device` | `TEXT` | `cuda` | Device the search runs on. Falls back to the CPU when CUDA is requested and absent. |
 | `--overwrite`, `-f` | flag | `False` | Overwrite the output file if it already exists. |
 

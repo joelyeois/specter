@@ -2,7 +2,7 @@
 
 # `specter reconstruct` { #specter-reconstruct }
 
-Reconstruct 3D volumes from experimental images
+Reconstruct 3D volumes from experimental images.
 
 ```text
 specter reconstruct [OPTIONS] COMMAND [ARGS]...
@@ -10,36 +10,42 @@ specter reconstruct [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`particle`](#specter-reconstruct-particle) | Reconstruct a 3D volume from an experimental single-particle stack, by fitting the same physics-based forward model `specter simulate particles` generates with. |
-| [`tomogram`](#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. |
+| [`particles`](#specter-reconstruct-particles) | Reconstruct a 3D volume from a single-particle stack. |
+| [`tomogram`](#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series. |
 
-## `specter reconstruct particle` { #specter-reconstruct-particle }
+## `specter reconstruct particles` { #specter-reconstruct-particles }
 
-Reconstruct a 3D volume from an experimental single-particle stack, by fitting the same physics-based forward model `specter simulate particles` generates with. Takes a CryoSPARC .cs file for the poses and CTF parameters plus the .mrc/.mrcs stack it indexes, and writes the reconstructed volume, per-epoch volumes and FSC curves into a run directory. Start with --test_run, which fits one epoch on binned images and exercises every path and parameter for a fraction of the cost. Pose, translation and defocus refinement (--lr_R/--lr_T/--lr_D) are validated against ground truth with the map held fixed, not alongside map refinement. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+Reconstruct a 3D volume from a single-particle stack.
+
+Fits the physics-based forward model that `specter simulate particles` generates with. Takes a CryoSPARC .cs file for the poses and CTF parameters (--cs_path) plus the .mrc/.mrcs stack it indexes (--images_path), and writes the reconstructed volume, per-epoch volumes and FSC curves into a numbered run directory.
+
+Start with --test_run, which fits one epoch on binned images and exercises every path and parameter for a fraction of the cost. Pose, translation and defocus refinement (--lr_R, --lr_T, --lr_D) are validated against ground truth with the map held fixed, not alongside map refinement.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
-specter reconstruct particle [OPTIONS]
+specter reconstruct particles [OPTIONS]
 ```
 
-**Config**{ #specter-reconstruct-particle-config }
+**Config**{ #specter-reconstruct-particles-config }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
 
-**Data**{ #specter-reconstruct-particle-data }
+**Data**{ #specter-reconstruct-particles-data }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--cs_file` | `TEXT` | _none_ | CryoSPARC .cs file holding the particle poses, CTF parameters and per-particle scale. |
-| `--mrc_file` | `TEXT` | _none_ | Particle stack (.mrc/.mrcs) in the .cs file's row order: row i of the .cs is slice i of the stack. Refused when the .cs file's own blob/idx says otherwise. |
-| `--address_by_blob_idx` | `True` \| `False` | `False` | Read mrc_file at the .cs file's blob/idx instead of by row, for a stack that is not in row order (a CryoSPARC restack). Otherwise such a stack is refused rather than read wrong. |
-| `--dose_per_angstrom` | `FLOAT` | _none_ | Total fluence per image in e-/Angstrom^2. Sets the Poisson statistics the loss is weighted by, so it must be the dataset's real value. |
-| `--image_units` | `normalized` \| `counts` | `normalized` | What mrc_file's values are: 'normalized' (a CryoSPARC/RELION stack, mapped back to counts from dose_per_angstrom) or 'counts' (electrons per pixel, used as is). |
+| `--cs_path` | `TEXT` | _required_ | CryoSPARC .cs file holding the particle poses, CTF parameters and per-particle scale. |
+| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the .cs file's row order: row i of the .cs is slice i of the stack. Refused when the .cs file's own blob/idx says otherwise. |
+| `--address_by_blob_idx` | `True` \| `False` | `False` | Read images_path at the .cs file's blob/idx instead of by row, for a stack that is not in row order (a CryoSPARC restack). Otherwise such a stack is refused rather than read wrong. |
+| `--dose` | `FLOAT` | _required_ | Total fluence per image in e-/Angstrom^2. Sets the Poisson statistics the loss is weighted by, so it must be the dataset's real value. |
+| `--image_units` | `normalized` \| `counts` | `normalized` | What images_path's values are: 'normalized' (a CryoSPARC/RELION stack, mapped back to counts from dose) or 'counts' (electrons per pixel, used as is). |
 | `--halfset` | `A` \| `B` \| `all` \| `gold` | `gold` | Which gold-standard half-set to reconstruct. gold (the default) reconstructs A and B and computes the halfmap FSC between them; A or B alone reconstructs just that half, e.g. for a quick test; all uses every particle in one single-volume run, ignoring the split. |
 | `--n_particles` | `INTEGER` | _none_ | Reconstruct only the first N particles instead of the whole stack. |
 
-**Optimisation**{ #specter-reconstruct-particle-optimisation }
+**Optimisation**{ #specter-reconstruct-particles-optimisation }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -54,7 +60,7 @@ specter reconstruct particle [OPTIONS]
 | `--init_volume` | `TEXT` | _none_ | Starting volume (.mrc) instead of zeros, on the reconstruction's grid or an integer multiple of it (block-averaged down, as --test_run needs). Both gold-standard halves start from it, so low-pass it with --init_lowpass to keep the halves independent. |
 | `--init_lowpass` | `FLOAT` | _none_ | Low-pass --init_volume to this resolution (Angstrom) before starting. Unset uses it as it is. |
 
-**Symmetry**{ #specter-reconstruct-particle-symmetry }
+**Symmetry**{ #specter-reconstruct-particles-symmetry }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -62,14 +68,14 @@ specter reconstruct particle [OPTIONS]
 | `--symmetry_mode` | `exact` \| `real` \| `fourier` | `exact` | How the point group is averaged. exact: through the volume's own transform at rotated frequencies, with no interpolation. real/fourier: by interpolated rotation, which attenuates the map every epoch. |
 | `--symmetry_batchsize` | `INTEGER` | _none_ | Batch size used when applying symmetry operators to the volume with symmetry_mode real or fourier. Lower it if symmetry expansion runs out of memory. exact does not use it. |
 
-**Sanity check**{ #specter-reconstruct-particle-sanity-check }
+**Sanity check**{ #specter-reconstruct-particles-sanity-check }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--test_run` | `True` \| `False` | `False` | Run one epoch on binned images and stop, instead of the full fit. Exercises every path, .cs field and physics setting at a fraction of the cost -- do this before a multi-hour job. |
 | `--bin_factor` | `INTEGER` | `8` | Spatial binning factor used by --test_run. |
 
-**Compute**{ #specter-reconstruct-particle-compute }
+**Compute**{ #specter-reconstruct-particles-compute }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -78,7 +84,7 @@ specter reconstruct particle [OPTIONS]
 | `--micro_batchsize` | `INTEGER` \| `auto` | `auto` | Run each batch through the forward and backward this many particles at a time, accumulating the gradient, and step once: the same update in less device memory. 'auto' (the default) predicts the largest chunk that fits in device memory; an integer fixes it. |
 | `--num_workers` | `INTEGER` | `0` | Dataloader worker processes; 0 avoids multiprocessing for resident images. |
 
-**Output & job tracking**{ #specter-reconstruct-particle-output-job-tracking }
+**Output & job tracking**{ #specter-reconstruct-particles-output-job-tracking }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -86,7 +92,7 @@ specter reconstruct particle [OPTIONS]
 | `--project` | `TEXT` | _none_ | Name for a group of jobs, e.g. one structure's worth of runs. Optional: omitting it doesn't mean untracked -- every run is numbered and gets a job.json regardless -- it just drops the project-name segment, using output_dir's implicit default project instead of a named one. Pass this to split one output_dir into several, e.g. one shared scratch directory used across structures. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. This is how two halfset runs share one job. Mandatory with a multi-GPU device string unless halfset is 'gold' -- auto-numbering needs one process to decide, but multi-GPU dispatch re-runs this pipeline once per rank. |
 
-**Reference maps**{ #specter-reconstruct-particle-reference-maps }
+**Reference maps**{ #specter-reconstruct-particles-reference-maps }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -94,7 +100,7 @@ specter reconstruct particle [OPTIONS]
 | `--fsc_mask` | `TEXT` | _none_ | Mask volume (.mrc) applied before the FSC is computed. |
 | `--cryosparc_ref` | `TEXT` | _none_ | CryoSPARC's own reconstruction (.mrc), plotted alongside --fsc_ref for comparison. Only used when --fsc_ref is given too. Accepts a comma-separated '&lt;A&gt;,&lt;B&gt;' pair to compare each halfset against CryoSPARC's matching half-map, which is what --halfset gold wants; a single path is used for whichever halfset runs. |
 
-**Refinement**{ #specter-reconstruct-particle-refinement }
+**Refinement**{ #specter-reconstruct-particles-refinement }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -103,7 +109,7 @@ specter reconstruct particle [OPTIONS]
 | `--lr_D` | `FLOAT` | _none_ | Learning rate for the defocus offset every particle shares. Validated as --lr_R is. |
 | `--defocus_offset` | `FLOAT` | `0.0` | Constant offset in Angstrom added to every particle's dfu/dfv. The starting point when --lr_D refinement is enabled. |
 
-**Advanced**{ #specter-reconstruct-particle-advanced }
+**Advanced**{ #specter-reconstruct-particles-advanced }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -111,12 +117,18 @@ specter reconstruct particle [OPTIONS]
 | `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Sign of the Ewald-sphere curvature. The correct sign follows from the instrument's image geometry, not from a software convention, so try both on a new dataset: the wrong one costs resolution wherever the curvature matters. |
 | `--alpha` | `FLOAT` | _none_ | Amplitude contrast ratio for the forward model, overriding the .cs file's ctf/amp_contrast. Unset uses the .cs file's value. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2 damping high-resolution signal in the forward model. |
-| `--klim` | `FLOAT` | _none_ | Hard frequency cutoff (1/Angstrom) applied to the simulated images. |
+| `--klim` | `FLOAT` | _none_ | Bandlimit applied to the simulated images, as a fraction of Nyquist in (0, 1]. Unset keeps the full band. |
 | `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice and kinematic; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
 
 ## `specter reconstruct tomogram` { #specter-reconstruct-tomogram }
 
-Reconstruct a tomogram from an AreTomo3-aligned tilt series, by fitting the same physics-based forward model `specter simulate tiltseries` generates with. Takes the tilt series, its .aln alignment and its per-tilt CTF file; the poses and defocus are held fixed. Writes the part of the volume under the images, with the tilt axis turned onto x, into a numbered run directory. Choose the prior's weight per dataset; start with --test_run. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+Reconstruct a tomogram from an AreTomo3-aligned tilt series.
+
+Fits the physics-based forward model that `specter simulate tiltseries` generates with. Takes the tilt series, its .aln alignment and its per-tilt CTF file; the poses and defocus are held fixed. Writes the part of the volume under the images, with the tilt axis turned onto x, into a numbered run directory.
+
+Choose the prior's weight per dataset, and start with --test_run.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter reconstruct tomogram [OPTIONS]
@@ -132,12 +144,12 @@ specter reconstruct tomogram [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--tilt_series` | `TEXT` | _none_ | Tilt series (.mrc/.st), one image per tilt, in the section order the .aln file's SEC column indexes. |
-| `--aln_file` | `TEXT` | _none_ | AreTomo3 .aln alignment of the tilt series: tilt angles, tilt-axis angle and shifts. Its RawSize line sets the pixel its shifts are in. |
-| `--ctf_file` | `TEXT` | _none_ | Per-tilt defocus in CTFFIND's column layout, as AreTomo3 writes it (*_CTF.txt), one row per section of the tilt series. Its last column, dfHand, sets the defocus hand when defocus_hand is auto. |
-| `--pixel_size` | `FLOAT` | _none_ | Pixel size of the tilt series in Angstrom. |
-| `--image_units` | `normalized` \| `counts` | `counts` | What the tilt series' values are: 'counts' (electrons per pixel, as a motion-corrected stack holds them) or 'normalized' (zero mean and unit variance per image, mapped back to counts from dose_per_angstrom). |
-| `--dose_per_angstrom` | `FLOAT` | _none_ | Electron dose per tilt in e-/Angstrom^2. Unset: each tilt's dose is read off its own mean counts, which makes the reconstructed potential relative to the specimen's mean and needs no dose calibration. Required with image_units 'normalized'. |
+| `--tilt_series_path` | `TEXT` | _required_ | Tilt series (.mrc/.st), one image per tilt, in the section order the .aln file's SEC column indexes. |
+| `--aln_path` | `TEXT` | _required_ | AreTomo3 .aln alignment of the tilt series: tilt angles, tilt-axis angle and shifts. Its RawSize line sets the pixel its shifts are in. |
+| `--ctf_path` | `TEXT` | _required_ | Per-tilt defocus in CTFFIND's column layout, as AreTomo3 writes it (*_CTF.txt), one row per section of the tilt series. Its last column, dfHand, sets the defocus hand when defocus_hand is auto. |
+| `--pixel_size` | `FLOAT` | _required_ | Pixel size of the tilt series in Angstrom. |
+| `--image_units` | `normalized` \| `counts` | `counts` | What the tilt series' values are: 'counts' (electrons per pixel, as a motion-corrected stack holds them) or 'normalized' (zero mean and unit variance per image, mapped back to counts from dose_per_tilt). |
+| `--dose_per_tilt` | `FLOAT` | _none_ | Electron dose per tilt in e-/Angstrom^2. Unset: each tilt's dose is read off its own mean counts, which makes the reconstructed potential relative to the specimen's mean and needs no dose calibration. Required with image_units 'normalized'. |
 | `--voltage` | `FLOAT` | `300.0` | Accelerating voltage in kV. |
 | `--cs` | `FLOAT` | `2.7` | Spherical aberration in mm. |
 | `--defocus_hand` | `auto` \| `negative` \| `positive` | `auto` | Which way the defocus runs with depth: auto reads it from the CTF file's dfHand column (-1 is positive); negative or positive set it. The wrong hand scores below a model with no depth at all. |
@@ -147,7 +159,7 @@ specter reconstruct tomogram [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--voxel_size` | `FLOAT` | _none_ | Voxel size of the reconstruction in Angstrom; the tilt series is Fourier-binned to it. Unset: the tilt series' own pixel size. |
-| `--thickness` | `FLOAT` | _none_ | Depth of the reconstructed slab in Angstrom: the specimen's thickness plus a margin. |
+| `--thickness` | `FLOAT` | _required_ | Depth of the reconstructed slab in Angstrom: the specimen's thickness plus a margin. |
 | `--extend` | `True` \| `False` | `True` | Reconstruct a volume wide enough to hold every ray that reaches the detector, rather than one as wide as the images with the loss masked to what it explains. The written volume is the part under the images either way. |
 
 **Prior and solver**{ #specter-reconstruct-tomogram-prior-and-solver }

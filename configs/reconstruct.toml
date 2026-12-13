@@ -1,13 +1,13 @@
-# Canonical default config for `specter reconstruct particle`.
+# Canonical default config for `specter reconstruct particles`.
 # Any field can be overridden on the command line, e.g.:
-#   specter reconstruct particle --config configs/reconstruct.toml --epochs 20
+#   specter reconstruct particles --config configs/reconstruct.toml --epochs 20
 
 # Full field docs: docs/user-guide/reconstruction.md.
 
 # Unlike the `specter simulate` commands, this one has no runnable default: the
 # paths under [data] are placeholders naming a real dataset. Point them at your
-# own .cs file and particle stack, or pass --cs_file/--mrc_file/
-# --dose_per_angstrom on the command line.
+# own .cs file and particle stack, or pass --cs_path/--images_path/
+# --dose on the command line.
 
 # The .cs file supplies poses, CTF parameters and per-particle scale; the stack
 # supplies the images, paired with it by row -- row i of the .cs is slice i of
@@ -16,12 +16,12 @@
 # The Python function `specter.io.write_row_ordered_csfile` writes a row-ordered
 # .cs (and, with stack_out, a matching stack) from any CryoSPARC set.
 [data]
-cs_file = "path/to/particles.cs"
-mrc_file = "path/to/particles.mrcs"
-# address_by_blob_idx = false   # read mrc_file at the .cs file's blob/idx instead of
+cs_path = "path/to/particles.cs"
+images_path = "path/to/particles.mrcs"
+# address_by_blob_idx = false   # read images_path at the .cs file's blob/idx instead of
                                 # by row, to point straight at a CryoSPARC restack
                                 # without exporting a row-ordered copy of it first
-dose_per_angstrom = 40.0   # the dataset's real fluence, not a nominal one: it sets the
+dose = 40.0   # the dataset's real fluence, not a nominal one: it sets the
                            # Poisson statistics the loss is weighted by
 # image_units = "normalized"   # "normalized" for a CryoSPARC/RELION stack; "counts"
                                # for one already in electrons per pixel

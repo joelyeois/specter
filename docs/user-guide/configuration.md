@@ -42,7 +42,10 @@ works the same as writing it under the "correct" one.
 Each canonical config nonetheless orders its tables to match the panels
 of the command's `--help`, ending in `[advanced]`: what a first run has
 to decide is above that table, and what has a default that is usually
-right is below it. Copies you edit are free to depart from that.
+right is below it. Where `--help` divides the advanced flags by subject
+(`Advanced: ice`, `Advanced: crowding`, and so on), `[advanced]` carries
+one comment section per panel, in the same order. Copies you edit are
+free to depart from that.
 
 Eight commands each have their own config dataclass, and all but
 `specter match particles` ship a canonical TOML:
@@ -55,7 +58,7 @@ Eight commands each have their own config dataclass, and all but
 | `specter build tomogram` | `TomogramConfig` | `configs/tomogram.toml` |
 | `specter build ice` | `IceCacheConfig` | `configs/ice.toml` |
 | `specter build potential` | `PotentialConfig` | `configs/potential.toml` |
-| `specter reconstruct particle` | `ReconstructionConfig` | `configs/reconstruct.toml` |
+| `specter reconstruct particles` | `ReconstructionConfig` | `configs/reconstruct.toml` |
 | `specter reconstruct tomogram` | `TomogramReconstructionConfig` | `configs/reconstruct_tomogram.toml` |
 | `specter match particles` | `MatchConfig` | none |
 
@@ -98,6 +101,25 @@ The effective value of any field follows a fixed order: the CLI flag if
 you typed it, else the TOML file's value if it sets that field, else the
 dataclass's own default. There is no fourth source and no field-by-field
 opt-out of this order.
+
+Flags are spelled as the fields are, with underscores; the hyphenated
+spelling of every flag (`--pdb-source`) is accepted as well. A boolean
+field takes a value (`--dose_envelope true`, `--pad_fft false`), and a
+bare `--dose_envelope` means true. A field with no default, such as
+`pdb_source`, is marked `[required]` in `--help` and must be given either
+as a flag or in the TOML file.
+
+A field that has been renamed keeps its old spelling as a deprecated
+alias, both as a TOML key and as a flag. The old spelling is accepted with
+a warning that names the current one, and it is not listed in `--help`.
+The aliases are `phaseshift` (now `phase_shift_rad`); `cs_file`,
+`mrc_file` and `dose_per_angstrom` on `specter reconstruct particles` (now
+`cs_path`, `images_path` and `dose`); `tilt_series`, `aln_file`,
+`ctf_file` and `dose_per_angstrom` on `specter reconstruct tomogram` (now
+`tilt_series_path`, `aln_path`, `ctf_path` and `dose_per_tilt`); and `box`
+on `specter build potential` (now `n_pixels`). `specter reconstruct
+particle` likewise remains a working name for `specter reconstruct
+particles`.
 
 `list[...]`-typed fields (for example a tomogram's `targets` and `filler`
 lists, written in `configs/tomogram.toml` as inline tables under

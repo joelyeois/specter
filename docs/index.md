@@ -135,7 +135,7 @@ the same workflows from Python, with figures, see the
 
 -   :material-cube-send:{ .lg .middle } **Reconstruction**
 
-    `specter reconstruct particle` fits the same forward model to a
+    `specter reconstruct particles` fits the same forward model to a
     CryoSPARC particle stack and recovers a 3D volume.
 
     [:octicons-arrow-right-24: Reconstruct a volume](user-guide/reconstruction.md)

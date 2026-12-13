@@ -496,7 +496,7 @@ def test_cli_build_ice_shards_across_devices(tmp_path: Path) -> None:
 
 
 def test_cli_build_potential_sizes_the_box_from_the_structure(tmp_path: Path) -> None:
-    """With --box unset the map holds the whole model: a box twice as large
+    """With --n_pixels unset the map holds the whole model: a box twice as large
     integrates to the same potential, which a clipped map would not."""
     result = _invoke_cli(
         "build",
@@ -526,7 +526,7 @@ def test_cli_build_potential_sizes_the_box_from_the_structure(tmp_path: Path) ->
         "2.0",
         "--scattering_factors",
         "kirkland",
-        "--box",
+        "--n_pixels",
         str(2 * box),
         "--filename",
         "roomy",
@@ -553,11 +553,11 @@ def test_build_potential_warns_when_the_box_clips_the_structure(tmp_path: Path) 
     config = PotentialConfig(
         pdb_source=str(_SMALL_FIXTURE),
         voxel_size=2.0,
-        box=16,
+        n_pixels=16,
         scattering_factors="kirkland",
         device="cpu",
         output_dir=str(tmp_path),
     )
-    with pytest.warns(UserWarning, match="Leave box unset"):
+    with pytest.warns(UserWarning, match="Leave n_pixels unset"):
         run_build_potential(config)
     assert (tmp_path / "1mbo.mrc").exists()

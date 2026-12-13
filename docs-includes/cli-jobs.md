@@ -10,13 +10,13 @@ specter jobs [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`list`](#specter-jobs-list) | List all jobs. |
-| [`show`](#specter-jobs-show) | Show full details for a job. |
-| [`diff`](#specter-jobs-diff) | Diff params of two jobs. |
+| [`list`](#specter-jobs-list) | List tracked jobs, with their status and a few parameters. |
+| [`show`](#specter-jobs-show) | Print everything recorded for one job, as JSON. |
+| [`diff`](#specter-jobs-diff) | Show the parameters that differ between two jobs. |
 
 ## `specter jobs list` { #specter-jobs-list }
 
-List all jobs.
+List tracked jobs, with their status and a few parameters.
 
 ```text
 specter jobs list [OPTIONS]
@@ -26,13 +26,13 @@ specter jobs list [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--project` | `TEXT` | _none_ | Filter by project name |
-| `--show` | `TEXT` | _none_ | Comma-separated param keys to display in the Params column, e.g. resolution_gold_standard,lr (default: first 4 scalar params, in whatever order they were logged) |
-| `--base-dir` | `TEXT` | _none_ | Override SPECTER_JOBS_DIR |
+| `--project` | `TEXT` | _none_ | List only the jobs of this project. |
+| `--show` | `TEXT` | _none_ | Comma-separated parameter keys to display in the Params column, e.g. resolution_gold_standard,lr. Unset shows the first 4 scalar parameters, in the order they were logged. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |
 
 ## `specter jobs show` { #specter-jobs-show }
 
-Show full details for a job.
+Print everything recorded for one job, as JSON.
 
 ```text
 specter jobs show [OPTIONS] JOB_ID
@@ -48,12 +48,12 @@ specter jobs show [OPTIONS] JOB_ID
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--project` | `TEXT` | _none_ | Project name (omit for a no-project job) |
-| `--base-dir` | `TEXT` | _none_ | Override SPECTER_JOBS_DIR |
+| `--project` | `TEXT` | _none_ | Project the job belongs to. Omit for a job outside any project. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |
 
 ## `specter jobs diff` { #specter-jobs-diff }
 
-Diff params of two jobs.
+Show the parameters that differ between two jobs.
 
 ```text
 specter jobs diff [OPTIONS] JOB_ID_A JOB_ID_B
@@ -70,5 +70,5 @@ specter jobs diff [OPTIONS] JOB_ID_A JOB_ID_B
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--project` | `TEXT` | _none_ | Project name (omit for a no-project job) |
-| `--base-dir` | `TEXT` | _none_ | Override SPECTER_JOBS_DIR |
+| `--project` | `TEXT` | _none_ | Project the job belongs to. Omit for a job outside any project. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |

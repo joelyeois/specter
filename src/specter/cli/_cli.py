@@ -18,6 +18,7 @@ from .simulate import build_simulate_group
 
 
 @click.group(cls=click.RichGroup, context_settings=CONTEXT_SETTINGS)
+@click.version_option(None, "--version", "-V", package_name="specter")
 def cli() -> None:
     """SPECTER command-line interface."""
 
@@ -26,7 +27,7 @@ cli.add_command(build_simulate_group())
 cli.add_command(build_build_group())
 cli.add_command(build_reconstruct_group())
 # The same group under the name the solver goes by everywhere else, so
-# `specter ghostbuster particle` and `specter reconstruct particle` are one
+# `specter ghostbuster particles` and `specter reconstruct particles` are one
 # command. See build_reconstruct_group for why it is an alias inside `specter`
 # rather than a `ghostbuster` console script of its own.
 cli.add_command(build_reconstruct_group(name="ghostbuster"))

@@ -235,7 +235,7 @@ class ParticleStackConfig:
     # becomes output_dir/[project/]particles/J00N/, numbered and with a
     # job.json recording the full parameter set, git commit and status.
     # Neither is required -- leaving both unset keeps today's exact flat
-    # behavior. Unlike `specter reconstruct particle`, which is always
+    # behavior. Unlike `specter reconstruct particles`, which is always
     # tracked, this command runs far more often and more casually (quick
     # sanity checks, notebooks, CI), so tracking stays opt-in here.
     project: str | None = project_setting("particles")
@@ -442,13 +442,13 @@ class ParticleStackConfig:
     )
     # Unset pairs the mode with scattering_model (Propagation.rotation):
     # surface for the single-scatter models on a bare template, exact for
-    # multislice, kinematic and any template with crowding, ice or damage.
+    # multislice and any template with crowding, ice or damage.
     rotate_mode: PoseMode | None = setting(
         None,
         help=(
             "How the template is turned to each particle's pose. Unset (the "
             "default) pairs it with scattering_model: surface for projection, "
-            "firstborn, rytov and ctf, exact for multislice and kinematic, and "
+            "firstborn and ctf, exact for multislice, and "
             "exact for any model once crowding, ice or damage dress the "
             "template, which the surface cannot carry. surface: sample the "
             "template's transform on the posed Ewald surface. exact: turn the "

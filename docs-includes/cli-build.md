@@ -2,7 +2,7 @@
 
 # `specter build` { #specter-build }
 
-Build specimen volumes and reusable assets
+Build specimen volumes and reusable assets.
 
 ```text
 specter build [OPTIONS] COMMAND [ARGS]...
@@ -10,13 +10,19 @@ specter build [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`tomogram`](#specter-build-tomogram) | Build a specimen tomogram from any combination of: one or more composited organic membranes (--config's TOML [[membrane]] entries, each an organelle kind), filament species scattered through it... |
-| [`ice`](#specter-build-ice) | Generate a library of amorphous-ice configurations for `IceBank` to draw from, as an alternative to the one bundled with specter. |
-| [`potential`](#specter-build-potential) | Render the electrostatic potential of one atomic model (--pdb_source, an accession code or a local .cif/.pdb) and save it as .mrc, in volts, with the voxel size in the header: the model alone, in... |
+| [`tomogram`](#specter-build-tomogram) | Build a crowded cellular specimen volume for cryo-ET. |
+| [`ice`](#specter-build-ice) | Generate a library of amorphous-ice configurations. |
+| [`potential`](#specter-build-potential) | Render the electrostatic potential of one atomic model. |
 
 ## `specter build tomogram` { #specter-build-tomogram }
 
-Build a specimen tomogram from any combination of: one or more composited organic membranes (--config's TOML [[membrane]] entries, each an organelle kind), filament species scattered through it (--actin or [[filaments]]), and densely packed protein species (--config's [targets]/[filler] tables, region-gated to cytosol/lumen when a membrane is present). Generation order is membranes, then filaments, then protein fill -- each stage avoids the previous ones' placements. Saves the volume as .mrc (usable as `specter simulate tiltseries`'s --volume_path) plus copick-style .ndjson picks and, by default, segmentation label volumes (--write_segmentation). A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+Build a crowded cellular specimen volume for cryo-ET.
+
+Combines any of: composited organic membranes (the config's [[membrane]] entries, each an organelle kind), filaments scattered through the volume (--actin or [[filaments]]), and densely packed proteins (the config's [targets] and [filler] tables, gated to cytosol or lumen when a membrane is present). Membranes are generated first, then filaments, then the protein fill, each avoiding what is already placed.
+
+Saves the volume as .mrc (the --volume_path of `specter simulate tiltseries`), copick-style .ndjson picks and, by default, segmentation label volumes (--write_segmentation).
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter build tomogram [OPTIONS]
@@ -27,7 +33,7 @@ specter build tomogram [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
-| `--n_tomograms` | `INTEGER` | `1` | Number of independent tomograms to generate. Beyond the first, each one is written into its own numbered subdirectory of --output_dir (0001/, 0002/, ...) and, if --seed/config.seed is set, gets its own incrementing seed, so runs don't collide but stay reproducible. |
+| `--n_tomograms` | `INTEGER` | `1` | Number of independent tomograms to generate. Beyond the first, each one is written into its own numbered subdirectory of --output_dir (0001/, 0002/, ...) and, if --seed is set, gets its own incrementing seed, so runs do not collide but stay reproducible. |
 
 **Specimen**{ #specter-build-tomogram-specimen }
 
@@ -47,8 +53,6 @@ specter build tomogram [OPTIONS]
 | `--filler_from_cryoetsim` | `True` \| `False` | `False` | Additive to filler: also pull filler species (location='cytosol') from the bundled CRYOETSIM_PARTICLE_TABLE (CryoETSim dataset reference, Stojanovska et al. 2025). |
 | `--filler_table_max_mw_kda` | `FLOAT` | _none_ | Only used with filler_from_pei2016/filler_from_cryoetsim: exclude species above this mass, kDa. |
 | `--filler_table_min_mw_kda` | `FLOAT` | _none_ | Only used with filler_from_pei2016/filler_from_cryoetsim: exclude species below this mass, kDa. |
-| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization for everything rendered from atoms: targets, filler, filaments, microtubules, bilayer and transmembrane proteins. A [[membrane]] table naming its own 'parameterization' overrides this for that population. The carbon film and gold beads take bulk_scattering_factors instead. |
-| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the carbon film and gold beads -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 
 **Membrane**{ #specter-build-tomogram-membrane }
 
@@ -80,6 +84,7 @@ specter build tomogram [OPTIONS]
 | `--accumulator_device` | `TEXT` | _none_ | Device for the shared canvas tensors (volume/instance_labels/membrane_labels), decoupled from 'device' above (which stays the compute device regardless). None (default): same as 'device'. 'auto': estimate the canvas' own memory footprint and fall back to 'cpu' if it would exceed half of 'device''s currently free memory. Explicit 'cpu' always keeps 'device'='cuda' for fast rendering/rotation while letting the canvas itself be sized by system RAM instead of GPU VRAM -- useful for a large field of view at fine voxel_size whose canvas alone would exceed any single GPU's VRAM. Rotation/rendering speed is unaffected either way; only each already-small rotated chunk crosses devices, never the canvas itself. |
 | `--render_workers` | `INTEGER` \| `auto` | `1` | Number of PDB species rendered concurrently within one tomogram (membrane_transmembrane_specs and targets/filler each get their own concurrent build pass). Default 1 (serial, original behaviour) -- raise for tomograms with several species, especially with n_copies&gt;1 [[membrane]] entries (all instances of one entry share one render pass). Set to 'auto' to pick min(n_species, 8) per pool automatically, the measured sweet spot from a full production-scale sweep -- see specter.specimen._parallel_render.recommend_render_workers. Round-robins across device's GPU pool when device is set to a comma-separated list of GPU indices (see device above); device choice was measured to barely matter at the recommended worker count. |
 | `--render_chunk_size` | `INTEGER` | _none_ | Instances rotated per GPU batch, per species, when rendering targets/filler. None (default) rotates all of a species' accepted instances in one batched call -- fine at small scale, but a species with hundreds of instances can then need many GB for that one call. Set e.g. 32-64 once species counts get into the hundreds. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for specimen assembly: placement, orientations and membrane shapes. Each of --n_tomograms gets its own seed derived from this one. Unset draws one and prints it, so every run differs and any run can be repeated. |
 
 **Output & job tracking**{ #specter-build-tomogram-output-job-tracking }
 
@@ -95,17 +100,24 @@ specter build tomogram [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
-| `--readd_hydrogens` | `True` \| `False` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Needs a Monomer Library on $CLIBD_MON to have any effect. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
+| `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Needs a Monomer Library on $CLIBD_MON to have any effect. |
 | `--use_deposited_bfactors` | `True` \| `False` | `False` | Damp each atom by the B-factor its structure deposits, instead of rendering the model statically. Only a PER-ATOM B adds anything an envelope cannot: a uniform one is the same exp(-B k^2/4) as --bfactor, so setting both double-counts. A deposited column is refinement output rather than a measured displacement, and cryo-EM entries often carry a constant or zero one. Requires scattering_factors='shtyrov'. |
+| `--scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `shtyrov` | Atomic scattering-factor parameterization for everything rendered from atoms: targets, filler, filaments, microtubules, bilayer and transmembrane proteins. A [[membrane]] table naming its own 'parameterization' overrides this for that population. The carbon film and gold beads take bulk_scattering_factors instead. |
+| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the carbon film and gold beads -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--packing_max_retries` | `INTEGER` | `1500` | Trial positions per instance. Sets a packing stage's attempt ceiling; pairs with the packer's own stall_patience, which cuts that budget short once a species saturates. |
 | `--packing_voxel_size` | `FLOAT` | _none_ | Run protein collision on a coarser grid than the render, an integer multiple of voxel_size. Unset = automatic, which only coarsens once the packing grid would be too large to hold; ordinary boxes are unaffected. |
 | `--bead_roughness` | `TEXT` | `0.12` | How irregular each gold fiducial's boundary is, as an RMS fraction of its radius. One number, or a [low, high] pair drawn per bead so a population mixes near-round and misshapen particles. 0.0 gives clean spheres; 0.12-0.20 reads as an irregular particle. |
-| `--seed` | `INTEGER` | _none_ | RNG seed for specimen assembly: placement, orientations and membrane shapes. Each of --n_tomograms gets its own seed derived from this one. Unset draws one and prints it, so every run differs and any run can be repeated. |
 
 ## `specter build ice` { #specter-build-ice }
 
-Generate a library of amorphous-ice configurations for `IceBank` to draw from, as an alternative to the one bundled with specter. Useful when simulations need ice at a pixel size or in a volume larger than the bundled library covers (256 A cells at 1 A/voxel), or more independent configurations. Each one is a full GradientSKIcemaker optimisation against the S(k) and ML-BOP energy of real amorphous ice, costing about 3-9 minutes on one GPU at the default cell size -- pass several GPUs to --device to shard them, and re-run the same command to resume an interrupted run. Point a simulation config's ice_cache_dir at the output directory to use the result. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional and, if given, overrides one field of it.
+Generate a library of amorphous-ice configurations.
+
+An alternative to the library bundled with specter, for simulations that need ice at another pixel size, in a volume larger than the bundled cells (256 A at 1 A/voxel), or more independent configurations. Each one is a full optimisation against the S(k) and ML-BOP energy of real amorphous ice, costing about 3-9 minutes on one GPU at the default cell size. Pass several GPUs to --device to shard them, and re-run the same command to resume an interrupted run.
+
+Point a simulation's --ice_cache_dir at the output directory to use the result.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter build ice [OPTIONS]
@@ -150,7 +162,11 @@ specter build ice [OPTIONS]
 
 ## `specter build potential` { #specter-build-potential }
 
-Render the electrostatic potential of one atomic model (--pdb_source, an accession code or a local .cif/.pdb) and save it as .mrc, in volts, with the voxel size in the header: the model alone, in vacuum, centred in a cubic box that is sized from the structure unless --box is given. Use it as a reference map, a template or an initial model. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below is optional except --pdb_source and, if given, overrides one field of it.
+Render the electrostatic potential of one atomic model.
+
+Takes an accession code or a local .cif/.pdb (--pdb_source) and saves the potential as .mrc, in volts, with the voxel size in the header: the model alone, in vacuum, centred in a cubic box that is sized from the structure unless --n_pixels is given. Use it as a reference map, a template or an initial model.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
 specter build potential [OPTIONS]
@@ -166,7 +182,7 @@ specter build potential [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_source` | `TEXT` | _none_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
+| `--pdb_source` | `TEXT` | _required_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
 | `--assembly` | `True` \| `False` | `True` | Fetch the biological assembly. |
 
 **Grid**{ #specter-build-potential-grid }
@@ -174,7 +190,7 @@ specter build potential [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--voxel_size` | `FLOAT` | `1.0` | Voxel size in Angstrom. |
-| `--box` | `INTEGER` | _none_ | Voxels along each side of the cubic box. Unset takes the smallest even box that holds the structure in any orientation about its centre, atomic tails included. A box smaller than the structure clips it, with a warning. |
+| `--n_pixels` | `INTEGER` | _none_ | Voxels along each side of the cubic box. Unset takes the smallest even box that holds the structure in any orientation about its centre, atomic tails included. A box smaller than the structure clips it, with a warning. |
 
 **Potential**{ #specter-build-potential-potential }
 
@@ -203,5 +219,5 @@ specter build potential [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
-| `--readd_hydrogens` | `True` \| `False` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
+| `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |

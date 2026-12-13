@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import types
+import warnings
 from typing import (
     Any,
     Iterable,
@@ -19,14 +20,30 @@ from typing import (
 import rich_click as click
 
 from specter.config import (
-    DEPRECATED_CONFIG_ALIASES,
     apply_overrides,
+    deprecated_aliases,
     load_config,
     validate_config,
 )
 from click.core import ParameterSource
 
-CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
+
+def _normalize_token(token: str) -> str:
+    """Spell a flag with underscores, so ``--pdb-source`` is ``--pdb_source``."""
+    return token.replace("-", "_")
+
+
+#: Shared by every `specter` command. Flags are spelled with underscores, the
+#: way the TOML keys they override are, and the hyphenated spelling of each is
+#: accepted too: click passes both the declared name and the typed one through
+#: ``token_normalize_func`` before comparing them.
+CONTEXT_SETTINGS = {
+    "help_option_names": ["-h", "--help"],
+    "token_normalize_func": _normalize_token,
+    # A blank line between the paragraphs of a command's description, which
+    # rich-click otherwise runs together.
+    "rich_help_config": click.RichHelpConfiguration(text_paragraph_linebreaks="\n\n"),
+}
 
 #: Field name -> the string ``--help`` shows in place of the real default.
 #: For a default computed from the environment, the real value is a machine
@@ -61,11 +78,81 @@ class IntOrChoice(click.ParamType):
             )
 
 
+class BoolOrChoice(click.ParamType):
+    """A boolean, or one of a few words: the CLI form of ``bool | Literal[...]``."""
+
+    def __init__(self, words: Sequence[str]) -> None:
+        self.words = list(words)
+        self.name = "|".join(["True", "False", *self.words])
+
+    def convert(
+        self, value: Any, param: click.Parameter | None, ctx: click.Context | None
+    ) -> bool | str:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.lower() in self.words:
+            return value.lower()
+        try:
+            return bool(click.BOOL.convert(value, param, ctx))
+        except click.BadParameter:
+            self.fail(
+                f"{value!r} is neither a boolean nor one of "
+                f"{', '.join(map(repr, self.words))}.",
+                param,
+                ctx,
+            )
+
+
+class ConfigOption(click.RichOption):
+    """
+    One config field's flag: unset unless typed, yet honest in ``--help``.
+
+    The option's real default stays ``None`` so that an unpassed flag never
+    overrides the config, which leaves click nothing to show for it. This
+    class supplies the two things ``--help`` then lacks.
+
+    Parameters
+    ----------
+    *args, **kwargs
+        As for ``click.RichOption``.
+    shown_default : Any, optional
+        The field's own default, displayed as ``[default: ...]``. None shows
+        nothing: the help text of such a field says what unset means.
+    needs_value : bool, optional
+        Mark the flag ``[required]``, for a field with no default. Display
+        only; whether the value is really missing is decided once the TOML
+        config has been read (`config_from_defaults`).
+    """
+
+    def __init__(
+        self,
+        *args: Any,
+        shown_default: Any = None,
+        needs_value: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, show_default=shown_default is not None, **kwargs)
+        self.shown_default = shown_default
+        self.required = needs_value
+
+    def get_default(self, ctx: click.Context, call: bool = True) -> Any:
+        """Return the field's default while help is rendered, else None."""
+        # rich-click reads the default it displays under resilient parsing;
+        # a real parse must keep seeing None.
+        if ctx.resilient_parsing and self.shown_default is not None:
+            return self.shown_default
+        return super().get_default(ctx, call=call)
+
+    def value_is_missing(self, value: Any) -> bool:
+        """Never missing at parse time: a TOML config may supply the field."""
+        return False
+
+
 def build_config_options(
     config_cls: type,
     field_help: dict[str, str] | None = None,
     field_groups: list[tuple[str, list[str]]] | None = None,
-) -> list[click.RichOption]:
+) -> list[ConfigOption]:
     """
     Build one ``--field-name`` Click option per field of a config dataclass.
 
@@ -81,9 +168,11 @@ def build_config_options(
     config_cls : type
         A dataclass whose fields become CLI options. ``Literal[...]`` fields
         become ``click.Choice``; ``int | Literal[...]`` fields take an
-        integer or one of the words (`IntOrChoice`); ``bool`` fields accept Click's flexible
-        boolean parsing (``true``/``false``/``1``/``0``/``yes``/``no``,
-        case-insensitive); ``X | None`` fields are treated as ``X``.
+        integer or one of the words (`IntOrChoice`); ``bool`` fields accept Click's
+        flexible boolean parsing (``true``/``false``/``1``/``0``/``yes``/``no``,
+        case-insensitive) and mean true when given bare; ``bool |
+        Literal[...]`` fields take a boolean or one of the words
+        (`BoolOrChoice`); ``X | None`` fields are treated as ``X``.
         ``list[...]``-typed fields are skipped entirely (config/TOML-only,
         e.g. a per-atom list sized to the structure -- no single CLI value
         can represent them).
@@ -110,22 +199,24 @@ def build_config_options(
     Each option's actual ``default`` stays ``None`` regardless of the
     dataclass's own default -- that's what makes "did the caller pass this
     flag" detectable via ``ctx.get_parameter_source``. The dataclass's real
-    default is still shown in ``--help`` via ``show_default`` (a literal
-    string override, not the value Click would actually use), so users can
-    see what a field falls back to without that value ever being applied as
-    a real CLI default. `DEFAULT_DISPLAY_OVERRIDES` replaces that string for
-    the few fields whose real default is machine-specific.
+    default is still shown in ``--help`` (`ConfigOption.shown_default`, a
+    display value Click never applies), so users can see what a field falls
+    back to. A default of None is not shown: the field's help says what
+    unset means. `DEFAULT_DISPLAY_OVERRIDES` replaces the value for the few
+    fields whose real default is machine-specific. A field with no default
+    is marked ``[required]``.
 
     Returns
     -------
-    list[click.RichOption]
+    list[ConfigOption]
         One option per dataclass field, suitable for ``click.RichCommand(params=...)``.
 
     Raises
     ------
     TypeError
         If a field's type isn't one of ``str``, ``int``, ``float``, ``bool``,
-        ``Literal[...]`` or ``int | Literal[...]`` (optionally with ``| None``).
+        ``Literal[...]``, ``int | Literal[...]`` or ``bool | Literal[...]``
+        (optionally with ``| None``).
     ValueError
         If ``field_groups`` doesn't name every field that yields an option,
         or names something that isn't one. Both are silent failures
@@ -153,6 +244,8 @@ def build_config_options(
             ]
             if ftype is int and words:
                 ftype = IntOrChoice(words)
+            elif ftype is bool and words:
+                ftype = BoolOrChoice(words)
 
         # list-typed fields (e.g. `atom_species: list[str] | None`) are sized
         # to the structure/dataset, not a single value a flag can hold --
@@ -170,19 +263,26 @@ def build_config_options(
         }
 
         if f.name in DEFAULT_DISPLAY_OVERRIDES:
-            kwargs["show_default"] = DEFAULT_DISPLAY_OVERRIDES[f.name]
+            kwargs["shown_default"] = DEFAULT_DISPLAY_OVERRIDES[f.name]
         elif f.default is not dataclasses.MISSING:
-            kwargs["show_default"] = str(f.default)
+            kwargs["shown_default"] = f.default
         elif f.default_factory is not dataclasses.MISSING:
-            kwargs["show_default"] = str(f.default_factory())
-        # else: no dataclass default at all (a required field, e.g. pdb_source)
-        # -- leave show_default unset, nothing meaningful to display.
+            kwargs["shown_default"] = f.default_factory()
+        else:
+            # No dataclass default at all: an input the run is about, such as
+            # pdb_source. It must come from this flag or from --config.
+            kwargs["needs_value"] = True
 
         if get_origin(ftype) is Literal:
             kwargs["type"] = click.Choice(list(get_args(ftype)))
-        elif ftype is bool:
-            kwargs["type"] = bool
-            kwargs["metavar"] = "True|False"
+        elif ftype is bool or isinstance(ftype, BoolOrChoice):
+            kwargs["type"] = bool if ftype is bool else ftype
+            kwargs["metavar"] = "True|False" if ftype is bool else ftype.name
+            # A bare `--flag` means true, as it does for a hand-written flag
+            # (`--overwrite`); `--flag false` still turns a default-on field
+            # off, which a pure flag could not.
+            kwargs["is_flag"] = False
+            kwargs["flag_value"] = True
         elif isinstance(ftype, IntOrChoice):
             kwargs["type"] = ftype
             # Click would upper-case the type's name, but the word is typed
@@ -200,15 +300,9 @@ def build_config_options(
         # field exactly. Without it Click derives the name from the flag by
         # lowercasing, so a mixed-case field (deltaV_V, deltaI_I) would come
         # back from `collect_overrides` as "deltav_v" and never match the
-        # field it is meant to override.
-        # A deprecated spelling (DEPRECATED_CONFIG_ALIASES) stays a working
-        # second flag for the same field.
-        aliases = [
-            f"--{old}"
-            for old, new in DEPRECATED_CONFIG_ALIASES.items()
-            if new == f.name
-        ]
-        options.append(click.RichOption([f"--{f.name}", *aliases, f.name], **kwargs))
+        # field it is meant to override. Deprecated spellings are not options
+        # of their own: `ConfigCommand` rewrites them before parsing.
+        options.append(ConfigOption([f"--{f.name}", f.name], **kwargs))
 
     if field_groups is None:
         return options
@@ -432,15 +526,66 @@ def load_cli_config(
     return load_validated_config(config_cls, config_path, overrides)
 
 
+#: The paragraph every config-driven command's help ends with, so the
+#: relation between flags, a TOML file and the defaults is stated once and in
+#: the same words everywhere.
+CONFIG_HELP_PARAGRAPH = (
+    "Every setting is a flag below and a key of the same name in a TOML file "
+    "(--config). A flag overrides the file, and a setting given in neither "
+    "takes the default shown; one marked [required] has none."
+)
+
+
+class ConfigCommand(click.RichCommand):
+    """
+    A config-driven command that still accepts its renamed flags.
+
+    Parameters
+    ----------
+    *args, **kwargs
+        As for ``click.RichCommand``.
+    aliases : dict of str to str, optional
+        Deprecated flag name -> current one, without the leading dashes
+        (`specter.config.deprecated_aliases`). An old spelling is rewritten
+        to the current flag before parsing, with a warning, so it works
+        without appearing in ``--help``.
+    """
+
+    def __init__(
+        self, *args: Any, aliases: dict[str, str] | None = None, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.renamed_flags = dict(aliases or {})
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        """Parse `args` after renaming any deprecated flag among them."""
+        return super().parse_args(ctx, [self._current_spelling(a) for a in args])
+
+    def _current_spelling(self, token: str) -> str:
+        """`token`, with a deprecated ``--flag`` replaced by its current name."""
+        if not token.startswith("--"):
+            return token
+        name, sep, value = token[2:].partition("=")
+        new = self.renamed_flags.get(_normalize_token(name))
+        if new is None:
+            return token
+        warnings.warn(
+            f"--{name} is deprecated; use --{new}.", FutureWarning, stacklevel=2
+        )
+        return f"--{new}{sep}{value}"
+
+
 def build_config_command(
     name: str,
     config_cls: type,
     field_help: dict[str, str],
     field_groups: list[tuple[str, list[str]]],
     callback: Any,
-    help: str,
+    summary: str,
+    help: str = "",
     extra_params: Sequence[click.Parameter] = (),
-) -> click.RichCommand:
+    hidden: bool = False,
+) -> ConfigCommand:
     """
     Build a config-driven command: ``--config``, then one flag per config field.
 
@@ -456,14 +601,20 @@ def build_config_command(
         Panel layout, see :func:`build_config_options`.
     callback : callable
         The command callback; receives ``config`` plus every flag by name.
-    help : str
-        The command's help text.
+    summary : str
+        One sentence saying what the command does. It is the first line of
+        ``--help`` and the whole of the command's row in its group's listing.
+    help : str, optional
+        The rest of the description, as paragraphs separated by blank lines.
+        `CONFIG_HELP_PARAGRAPH` is appended.
     extra_params : sequence of click.Parameter, optional
         Parameters that are not config fields, placed after ``--config``.
+    hidden : bool, optional
+        Leave the command out of its group's listing, for a deprecated name.
 
     Returns
     -------
-    click.RichCommand
+    ConfigCommand
     """
     config_option = click.RichOption(
         ["--config"],
@@ -480,12 +631,16 @@ def build_config_command(
             config_cls, field_help=field_help, field_groups=field_groups
         ),
     ]
-    return click.RichCommand(
+    paragraphs = [summary, *([help] if help else []), CONFIG_HELP_PARAGRAPH]
+    return ConfigCommand(
         name=name,
         params=params,
         callback=callback,
         context_settings=CONTEXT_SETTINGS,
-        help=help,
+        help="\n\n".join(paragraphs),
+        short_help=summary,
+        aliases=deprecated_aliases(config_cls),
+        hidden=hidden,
     )
 
 

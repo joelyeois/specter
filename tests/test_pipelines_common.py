@@ -62,7 +62,7 @@ def test_resolve_output_dir_unset_defaults_differ_by_tracking(
 def test_a_command_that_always_tracks_defaults_to_the_project_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`specter reconstruct particle` tracks every run, project or not.
+    """`specter reconstruct particles` tracks every run, project or not.
 
     Reading its unset `project`/`job_id` as untracked returned the
     `reconstructions/` default, under which `Job` grew its own

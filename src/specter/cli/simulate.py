@@ -23,10 +23,15 @@ from ._click_options import (
 )
 
 # (panel title, field names) -- basic-themed panels first, in the order most
-# runs actually tune them, then a single catch-all "Advanced" panel for
-# everything a user is unlikely to need to touch (mirrors the field ordering
-# in ParticleStackConfig itself -- rich-click panels render in first-seen
-# order, so that ordering is what controls panel order here too).
+# runs actually tune them, then the "Advanced: ..." panels for everything a
+# user is unlikely to need to touch, one per subject so that a flag can be
+# found by what it is about. Every command names and orders those panels the
+# same way: structure and potential, envelopes and detector, ice, crowding,
+# numerics, aberrations, diagnostics. The matching `configs/*.toml` carries
+# them as the comment sections of its `[advanced]` table, in this order.
+#
+# `seed` sits under "Compute" in every command: it decides how a run is
+# repeated, not what is simulated.
 #
 # A field means the same thing to every command that takes it, so it sits in
 # the same panel in each: "Specimen" (not "Structure & Potential") for what is
@@ -72,7 +77,7 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
         "Sampling",
         ["defocus", "shift", "n_particles", "orientation_distribution_path"],
     ),
-    ("Phase plate", _PHASE_PLATE_FIELDS),
+    ("Phase plate", ["phase_shift_rad", *_PHASE_PLATE_FIELDS]),
     (
         "Absorption",
         [
@@ -92,7 +97,7 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
         "Post-processing",
         ["normalize_particles", "save_exitwaves", "save_clean_exitwaves"],
     ),
-    ("Compute", ["device", "batchsize"]),
+    ("Compute", ["device", "batchsize", "seed"]),
     # One panel, not two: the tracking flags change what --output_dir means
     # (the leaf the files land in untracked, the root of the numbered job
     # tree tracked -- see pipelines._common.resolve_output_dir), and split
@@ -102,12 +107,23 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
         ["output_dir", "filename", "project", "job_id"],
     ),
     (
-        "Advanced",
+        "Advanced: structure and potential",
         [
             "pdb_cache_dir",
-            "readd_hydrogens",
             "monomer_library_path",
+            "readd_hydrogens",
             "use_deposited_bfactors",
+            "scattering_factors",
+            "potential_method",
+            "rcut",
+            "conv_backend",
+            "periodic",
+            "shtyrov_params_path",
+        ],
+    ),
+    (
+        "Advanced: envelopes and detector",
+        [
             "n_frames",
             "convergence_angle",
             "cc",
@@ -120,36 +136,48 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
             "bfactor",
             "coincidence_radius",
             "detector_pixel_size",
+        ],
+    ),
+    (
+        "Advanced: ice",
+        [
             "ice_model",
             "ice_cache_dir",
-            "crowd_min_distance",
-            "crowd_max_distance_z",
-            "pad_fft",
-            "oversample",
-            "slice_thickness",
-            "scattering_factors",
-            "potential_method",
-            "rcut",
-            "conv_backend",
-            "periodic",
-            "shtyrov_params_path",
-            "ews_curvature_sign",
-            "klim",
-            "rotate_mode",
             "bulk_scattering_factors",
             "ice_relax_steps",
             "ice_motion_variance",
-            "crowd_chunk_size",
+        ],
+    ),
+    (
+        "Advanced: crowding",
+        [
+            "crowd_min_distance",
+            "crowd_max_distance_z",
             "crowd_max_distance_xy",
+            "crowd_chunk_size",
             "crowd_method",
             "crowd_n_points",
             "crowd_seed",
             "crowd_move_to_cpu",
             "water_air_interface",
-            "seed",
+        ],
+    ),
+    (
+        "Advanced: numerics",
+        [
+            "ews_curvature_sign",
+            "klim",
+            "rotate_mode",
+            "pad_fft",
+            "oversample",
+            "slice_thickness",
+        ],
+    ),
+    (
+        "Advanced: aberrations",
+        [
             "astigmatism",
             "astigmatism_angle",
-            "phase_shift_rad",
             "tiltx",
             "tilty",
             "trefoil1",
@@ -214,15 +242,14 @@ _TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
         "Post-processing",
         ["normalize_tilt_series", "save_exitwaves"],
     ),
-    ("Compute", ["device"]),
+    ("Compute", ["device", "seed"]),
     (
         "Output & job tracking",
         ["output_dir", "filename", "project", "job_id"],
     ),
     (
-        "Advanced",
+        "Advanced: envelopes and detector",
         [
-            "micrograph_size",
             "convergence_angle",
             "cc",
             "energy_spread",
@@ -232,18 +259,22 @@ _TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
             "dose_envelope",
             "dose_envelope_target",
             "bfactor",
-            "klim",
             "coincidence_radius",
+        ],
+    ),
+    (
+        "Advanced: ice",
+        [
             "ice_model",
             "ice_cache_dir",
+            "bulk_scattering_factors",
             "ice_relax_steps",
             "ice_motion_variance",
-            "bulk_scattering_factors",
-            "pad_fft",
-            "oversample",
-            "interpolation",
-            "seed",
         ],
+    ),
+    (
+        "Advanced: numerics",
+        ["micrograph_size", "klim", "pad_fft", "oversample", "interpolation"],
     ),
 ]
 
@@ -254,7 +285,7 @@ _TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
 # flags appear in `--help` (see `build_config_options`), and it is the order
 # `configs/micrograph.toml`'s tables deliberately mirror.
 #
-# What a first run has to decide is above "Advanced": what to image and at
+# What a first run has to decide is above the "Advanced: ..." panels: what to image and at
 # what sampling, the microscope settings, how many, and where the output
 # goes. `ice_thickness` sits with the specimen because for a micrograph it is
 # a property of the sample being imaged, not a tuning knob -- `ice_model` is
@@ -291,21 +322,24 @@ _MICROGRAPH_GROUPS: list[tuple[str, list[str]]] = [
         ["scattering_model", "noise_model", "detector_model"],
     ),
     ("Dataset", ["n_micrographs", "normalize_micrographs"]),
-    ("Compute", ["device"]),
+    ("Compute", ["device", "seed"]),
     (
         "Output & job tracking",
         ["output_dir", "filename", "project", "job_id"],
     ),
     (
-        "Advanced",
+        "Advanced: structure and potential",
         [
-            # Structure handling
             "pdb_cache_dir",
-            "scattering_factors",
-            "readd_hydrogens",
             "monomer_library_path",
+            "readd_hydrogens",
             "use_deposited_bfactors",
-            # Envelopes
+            "scattering_factors",
+        ],
+    ),
+    (
+        "Advanced: envelopes and detector",
+        [
             "n_frames",
             "convergence_angle",
             "cc",
@@ -316,10 +350,14 @@ _MICROGRAPH_GROUPS: list[tuple[str, list[str]]] = [
             "dose_envelope",
             "dose_envelope_target",
             "bfactor",
-            "klim",
             "coincidence_radius",
-            # Ice model and thickness profile
+        ],
+    ),
+    (
+        "Advanced: ice",
+        [
             "ice_model",
+            "ice_cache_dir",
             "bulk_scattering_factors",
             "ice_profile",
             "ice_thickness_range",
@@ -328,9 +366,12 @@ _MICROGRAPH_GROUPS: list[tuple[str, list[str]]] = [
             "ice_rim_thickness",
             "ice_hole_offset",
             "ice_tilt",
-            "ice_cache_dir",
             "ice_motion_variance",
-            # Crowding
+        ],
+    ),
+    (
+        "Advanced: crowding",
+        [
             "crowd_min_distance",
             "crowd_max_distance_z",
             "crowd_chunk_size",
@@ -345,15 +386,10 @@ _MICROGRAPH_GROUPS: list[tuple[str, list[str]]] = [
             "packing_stall_patience",
             "packing_seed",
             "n_candidates",
-            # Numerics
-            "pad_fft",
-            "oversample",
-            # Diagnostics and reproducibility
-            "save_exitwaves",
-            "save_clean_exitwaves",
-            "seed",
         ],
     ),
+    ("Advanced: numerics", ["klim", "pad_fft", "oversample"]),
+    ("Advanced: diagnostics", ["save_exitwaves", "save_clean_exitwaves"]),
 ]
 
 
@@ -407,7 +443,7 @@ def build_simulate_group() -> click.RichGroup:
     """Build the `simulate` command group and its subcommands."""
     group = click.RichGroup(
         name="simulate",
-        help="Simulate cryo-EM/cryo-ET data",
+        help="Simulate cryo-EM and cryo-ET data.",
         context_settings=CONTEXT_SETTINGS,
     )
     group.add_command(
@@ -417,9 +453,9 @@ def build_simulate_group() -> click.RichGroup:
             PARTICLE_STACK_HELP,
             _PARTICLE_STACK_GROUPS,
             _particles_callback,
-            help="Simulate a cryo-EM particle stack and save it as .mrcs + .star. "
-            "A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag below "
-            "is optional and, if given, overrides one field of it.",
+            summary="Simulate a cryo-EM particle stack.",
+            help="Renders one atomic model (--pdb_source) in ice at sampled or "
+            "replayed poses and CTFs, and saves the stack as .mrcs + .star.",
         )
     )
     group.add_command(
@@ -429,11 +465,11 @@ def build_simulate_group() -> click.RichGroup:
             MICROGRAPH_HELP,
             _MICROGRAPH_GROUPS,
             _micrograph_callback,
-            help="Simulate one or more cryo-EM micrographs and save them as .mrcs + "
-            ".star. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every flag "
-            "below is optional and, if given, overrides one field of it. Each "
-            "micrograph gets an independently regenerated ice/crowding specimen; "
-            "single-device only.",
+            summary="Simulate one or more cryo-EM micrographs.",
+            help="Packs copies of one atomic model (--pdb_source) into an ice "
+            "layer and saves the micrographs as .mrcs + .star. Each micrograph "
+            "gets an independently regenerated specimen. Runs on a single "
+            "device.",
         )
     )
     group.add_command(
@@ -443,28 +479,22 @@ def build_simulate_group() -> click.RichGroup:
             TILT_SERIES_HELP,
             _TILT_SERIES_GROUPS,
             _tiltseries_callback,
-            help="Simulate a cryo-ET tilt series from a pre-built specimen volume "
-            "(--volume_path) and save it as .mrcs + .star. A TOML config "
-            "(--config) is loaded first when given, otherwise every setting takes "
-            "its built-in default -- every flag below is optional and, if given, "
-            "overrides one field of it. Pass --tomogram_config "
-            "instead of --volume_path to build the specimen volume first "
-            "(`specter build tomogram`) and image it in the same command.",
+            summary="Simulate a cryo-ET tilt series from a specimen volume.",
+            help="Images a pre-built specimen volume (--volume_path, from "
+            "`specter build tomogram`) over a tilt scheme and saves the series "
+            "as .mrcs + .star. Pass --tomogram_config instead of --volume_path "
+            "to build the specimen first and image it in the same command.",
             extra_params=[
                 click.RichOption(
                     ["--tomogram_config"],
                     type=str,
                     default=None,
-                    help="Optional TOML config for `specter build tomogram` "
-                    "(TomogramConfig). If given, that specimen volume is built "
-                    "first and its output used as this run's specimen -- chains "
-                    "`specter build tomogram` + `specter simulate tiltseries` in "
-                    "one command. Mutually exclusive with --volume_path/--config's "
-                    "volume_path. Always builds exactly one tomogram -- "
-                    "`--n_tomograms` isn't a TomogramConfig field and isn't "
-                    "settable here; for several tomograms, run `specter build "
-                    "tomogram --n_tomograms N` yourself and call `simulate "
-                    "tiltseries --volume_path ...` once per output volume instead.",
+                    help="TOML config for `specter build tomogram`. When given, "
+                    "that specimen is built first and used as this run's "
+                    "volume. Mutually exclusive with --volume_path. Always "
+                    "builds exactly one tomogram; for several, run `specter "
+                    "build tomogram --n_tomograms N` and call `specter simulate "
+                    "tiltseries --volume_path ...` once per volume.",
                     panel="Config",
                 )
             ],

@@ -20,10 +20,10 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
     (
         "Data",
         [
-            "cs_file",
-            "mrc_file",
+            "cs_path",
+            "images_path",
             "address_by_blob_idx",
-            "dose_per_angstrom",
+            "dose",
             "image_units",
             "halfset",
             "n_particles",
@@ -71,12 +71,12 @@ _RECONSTRUCT_TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
     (
         "Data",
         [
-            "tilt_series",
-            "aln_file",
-            "ctf_file",
+            "tilt_series_path",
+            "aln_path",
+            "ctf_path",
             "pixel_size",
             "image_units",
-            "dose_per_angstrom",
+            "dose_per_tilt",
             "voltage",
             "cs",
             "defocus_hand",
@@ -93,7 +93,7 @@ _RECONSTRUCT_TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
 
 
 def _particle_callback(config: str | None, **_overrides_raw: object) -> None:
-    """Handle `specter reconstruct particle`."""
+    """Handle `specter reconstruct particles`."""
     from specter.pipelines import run_reconstruction
 
     run_reconstruction(load_cli_config(ReconstructionConfig, config))
@@ -134,29 +134,35 @@ def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
     """
     group = click.RichGroup(
         name=name,
-        help="Reconstruct 3D volumes from experimental images",
+        help="Reconstruct 3D volumes from experimental images.",
         context_settings=CONTEXT_SETTINGS,
     )
-    group.add_command(
-        build_config_command(
-            "particle",
-            ReconstructionConfig,
-            RECONSTRUCTION_HELP,
-            _RECONSTRUCT_PARTICLE_GROUPS,
-            _particle_callback,
-            help="Reconstruct a 3D volume from an experimental single-particle "
-            "stack, by fitting the same physics-based forward model `specter "
-            "simulate particles` generates with. Takes a CryoSPARC .cs file for "
-            "the poses and CTF parameters plus the .mrc/.mrcs stack it indexes, "
-            "and writes the reconstructed volume, per-epoch volumes and FSC "
-            "curves into a run directory. Start with --test_run, which fits one "
-            "epoch on binned images and exercises every path and parameter for a "
-            "fraction of the cost. Pose, translation and defocus refinement "
-            "(--lr_R/--lr_T/--lr_D) are validated against ground truth with the "
-            "map held fixed, not alongside map refinement. A TOML config (--config) is loaded first when given, otherwise every setting takes its built-in default -- every "
-            "flag below is optional and, if given, overrides one field of it.",
+    # `particles`, as in `specter simulate particles` and `specter match
+    # particles`. The command was first released as `particle`, which stays
+    # as a hidden second name.
+    for command_name in ("particles", "particle"):
+        group.add_command(
+            build_config_command(
+                command_name,
+                ReconstructionConfig,
+                RECONSTRUCTION_HELP,
+                _RECONSTRUCT_PARTICLE_GROUPS,
+                _particle_callback,
+                summary="Reconstruct a 3D volume from a single-particle stack.",
+                help="Fits the physics-based forward model that `specter "
+                "simulate particles` generates with. Takes a CryoSPARC .cs file "
+                "for the poses and CTF parameters (--cs_path) plus the "
+                ".mrc/.mrcs stack it indexes (--images_path), and writes the "
+                "reconstructed volume, per-epoch volumes and FSC curves into a "
+                "numbered run directory.\n\n"
+                "Start with --test_run, which fits one epoch on binned images "
+                "and exercises every path and parameter for a fraction of the "
+                "cost. Pose, translation and defocus refinement (--lr_R, "
+                "--lr_T, --lr_D) are validated against ground truth with the "
+                "map held fixed, not alongside map refinement.",
+                hidden=command_name == "particle",
+            )
         )
-    )
     group.add_command(
         build_config_command(
             "tomogram",
@@ -164,16 +170,13 @@ def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
             TOMOGRAM_RECONSTRUCTION_HELP,
             _RECONSTRUCT_TOMOGRAM_GROUPS,
             _tomogram_callback,
-            help="Reconstruct a tomogram from an AreTomo3-aligned tilt series, by "
-            "fitting the same physics-based forward model `specter simulate "
+            summary="Reconstruct a tomogram from an AreTomo3-aligned tilt series.",
+            help="Fits the physics-based forward model that `specter simulate "
             "tiltseries` generates with. Takes the tilt series, its .aln "
-            "alignment and its per-tilt CTF file; the poses and defocus are held "
-            "fixed. Writes the part of the volume under the images, with the "
-            "tilt axis turned onto x, into a numbered run directory. Choose the "
-            "prior's weight per dataset; start with --test_run. A TOML config "
-            "(--config) is loaded first when given, otherwise every setting takes "
-            "its built-in default -- every flag below is optional and, if given, "
-            "overrides one field of it.",
+            "alignment and its per-tilt CTF file; the poses and defocus are "
+            "held fixed. Writes the part of the volume under the images, with "
+            "the tilt axis turned onto x, into a numbered run directory.\n\n"
+            "Choose the prior's weight per dataset, and start with --test_run.",
         )
     )
     return group

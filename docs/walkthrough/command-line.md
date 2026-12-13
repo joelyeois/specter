@@ -124,7 +124,7 @@ under in `configs/particle.toml`.
 | `.scatter(oversample=, pad_fft=)` | `oversample`, `pad_fft` | `[advanced]` |
 | `CTF.sample(n, defocus=, cs=)` | `defocus`, `cs` | `[sampling]`, `[microscope]` |
 | `CTF.sample(..., astigmatism=, astigmatism_angle=)` | `astigmatism`, `astigmatism_angle` | `[advanced]` |
-| `CTF.sample(..., phase_shift_rad=)` | `phase_shift_rad` (radians, as CryoSPARC) | `[advanced]` |
+| `CTF.sample(..., phase_shift_rad=)` | `phase_shift_rad` (radians, as CryoSPARC) | `[phase_plate]` |
 | `.apply_ctf(bfactor=, convergence_angle=)` | `bfactor`, `convergence_angle` | `[advanced]` |
 | `.apply_ctf(phase_plate=, phase_plate_cuton=)` | `phase_plate`, `phase_plate_cuton` | `[phase_plate]` |
 | `.apply_ctf(backend=, lpp_params=)` | `aberration_backend`, `lpp_*` | `[phase_plate]` |
@@ -132,7 +132,7 @@ under in `configs/particle.toml`.
 | `Exposure(dose=, n_frames=)` | `dose`, `n_frames` | `[microscope]`, `[advanced]` |
 | `.detect(detector=, noise=)` | `detector_model`, `noise_model` | `[models]` |
 | `.detect(coincidence_radius=)` | `coincidence_radius` | `[advanced]` |
-| `scatter(seed=)`, `detect(seed=)` | `seed` | `[advanced]` |
+| `scatter(seed=)`, `detect(seed=)` | `seed` | `[compute]` |
 
 Units match the Python verbs, `cs` and `cc` in millimetres in both, with one
 exception: the config's `phaseshift` is in radians where `CTF.sample`'s
@@ -227,7 +227,7 @@ an output folder:
 | `specter build tomogram` | A cryo-ET specimen volume with membranes, filaments, packed proteins, beads and carbon | [Build a tomogram specimen](../user-guide/build-tomogram.md) |
 | `specter build ice` | A replacement ice library at a pixel size the bundled one does not cover | [Using the ice cache](../user-guide/ice-cache.md) |
 | `specter build potential` | The potential map of one atomic model, as `.mrc` | [Render a potential map](../user-guide/potential-map.md) |
-| `specter reconstruct particle` | A gold-standard reconstruction from real images; also `specter ghostbuster particle` | [Reconstruct a volume](../user-guide/reconstruction.md) |
+| `specter reconstruct particles` | A gold-standard reconstruction from real images; also `specter ghostbuster particles` | [Reconstruct a volume](../user-guide/reconstruction.md) |
 | `specter match particles` | A config whose simulations match a real particle set | [Match an experimental dataset](../user-guide/dataset-twin.md) |
 | `specter convert cs2star` | A CryoSPARC `.cs` file as a RELION `.star` file | [specter convert](../api/cli/convert.md) |
 | `specter jobs` | List, show and compare tracked runs | [Manage jobs](../user-guide/jobs.md) |

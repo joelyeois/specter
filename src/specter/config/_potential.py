@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar, Literal
 
 from specter.options import ScatteringFactors
 
@@ -32,6 +32,9 @@ class PotentialConfig:
     vacuum and centred in the box: no solvent, no envelope and no imaging.
     """
 
+    #: The key and flag this config was first released with, still accepted.
+    DEPRECATED_ALIASES: ClassVar[dict[str, str]] = {"box": "n_pixels"}
+
     # --- Structure ---
     pdb_source: str = pdb_source_setting()
     assembly: bool = assembly_setting()
@@ -41,7 +44,7 @@ class PotentialConfig:
     # Unset sizes the box from the structure rather than defaulting to a
     # number: a box smaller than the model clips it without complaint, and
     # the clipped map is still a plausible-looking volume.
-    box: int | None = setting(
+    n_pixels: int | None = setting(
         None,
         help=(
             "Voxels along each side of the cubic box. Unset takes the "

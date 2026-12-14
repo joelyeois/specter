@@ -167,10 +167,10 @@ class TomogramConfig:
         0.5,
         help=(
             "Target packing density for filler "
-            "species, as a bare-sphere fraction of EACH REGION's own volume it's "
-            "placed in (the whole box when [[membrane]] is empty -- 'cytosol' is "
-            "then the whole box). Deliberately high by default -- RSA self-limits "
-            "at its own physical jamming ceiling rather than erroring, so filler "
+            "species, as a bare-sphere fraction of the volume of each region it "
+            "is placed in. When [[membrane]] is empty, 'cytosol' is the whole "
+            "box. The default is deliberately high: RSA self-limits at its own "
+            "physical jamming ceiling rather than erroring, so filler "
             "packs until it jams rather than needing this hand-tuned. Lower "
             "it for a sparser filler layer, or if a small region (e.g. a tight "
             "vesicle lumen) makes the implied candidate pool impractically large."
@@ -349,7 +349,7 @@ class TomogramConfig:
     bulk_scattering_factors: ScatteringFactors = setting(
         "kirkland",
         help=(
-            "Atomic scattering-factor parameterization for the carbon film and gold beads -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain."
+            "Atomic scattering-factor parameterization for the carbon film and gold beads, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain."
         ),
     )
     # Forwarded to every PDB built for this tomogram. Only takes effect for
@@ -518,8 +518,8 @@ class TomogramConfig:
         help=(
             "Write one copick-style .ndjson pick file per species "
             "alongside the volume. Filler species (declared via 'ratio', not "
-            "'n_copies') are included by default -- see TomogramProteinSpec's own "
-            "role/export_picks docstrings for how to exclude them instead."
+            "'n_copies') are included by default; TomogramProteinSpec's "
+            "role/export_picks docstrings describe how to exclude them."
         ),
     )
     annotation_version: str = setting(
@@ -540,8 +540,8 @@ class TomogramConfig:
         True,
         help=(
             "Save per-instance integer label volumes as "
-            ".mrc alongside the density volume -- the intended ground truth for "
-            "membrane geometry specifically (not a coordinate file, since a "
+            ".mrc alongside the density volume. They are the intended ground "
+            "truth for membrane geometry specifically (not a coordinate file, since a "
             "membrane surface has no single natural 'position' the way a protein "
             "does). {filename}_protein_labels.mrc is always written; "
             "{filename}_membrane_labels.mrc and {filename}_regions.mrc "
@@ -562,7 +562,7 @@ class TomogramConfig:
             "cpu | cuda | cuda:0 | 0,1,2. Drives the whole "
             "MembraneGenerator/TomogramSpecimenGenerator pipeline (shape field, "
             "bilayer profile, rasterization, transmembrane/targets/filler "
-            "PotentialBuilder rendering) -- packing itself always runs on CPU "
+            "PotentialBuilder rendering). Packing itself always runs on the CPU "
             "regardless (vesin's neighbor list is both slower and OOM-prone on "
             "GPU at realistic particle counts). A comma-separated list of GPU "
             "indices pools those GPUs for concurrent per-species rendering "
@@ -596,7 +596,7 @@ class TomogramConfig:
             "and fall back to 'cpu' if it would exceed half of 'device''s "
             "currently free memory. Explicit 'cpu' always keeps 'device'='cuda' "
             "for fast rendering/rotation while letting the canvas itself be sized "
-            "by system RAM instead of GPU VRAM -- useful for a large field of "
+            "by system RAM instead of GPU VRAM, for a large field of "
             "view at fine voxel_size whose canvas alone would exceed any single "
             "GPU's VRAM. Rotation/rendering speed is unaffected either way; only "
             "each already-small rotated chunk crosses devices, never the canvas "
@@ -619,12 +619,12 @@ class TomogramConfig:
         help=(
             "Number of PDB species rendered concurrently within "
             "one tomogram (membrane_transmembrane_specs and targets/filler each "
-            "get their own concurrent build pass). Default 1 (serial, original "
-            "behaviour) -- raise for tomograms with several species, especially "
+            "get their own concurrent build pass). Default 1 (serial). Raise it "
+            "for tomograms with several species, especially "
             "with n_copies>1 [[membrane]] entries (all instances of one entry "
             "share one render pass). Set to 'auto' to pick min(n_species, "
             "8) per pool automatically, the measured sweet spot from a full "
-            "production-scale sweep -- see "
+            "production-scale sweep; see "
             "specter.specimen._parallel_render.recommend_render_workers. Round-"
             "robins across device's GPU pool when device is set to a "
             "comma-separated list of GPU indices (see device above); device choice was "
@@ -650,7 +650,7 @@ class TomogramConfig:
         help=(
             "Instances rotated per GPU batch, per species, when "
             "rendering targets/filler. None (default) rotates all of a species' "
-            "accepted instances in one batched call -- fine at small scale, but a "
+            "accepted instances in one batched call. That suits a small run, but a "
             "species with hundreds of instances can then need many GB for that "
             "one call. Set e.g. 32-64 once species counts get into the hundreds."
         ),

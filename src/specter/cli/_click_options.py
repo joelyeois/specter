@@ -428,7 +428,7 @@ def config_from_defaults(config_cls: type, overrides: dict[str, Any]) -> Any:
         plural = "s" if len(missing) > 1 else ""
         raise click.UsageError(
             f"No --config was given, so every setting comes from its built-in "
-            f"default -- but {flags} ha{'ve' if plural else 's'} none. Pass "
+            f"default, and {flags} ha{'ve' if plural else 's'} none. Pass "
             f"{flags}, or point --config at a TOML file that sets "
             f"{'them' if plural else 'it'}. Worked example configs: "
             f"{EXAMPLE_CONFIGS_URL}"

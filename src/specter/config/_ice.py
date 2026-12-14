@@ -88,8 +88,8 @@ class IceCacheConfig:
     n_steps: int = setting(
         250,
         help=(
-            "L-BFGS step ceiling per configuration. An upper bound only "
-            "-- a run whose loss plateaus stops early."
+            "L-BFGS step ceiling per configuration. It is an upper bound: a "
+            "run whose loss plateaus stops early."
         ),
         check="positive",
     )
@@ -125,7 +125,7 @@ class IceCacheConfig:
             "cpu | cuda | cuda:0 | a bare GPU index | a comma-separated "
             "list of GPU indices (0,1,2,3). Several devices shard whole "
             "configurations across one worker process per device, so N GPUs "
-            "generate a library roughly N times faster -- name them explicitly, "
+            "generate a library roughly N times faster. Name them explicitly, "
             "e.g. 0,1,2,3."
         ),
     )

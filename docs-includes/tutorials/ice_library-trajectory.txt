@@ -1,3 +1,3 @@
 8237 water molecules in the cell
-ML-BOP energy 17.20 -> -0.428 annealed -> -0.418 eV per molecule
-S(k) loss 1.36e-02 -> 5.37e-09
+ML-BOP energy 17.20 -> -0.428 annealed -> -0.420 eV per molecule
+S(k) loss 2.33e-02 -> 9.34e-09

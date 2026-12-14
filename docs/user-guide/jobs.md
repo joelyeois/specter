@@ -254,15 +254,13 @@ the jobs of every project under `--base_dir`.
 ### Locating `--base_dir`
 
 `specter jobs` does not search for a `.specter` marker. The root of the job
-tree is given as `--base_dir`, or in the environment as `SPECTER_JOBS_DIR`,
-or from Python with `jobs.base_directory(...)`. Without one of these the
-command fails:
+tree is given as `--base_dir` or in the environment as `SPECTER_JOBS_DIR`;
+from Python, `jobs.base_directory(...)` sets it. Without either, the command
+stops with:
 
 ```text
-RuntimeError: No job output directory configured. Do one of:
-  1. jobs.base_directory('/your/data/path')  # recommended in notebooks
-  2. export SPECTER_JOBS_DIR=/your/data/path  # in your shell / PBS script
-  3. Job('type', 'project', base_dir='/your/data/path')  # per-job override
+No job directory given. Pass --base_dir with the directory a run wrote its
+jobs to (for example --base_dir particles), or set SPECTER_JOBS_DIR.
 ```
 
 The value is whatever `output_dir` resolved to for the runs to inspect (see

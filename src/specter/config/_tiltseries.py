@@ -90,7 +90,7 @@ class TiltSeriesConfig:
     voxel_size: float = setting(
         5.0,
         help=(
-            "Voxel size of the loaded volume, in Angstrom -- must "
+            "Voxel size of the loaded volume, in Angstrom. It must "
             "match whatever produced it."
         ),
         check="positive",

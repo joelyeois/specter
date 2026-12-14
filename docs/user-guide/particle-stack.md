@@ -19,7 +19,8 @@ The command fetches [6BDF](https://www.rcsb.org/structure/6BDF) from the PDB,
 caches it, and writes `particles/particles.mrcs` and
 `particles/particles.star` under the working directory: 16 images of
 256 × 256 pixels at 1 Å/pixel, each with its own orientation, defocus and
-noise.
+noise. It takes about five seconds on one NVIDIA L40 once the structure is
+cached.
 
 **Requirements.** A CUDA GPU is recommended. The default `device = "cuda"`
 falls back to the CPU, with a warning, when no GPU is available, and the run

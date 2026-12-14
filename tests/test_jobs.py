@@ -389,6 +389,22 @@ def test_cli_list_smoke(tmp_path: Path) -> None:
     assert "my-project" in result.stdout
 
 
+@pytest.mark.parametrize("base_dir", [None, "missing"], ids=["unset", "not_a_dir"])
+def test_cli_list_without_a_job_directory_is_a_usage_error(
+    tmp_path: Path, base_dir: str | None
+) -> None:
+    """A first `specter jobs list` with no job directory names the fix,
+    as a usage error rather than a traceback."""
+    args = [sys.executable, "-m", "specter.jobs._cli", "list"]
+    if base_dir is not None:
+        args += ["--base_dir", str(tmp_path / base_dir)]
+    env = {k: v for k, v in os.environ.items() if k != "SPECTER_JOBS_DIR"}
+    result = proc.run(args, capture_output=True, encoding="utf-8", env=env)
+    assert result.returncode == 2
+    assert "Traceback" not in result.stderr
+    assert "--base_dir" in result.stderr
+
+
 def test_cli_list_show_smoke(tmp_path: Path) -> None:
     """--show picks specific columns, e.g. a result field the default
     first-4 cut would otherwise miss."""

@@ -208,8 +208,8 @@ class ParticleStackConfig:
         help=(
             "Number of particles per forward pass. 'auto' (the default) "
             "takes the smaller of what fits in "
-            "the memory free on --device at run time and what is worth batching -- "
-            "past the point where one forward pass already saturates the device, a "
+            "the memory free on --device at run time and what is worth batching. "
+            "Past the point where one forward pass already saturates the device, a "
             "bigger batch costs memory without going faster. See "
             "specter.memory.recommend_batchsize."
         ),
@@ -362,7 +362,7 @@ class ParticleStackConfig:
         False,
         help=(
             "Wrap atom density across the box faces when voxelizing. "
-            "Keep false for a particle -- a protein is a finite object, so wrapping "
+            "Keep false for a particle: a protein is a finite object, so wrapping "
             "smears its edge density onto the opposite face. Requires "
             "potential_method='3d'; 'analytic' and '2d' raise."
         ),

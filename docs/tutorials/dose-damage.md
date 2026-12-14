@@ -92,8 +92,10 @@ The printed band is the 3.7 Å water ring, the strongest feature of the ice's
 structure. On the transfer function its power follows \(E^2\) exactly, down
 to 12% at 40 e⁻/Å² and 6% at 80. That is the protein's damage law applied to
 the solvent, as if the water's own structure were destroyed by the beam.
-Water is not damaged in that sense: the ring persists in the individual
-frames of a movie throughout an exposure (McMullan et al. 2015). On the
+Water is not damaged in that sense. The ring stays visible in the power
+spectra of the individual frames of a movie, and what weakens it in a summed
+image is the beam-induced motion of the water molecules (McMullan et al.
+2015). On the
 specimen, the ring keeps 92% to 95%
 of its power at every dose, the remainder being the particle's own
 contribution to that band, which is damaged.

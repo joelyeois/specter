@@ -125,8 +125,8 @@ def _tomogram_callback(
             "configs/tomogram.toml. Or with a single flag: "
             "--filler_from_pei2016 True for cytosolic crowding, --actin True "
             "for filaments. Targets, membranes, microtubules, carbon film "
-            "and gold beads are TOML-only -- [[targets]], [[membrane]], "
-            "[[microtubules]], [[carbon_film]], [[beads]]."
+            "and gold beads are set in the TOML only, as [[targets]], "
+            "[[membrane]], [[microtubules]], [[carbon_film]] and [[beads]]."
         )
 
     run_build_tomogram(cfg, n_tomograms=n_tomograms)

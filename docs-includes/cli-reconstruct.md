@@ -72,7 +72,7 @@ specter reconstruct particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--test_run` | `True` \| `False` | `False` | Run one epoch on binned images and stop, instead of the full fit. Exercises every path, .cs field and physics setting at a fraction of the cost -- do this before a multi-hour job. |
+| `--test_run` | `True` \| `False` | `False` | Run one epoch on binned images and stop, instead of the full fit. Exercises every path, .cs field and physics setting at a fraction of the cost. Run it before a multi-hour job. |
 | `--bin_factor` | `INTEGER` | `8` | Spatial binning factor used by --test_run. |
 
 **Compute**{ #specter-reconstruct-particles-compute }
@@ -88,15 +88,15 @@ specter reconstruct particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered job tree ([&lt;project&gt;/]reconstructions/J00N/), never the leaf the files land in directly. Defaults to the project root found by walking up from cwd looking for an existing .specter marker, the same way git finds the nearest .git -- so running from a subdirectory of an already-initialised project lands in the same project. |
-| `--project` | `TEXT` | _none_ | Name for a group of jobs, e.g. one structure's worth of runs. Optional: omitting it doesn't mean untracked -- every run is numbered and gets a job.json regardless -- it just drops the project-name segment, using output_dir's implicit default project instead of a named one. Pass this to split one output_dir into several, e.g. one shared scratch directory used across structures. |
+| `--output_dir` | `TEXT` | _none_ | The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered job tree ([&lt;project&gt;/]reconstructions/J00N/), never the leaf the files land in directly. Defaults to the project root found by walking up from cwd looking for an existing .specter marker, the same way git finds the nearest .git, so running from a subdirectory of an already-initialised project lands in the same project. |
+| `--project` | `TEXT` | _none_ | Name for a group of jobs, e.g. one structure's worth of runs. Optional. Every run is numbered and gets a job.json regardless; omitting it drops only the project-name segment and uses output_dir's implicit default project instead of a named one. Pass this to split one output_dir into several, e.g. one shared scratch directory used across structures. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. This is how two halfset runs share one job. |
 
 **Reference maps**{ #specter-reconstruct-particles-reference-maps }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--fsc_ref` | `TEXT` | _none_ | Reference volume (.mrc) for map-to-model FSC logging. Never optimised against -- reporting only. |
+| `--fsc_ref` | `TEXT` | _none_ | Reference volume (.mrc) for map-to-model FSC logging. It is used for reporting only and never optimised against. |
 | `--fsc_mask` | `TEXT` | _none_ | Mask volume (.mrc) applied before the FSC is computed. |
 | `--cryosparc_ref` | `TEXT` | _none_ | CryoSPARC's own reconstruction (.mrc), plotted alongside --fsc_ref for comparison. Only used when --fsc_ref is given too. Accepts a comma-separated '&lt;A&gt;,&lt;B&gt;' pair to compare each halfset against CryoSPARC's matching half-map, which is what --halfset gold wants; a single path is used for whichever halfset runs. |
 

@@ -50,9 +50,10 @@ transcript.start("setup")
 # --8<-- [start:setup]
 import torch
 
+import specter
 from specter.imaging import Poses, Structure
 
-torch.manual_seed(0)
+specter.seed(0)
 specimen = Structure.from_pdb("6bdf").render(voxel_size=1.0, box=256, device="cuda")
 # --8<-- [end:setup]
 

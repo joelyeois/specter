@@ -250,7 +250,7 @@ class ReconstructionConfig:
         help=(
             "Run one epoch on binned images and stop, instead of the "
             "full fit. Exercises every path, .cs field and physics setting at a "
-            "fraction of the cost -- do this before a multi-hour job."
+            "fraction of the cost. Run it before a multi-hour job."
         ),
     )
     bin_factor: int = setting(
@@ -318,10 +318,10 @@ class ReconstructionConfig:
         None,
         help=(
             "Name for a group of jobs, e.g. one structure's worth of "
-            "runs. Optional: omitting it doesn't mean untracked -- every run is "
-            "numbered and gets a job.json regardless -- it just drops the "
-            "project-name segment, using output_dir's implicit default project "
-            "instead of a named one. Pass this to split one output_dir into "
+            "runs. Optional. Every run is numbered and gets a job.json "
+            "regardless; omitting it drops only the project-name segment and "
+            "uses output_dir's implicit default project instead of a named one. "
+            "Pass this to split one output_dir into "
             "several, e.g. one shared scratch directory used across structures."
         ),
     )
@@ -342,7 +342,7 @@ class ReconstructionConfig:
             "job tree ([<project>/]reconstructions/J00N/), never the leaf the "
             "files land in directly. Defaults to the project root found by "
             "walking up from cwd looking for an existing .specter marker, the same "
-            "way git finds the nearest .git -- so running from a subdirectory of "
+            "way git finds the nearest .git, so running from a subdirectory of "
             "an already-initialised project lands in the same project."
         ),
     )
@@ -351,8 +351,8 @@ class ReconstructionConfig:
     fsc_ref: str | None = setting(
         None,
         help=(
-            "Reference volume (.mrc) for map-to-model FSC logging. Never "
-            "optimised against -- reporting only."
+            "Reference volume (.mrc) for map-to-model FSC logging. It is used "
+            "for reporting only and never optimised against."
         ),
         check="existing_file",
     )

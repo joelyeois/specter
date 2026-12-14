@@ -318,7 +318,8 @@ class MicrographConfig:
         help=(
             "Slope of the ice slab's mid-plane, in Angstrom of z per "
             "Angstrom laterally. Moves both surfaces together, leaving thickness "
-            "unchanged -- a tilted specimen rather than a varying one. Applies to "
+            "unchanged, so it describes a tilted specimen rather than a varying "
+            "one. Applies to "
             "every ice_profile mode."
         ),
     )  # Å of z per Å laterally, slab mid-plane slope
@@ -364,7 +365,7 @@ class MicrographConfig:
         0.1,
         help=(
             "Minimum keep-probability in the bulk, away from either ice "
-            "surface, for the water_air_interface bias -- the fraction of particles "
+            "surface, for the water_air_interface bias: the fraction of particles "
             "left floating free in solution rather than adsorbed. "
             "water_air_interface=True only."
         ),
@@ -398,8 +399,8 @@ class MicrographConfig:
     packing_max_retries: int = setting(
         1500,
         help=(
-            "Shape backend's attempts-per-instance ceiling -- "
-            "the knob that sets achieved density. packing_backend='shape' only."
+            "Shape backend's attempts-per-instance ceiling, which sets the "
+            "achieved density. packing_backend='shape' only."
         ),
     )  # shape backend only -- sets achieved density
     packing_stall_patience: int = setting(

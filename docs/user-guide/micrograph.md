@@ -20,8 +20,8 @@ pixel micrograph at 1 Å/pixel of 6BDF copies in 500 Å of ice, at a defocus
 drawn from 0.5–1.5 µm and 20 e⁻/Å².
 
 **Requirements.** A CUDA GPU is recommended; the default `device = "cuda"`
-falls back to the CPU with a warning. The 1536-pixel field above takes 20 s
-on one GPU. The default field is 4096 pixels, which propagates about seven
+falls back to the CPU with a warning. The 1536-pixel field above takes about
+10 s on one NVIDIA L40 once the structure is cached. The default field is 4096 pixels, which propagates about seven
 times as many pixels per slice and takes correspondingly more time and
 memory, so a first run is better made at a smaller `micrograph_size`. The
 default `shtyrov` scattering factors need a Monomer Library to type every

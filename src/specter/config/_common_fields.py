@@ -69,7 +69,7 @@ def project_setting(job_type: str, note: str = "") -> Any:
     """
     help_text = (
         "Optional: number and track this run through specter.jobs. Not "
-        "required for tracking -- job_id alone also triggers it. The run lands "
+        "required for tracking, since job_id alone also triggers it. The run lands "
         f"in <output_dir>/[<project>/]{job_type}/J00N/ with a job.json recording "
         "every parameter, the git commit and the run's status."
     )
@@ -404,8 +404,8 @@ def pdb_cache_dir_setting() -> Any:
         factory=default_pdb_cache_dir,
         help=(
             "Where downloaded PDB/mmCIF structures are cached. An "
-            "input cache shared by every run, not an output location -- job tracking "
-            "does not redirect it."
+            "input cache shared by every run, not an output location, so job "
+            "tracking does not redirect it."
         ),
     )
 
@@ -567,6 +567,6 @@ def bulk_scattering_factors_setting() -> Any:
     return setting(
         "kirkland",
         help=(
-            "Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain."
+            "Atomic scattering-factor parameterization for the ice, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain."
         ),
     )

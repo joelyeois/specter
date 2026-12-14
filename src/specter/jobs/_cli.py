@@ -5,7 +5,9 @@ The `specter jobs` command group: list, show and diff tracked job records.
 from __future__ import annotations
 
 import json
+import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import rich_click as click
@@ -34,6 +36,39 @@ _PROJECT_OPTION = click.option(
     default=None,
     help="Project the job belongs to. Omit for a job outside any project.",
 )
+
+
+def _open_database(base_dir: str | None) -> JobDatabase:
+    """
+    The job database under ``base_dir``, or a usage error naming the fix.
+
+    Parameters
+    ----------
+    base_dir : str or None
+        The ``--base_dir`` flag. Unset falls back to ``$SPECTER_JOBS_DIR``.
+
+    Returns
+    -------
+    JobDatabase
+        The database rooted at the resolved directory.
+
+    Raises
+    ------
+    click.UsageError
+        When neither ``--base_dir`` nor ``$SPECTER_JOBS_DIR`` names a
+        directory, or the named directory does not exist.
+    """
+    root = base_dir or os.environ.get("SPECTER_JOBS_DIR")
+    if not root:
+        raise click.UsageError(
+            "No job directory given. Pass --base_dir with the directory a run "
+            "wrote its jobs to (for example --base_dir particles), or set "
+            "SPECTER_JOBS_DIR."
+        )
+    if not Path(root).is_dir():
+        source = "--base_dir" if base_dir else "SPECTER_JOBS_DIR"
+        raise click.UsageError(f"{source} names {root}, which is not a directory.")
+    return JobDatabase(base_dir=root)
 
 
 def _short_params(
@@ -104,7 +139,7 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
     @_BASE_DIR_OPTION
     def list_cmd(project: str | None, show: str | None, base_dir: str | None) -> None:
         """List tracked jobs, with their status and a few parameters."""
-        db = JobDatabase(base_dir=base_dir)
+        db = _open_database(base_dir)
         entries = db.list(project=project or None)
         if not entries:
             console.print("[yellow]No jobs found.[/yellow]")
@@ -143,7 +178,7 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
     @_BASE_DIR_OPTION
     def show_cmd(job_id: str, project: str | None, base_dir: str | None) -> None:
         """Print everything recorded for one job, as JSON."""
-        db = JobDatabase(base_dir=base_dir)
+        db = _open_database(base_dir)
         try:
             entry = db.get(project, job_id)
         except FileNotFoundError as e:
@@ -160,7 +195,7 @@ def build_jobs_group(name: str = "jobs") -> click.RichGroup:
         job_id_a: str, job_id_b: str, project: str | None, base_dir: str | None
     ) -> None:
         """Show the parameters that differ between two jobs."""
-        db = JobDatabase(base_dir=base_dir)
+        db = _open_database(base_dir)
         try:
             diff = db.diff(project, job_id_a, job_id_b)
         except FileNotFoundError as e:

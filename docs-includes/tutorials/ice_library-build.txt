@@ -1,4 +1,4 @@
 wrote config_1000.pt: a 64 Å periodic cell
-14 L-BFGS steps in 11 s
-S(k) loss 8.59e-06
-ML-BOP energy -0.417 eV per molecule
+14 L-BFGS steps in 20 s
+S(k) loss 5.19e-06
+ML-BOP energy -0.418 eV per molecule

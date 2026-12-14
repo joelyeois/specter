@@ -95,7 +95,7 @@ Uniformly random positions have no structure: their Fourier amplitude falls
 smoothly with frequency, and overlapping molecules give an ML-BOP energy of
 17.20 eV per molecule. The anneal brings it to −0.428 eV, and the
 optimisation, which holds the energy to the target while matching \(S(k)\),
-ends at −0.418 eV. The optimised positions follow the target's water
+ends at −0.420 eV. The optimised positions follow the target's water
 ring at 0.27 Å⁻¹ (3.7 Å) and its second peak. Below 0.1 Å⁻¹ the target
 is low, the signature of a nearly incompressible liquid whose density
 fluctuates little over long distances; see
@@ -122,7 +122,7 @@ line marks 3.7 Å.
 ///
 
 The two libraries agree in the two quantities an image depends on most: the
-crops' mean potentials, 4.55 V and 4.52 V, match, and both spectra peak at the water
+crops' mean potentials, 4.54 V and 4.52 V, match, and both spectra peak at the water
 ring. Each crop is a random rotation and
 translation of a configuration, rendered with the water-molecule kernel at
 whatever voxel size the request asks for.
@@ -169,8 +169,8 @@ clashes along the seam at \(y = 0\), which every slab crosses.
 ///
 
 Unrelaxed, the clashes at the seams raise the whole canvas's energy to
-−0.089 eV per molecule, against −0.417 for the configuration itself. Fifty
-steps bring it to −0.381 and 200 to −0.399, and the seam's peak in the slab
+−0.095 eV per molecule, against −0.418 for the configuration itself. Fifty
+steps bring it to −0.382 and 200 to −0.400, and the seam's peak in the slab
 profile all but disappears. Relaxation only moves molecules near the faces,
 so it costs little next to the optimisation that built the cell; a library
 of cells larger than your boxes avoids seams altogether.

@@ -118,7 +118,7 @@ specter simulate particles [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0 \| 0,1,2,3. A comma-separated list splits the stack across the devices, one worker each; the stack is the one a single device makes. |
-| `--batchsize` | `INTEGER` \| `auto` | `auto` | Number of particles per forward pass. 'auto' (the default) takes the smaller of what fits in the memory free on --device at run time and what is worth batching -- past the point where one forward pass already saturates the device, a bigger batch costs memory without going faster. See specter.memory.recommend_batchsize. |
+| `--batchsize` | `INTEGER` \| `auto` | `auto` | Number of particles per forward pass. 'auto' (the default) takes the smaller of what fits in the memory free on --device at run time and what is worth batching. Past the point where one forward pass already saturates the device, a bigger batch costs memory without going faster. See specter.memory.recommend_batchsize. |
 | `--seed` | `INTEGER` | _none_ | RNG seed for pose, CTF, dose, ice, crowding and noise sampling. Auto-generated and logged if unset. Each particle's crowding, ice and noise are drawn from a generator seeded by (seed, particle index), so the stack is the same for any batchsize and any number of devices. |
 
 **Output & job tracking**{ #specter-simulate-particles-output-job-tracking }
@@ -127,14 +127,14 @@ specter simulate particles [OPTIONS]
 | --- | --- | --- | --- |
 | `--output_dir` | `TEXT` | _none_ | Directory to save .mrcs and .star files when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to particles/ untracked, and to the project root found by walking up from cwd for an existing .specter marker when tracked. |
 | `--filename` | `TEXT` | `particles` | Base name for output files (no extension). |
-| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]particles/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
+| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]particles/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
 **Advanced: structure and potential**{ #specter-simulate-particles-advanced-structure-and-potential }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
+| `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location, so job tracking does not redirect it. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
 | `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, 'true' always re-adds, 'false' never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--use_deposited_bfactors` | `True` \| `False` | `False` | Damp each atom by the B-factor its structure deposits, instead of rendering the model statically. Only a PER-ATOM B adds anything an envelope cannot: a uniform one is the same exp(-B k^2/4) as --bfactor, so setting both double-counts. A deposited column is refinement output rather than a measured displacement, and cryo-EM entries often carry a constant or zero one. Requires scattering_factors='shtyrov' and potential_method='analytic'. |
@@ -142,7 +142,7 @@ specter simulate particles [OPTIONS]
 | `--potential_method` | `analytic` \| `2d` \| `3d` | `analytic` | Voxelization method for the structure's own potential: 'analytic' (per-atom closed-form, no splat/FFT), '2d' (soft XY, hard Z), or '3d' (trilinear). Ice is built by its own path and is unaffected by this. |
 | `--rcut` | `FLOAT` | _none_ | Cutoff radius in Angstrom for the atomic potential kernel. Auto-detected per-structure if unset. |
 | `--conv_backend` | `fftconvolve` \| `conv3d` \| `auto` | `fftconvolve` | Convolution backend for potential building. Unused for potential_method='analytic'. |
-| `--periodic` | `True` \| `False` | `False` | Wrap atom density across the box faces when voxelizing. Keep false for a particle -- a protein is a finite object, so wrapping smears its edge density onto the opposite face. Requires potential_method='3d'; 'analytic' and '2d' raise. |
+| `--periodic` | `True` \| `False` | `False` | Wrap atom density across the box faces when voxelizing. Keep false for a particle: a protein is a finite object, so wrapping smears its edge density onto the opposite face. Requires potential_method='3d'; 'analytic' and '2d' raise. |
 | `--shtyrov_params_path` | `TEXT` | _none_ | Override the bundled Shtyrov parameter table. |
 
 **Advanced: envelopes and detector**{ #specter-simulate-particles-advanced-envelopes-and-detector }
@@ -168,7 +168,7 @@ specter simulate particles [OPTIONS]
 | --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice model: 'gd' (samples the pre-generated IceBank cache), 'random' (cheap, low-realism), or 'none'. |
 | `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
-| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
+| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_relax_steps` | `INTEGER` | `0` | Local MLBOP seam-relaxation steps, only used when ice_model='gd' tiles multiple cached blocks. |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. |
 
@@ -312,14 +312,14 @@ specter simulate micrograph [OPTIONS]
 | --- | --- | --- | --- |
 | `--output_dir` | `TEXT` | _none_ | Directory to save .mrcs and .star files when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to micrographs/ untracked, and to the project root found by walking up from cwd for an existing .specter marker when tracked. |
 | `--filename` | `TEXT` | `micrographs` | Base name for output files (no extension). |
-| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]micrographs/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
+| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]micrographs/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
 **Advanced: structure and potential**{ #specter-simulate-micrograph-advanced-structure-and-potential }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location -- job tracking does not redirect it. |
+| `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. An input cache shared by every run, not an output location, so job tracking does not redirect it. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library (https://github.com/MonomerLibrary/monomers), which completes a structure's bond topology and hydrogens so Shtyrov species resolve. Unset falls back to $CLIBD_MON. Without one, around 44% of a hydrogen-free protein falls back to per-element Peng factors. |
 | `--readd_hydrogens` | `True` \| `False` \| `auto` | `auto` | Whether to replace a structure's own hydrogens with the monomer library's ideal geometry: 'auto' (default) keeps hydrogens the file already carries and adds them only when it has none, true always re-adds, false never adds hydrogen density (they still inform atom typing). Only meaningful when a monomer library is available. |
 | `--use_deposited_bfactors` | `True` \| `False` | `False` | Damp each atom by the B-factor its structure deposits, instead of rendering the model statically. Only a PER-ATOM B adds anything an envelope cannot: a uniform one is the same exp(-B k^2/4) as --bfactor, so setting both double-counts. A deposited column is refinement output rather than a measured displacement, and cryo-EM entries often carry a constant or zero one. Requires scattering_factors='shtyrov'. |
@@ -347,14 +347,14 @@ specter simulate micrograph [OPTIONS]
 | --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice model: 'gd' (samples the pre-generated IceBank cache), 'random' (cheap, low-realism), or 'none'. |
 | `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
-| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
+| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_profile` | `flat` \| `wedge` \| `meniscus` | `flat` | Lateral ice thickness profile. 'flat' is a uniform slab (the default, identical to previous behaviour). 'wedge' ramps linearly across the field; 'meniscus' is the radial film in a foil hole, with the field placed anywhere in it via ice_hole_offset. Note that the volume is sized by the THICKEST column and multislice costs one full-plane FFT per slice regardless of what it holds, so a profile costs what its thickest column costs over the whole field. |
 | `--ice_thickness_range` | `TEXT` | _none_ | ice_profile='wedge' only: thickness in Angstrom across the field's full width, as 'min,max' (e.g. 250,900; in TOML write [250, 900]). Overrides ice_thickness. |
 | `--ice_profile_angle` | `FLOAT` | `0.0` | ice_profile='wedge' only: direction of the thickness ramp in degrees from the +x axis. |
 | `--ice_hole_radius` | `FLOAT` | `6000.0` | ice_profile='meniscus' only: foil hole radius in Angstrom (a 1.2 um hole is 6000). |
 | `--ice_rim_thickness` | `FLOAT` | `1500.0` | ice_profile='meniscus' only: ice thickness in Angstrom at the hole rim. |
 | `--ice_hole_offset` | `TEXT` | `0.0` | ice_profile='meniscus' only: position of the hole's centre in field coordinates as 'x,y' in Angstrom ([x, y] in TOML). A micrograph is a small patch of a hole, so this is what decides whether it looks flat, wedged, or strongly curved. |
-| `--ice_tilt` | `FLOAT` | `0.0` | Slope of the ice slab's mid-plane, in Angstrom of z per Angstrom laterally. Moves both surfaces together, leaving thickness unchanged -- a tilted specimen rather than a varying one. Applies to every ice_profile mode. |
+| `--ice_tilt` | `FLOAT` | `0.0` | Slope of the ice slab's mid-plane, in Angstrom of z per Angstrom laterally. Moves both surfaces together, leaving thickness unchanged, so it describes a tilted specimen rather than a varying one. Applies to every ice_profile mode. |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. |
 
 **Advanced: crowding**{ #specter-simulate-micrograph-advanced-crowding }
@@ -367,11 +367,11 @@ specter simulate micrograph [OPTIONS]
 | `--water_air_interface` | `True` \| `False` | `True` | Model a water-air interface when placing ice/crowding (bimodal density along z instead of uniform). |
 | `--sigma_frac` | `FLOAT` | `0.05` | Gaussian width as a fraction of the local ice thickness, for the water_air_interface bias. Smaller pulls adsorbed particles into a tighter shell against each surface. water_air_interface=True only. |
 | `--peak_amplitude` | `FLOAT` | `1.0` | Amplitude of the two Gaussians centered on each ice surface, for the water_air_interface bias. water_air_interface=True only. |
-| `--baseline` | `FLOAT` | `0.1` | Minimum keep-probability in the bulk, away from either ice surface, for the water_air_interface bias -- the fraction of particles left floating free in solution rather than adsorbed. water_air_interface=True only. |
+| `--baseline` | `FLOAT` | `0.1` | Minimum keep-probability in the bulk, away from either ice surface, for the water_air_interface bias: the fraction of particles left floating free in solution rather than adsorbed. water_air_interface=True only. |
 | `--packing_backend` | `poisson_disk` \| `shape` | `poisson_disk` | Crowding placement algorithm: 'poisson_disk' (default) is bounding-sphere-exclusion Poisson-disk sampling; 'shape' collides the real rotated molecular footprint against a running occupancy grid (the same packer TomogramSpecimenGenerator uses), reaching substantially higher crowding density. Both backends confine placement to a non-flat ice_profile's local slab and apply water_air_interface the same way. |
 | `--packing_gap` | `FLOAT` | `0.0` | Extra clearance baked into the shape backend's footprint mask, Angstrom. packing_backend='shape' only. |
 | `--n_orientations` | `INTEGER` | `256` | Size of the shape backend's per-instance rotation cache. packing_backend='shape' only. |
-| `--packing_max_retries` | `INTEGER` | `1500` | Shape backend's attempts-per-instance ceiling -- the knob that sets achieved density. packing_backend='shape' only. |
+| `--packing_max_retries` | `INTEGER` | `1500` | Shape backend's attempts-per-instance ceiling, which sets the achieved density. packing_backend='shape' only. |
 | `--packing_stall_patience` | `INTEGER` | `5000` | Shape backend's early-stop threshold (consecutive failed attempts before abandoning). packing_backend='shape' only. |
 | `--packing_seed` | `INTEGER` | _none_ | Shape backend's RNG seed. With --seed, mixed into each micrograph's own packing seed. packing_backend='shape' only. |
 | `--n_candidates` | `INTEGER` | _none_ | Shape backend's candidate pool size. Unset: estimated from grid and footprint volume. packing_backend='shape' only. |
@@ -415,7 +415,7 @@ specter simulate tiltseries [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--volume_path` | `TEXT` | `` | Path to a pre-built (Z, Y, X) scattering-potential volume (.mrc/.mrcs/.pt), already in scattering-potential units, such as the output of `specter build tomogram`. Required unless --tomogram_config builds the volume in the same command. |
-| `--voxel_size` | `FLOAT` | `5.0` | Voxel size of the loaded volume, in Angstrom -- must match whatever produced it. |
+| `--voxel_size` | `FLOAT` | `5.0` | Voxel size of the loaded volume, in Angstrom. It must match whatever produced it. |
 
 **Microscope**{ #specter-simulate-tiltseries-microscope }
 
@@ -511,7 +511,7 @@ specter simulate tiltseries [OPTIONS]
 | --- | --- | --- | --- |
 | `--output_dir` | `TEXT` | _none_ | Directory to save output files when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to tiltseries/ untracked, and to the project root found by walking up from cwd for an existing .specter marker when tracked. |
 | `--filename` | `TEXT` | `tilt_series` | Base name for output files (no extension). |
-| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking -- job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]tiltseries/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
+| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]tiltseries/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
 **Advanced: envelopes and detector**{ #specter-simulate-tiltseries-advanced-envelopes-and-detector }
@@ -535,7 +535,7 @@ specter simulate tiltseries [OPTIONS]
 | --- | --- | --- | --- |
 | `--ice_model` | `gd` \| `random` \| `none` | `gd` | Ice generation algorithm: 'gd' (IceBank cache), 'random' (cheap RandomIcemaker), or 'none'. |
 | `--ice_cache_dir` | `TEXT` | _none_ | Directory of cached ice configs for ice_model='gd'. Defaults to the bundled ice_data/ice_cache. |
-| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice -- everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
+| `--bulk_scattering_factors` | `kirkland` \| `lobato` \| `shtyrov` | `kirkland` | Atomic scattering-factor parameterization for the ice, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain. |
 | `--ice_relax_steps` | `INTEGER` | `0` | Local MLBOP relaxation steps used to heal ice tile seams (ice_model='gd' only). |
 | `--ice_motion_variance` | `FLOAT` | _none_ | Beam-induced displacement of the water, per axis, in A^2 per e-/A^2 (McMullan et al. 2015's sigma0^2, 0.38 for their 300 kV exposure, as measured from the 3.7 A ring). The ice fluctuation is filtered to what survives the summed exposure, frame weights included, using a decorrelation measured on relaxed ice trajectories; its mean is kept. With dose_envelope on, needs dose_envelope_target='specimen'. Unset: frozen ice. Each tilt's ice is filtered at that tilt's own dose. |
 

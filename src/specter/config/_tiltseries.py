@@ -78,8 +78,9 @@ class TiltSeriesConfig:
         "",
         help=(
             "Path to a pre-built (Z, Y, X) scattering-potential volume "
-            "(.mrc/.mrcs/.pt), already in scattering-potential units -- e.g. `specter "
-            "build tomogram`'s own output. Required."
+            "(.mrc/.mrcs/.pt), already in scattering-potential units, such as "
+            "the output of `specter build tomogram`. Required unless "
+            "--tomogram_config builds the volume in the same command."
         ),
     )
 

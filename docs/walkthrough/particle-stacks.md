@@ -1,11 +1,13 @@
 # Particle stacks
 
-A single-particle dataset is many images of copies of one molecule. Each copy
-lies in its own orientation, is imaged at its own defocus, and sits among its
-own neighbours and its own patch of ice. The previous pages built each stage
-for one image; `simulate_particles` runs the whole chain for a stack, batch by
-batch, with every per-image quantity carried by the objects already
-introduced.
+This page simulates a stack of single-particle images with
+`simulate_particles`, varies its parameters per image, and states what a seed
+reproduces. A single-particle dataset is many images of copies of one
+molecule. Each copy lies in its own orientation, is imaged at its own
+defocus, and sits among its own neighbours and its own patch of ice. The
+previous pages built each stage for one image; `simulate_particles` runs the
+whole chain for a stack, batch by batch, with every per-image quantity
+carried by the objects already introduced.
 
 ## Setup
 
@@ -20,10 +22,8 @@ al. 2015) recipe from [Specimens: crowding and ice](specimens.md):
 --8<-- "docs-includes/walkthrough/particle-stacks-setup.txt"
 ```
 
-`crowd` and `solvate` record what to build around the template; nothing is
-built yet. `plan` lists the steps `scatter` will take for each image. The box
-is 500 voxels deep because the ice is 500 Å thick, and every image draws its
-own neighbours and its own ice.
+`plan` lists the steps `scatter` will take for each image. The box is 500
+voxels deep because the ice is 500 Å thick.
 
 ## Simulating a stack
 
@@ -80,8 +80,8 @@ setting can vary across the stack. Each object can be indexed like a tensor:
 `Poses.random` and `CTF.sample` draw from PyTorch's global generator unless
 you pass them a `seed` of their own, as in `Poses.random(16, seed=0)`, which
 leaves the global generator untouched. The example calls `specter.seed(0)`
-before them instead, which fixes both. To repeat a stack exactly, seed them
-either way, or keep the objects.
+before them instead, which fixes both. To repeat a stack's poses and CTF
+terms, seed them either way, or keep the objects.
 
 ## Noiseless counterparts
 
@@ -110,7 +110,9 @@ Each particle's random draws come from its own generator, seeded by the run
 seed, the particle's index in the stack (`poses.ids`) and the stage (crowding,
 ice or detector noise). A particle therefore draws the same neighbours, ice
 and noise however the stack is batched, and a slice of the stack reproduces
-the same particles on its own:
+the same particles on its own. The seed is an argument to each call, not
+state on the specimen, so batches and worker processes need nothing shared
+to agree:
 
 ```python
 --8<-- "docs-figures/walkthrough/particle_stacks.py:reproducible"
@@ -120,13 +122,15 @@ the same particles on its own:
 --8<-- "docs-includes/walkthrough/particle-stacks-reproducible.txt"
 ```
 
-Particles 8 to 11 simulated alone, in one batch of four, are identical to the
-same particles in the full stack. Changing the batch size leaves every draw
-unchanged but changes the order of floating-point operations, so the images
-agree only to rounding, below \(10^{-4}\) of the image's standard deviation.
-A different seed draws different neighbours and ice for every particle. A
-seed fixes the specimen, not every bit of the output; with Poisson noise, a
-rounding difference occasionally moves a pixel across an integer count (see
+Particles 8 to 11 simulated alone, in one batch of four, match the
+same particles in the full stack, and in this run so do batch sizes of 1 and
+4. Changing the batch size leaves every draw unchanged but can change the
+order of floating-point operations, so across batch sizes the images are
+guaranteed to agree only to rounding. A different seed draws different neighbours and
+ice for every particle. A seed fixes every draw but not every bit of the
+output: the forward model's GPU arithmetic is not deterministic, and with
+Poisson noise a rounding difference occasionally moves a pixel across an
+integer count (see
 [Reproducibility](../concepts/conventions.md#reproducibility)).
 
 ## Normalisation

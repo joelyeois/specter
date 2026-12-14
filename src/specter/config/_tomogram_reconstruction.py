@@ -182,7 +182,7 @@ class TomogramReconstructionConfig:
         False,
         help=(
             "Run a short fit on images binned by bin_factor, to check the "
-            "inputs and geometry before the full run. Writes nothing."
+            "inputs and geometry before the full run. Writes only job.json."
         ),
     )
     bin_factor: int = setting(4, help="Binning of the test run.", check="positive")

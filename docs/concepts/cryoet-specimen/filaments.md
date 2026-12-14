@@ -177,7 +177,7 @@ identically. `flex_deg` is a tuned value in both cases, taken from
 CryoTomoSim (Purnell et al. 2023), not a persistence-length measurement.
 
 `twist_deg = 0` is correct for the protofilament preset: a single
-protofilament does not itself twist. `PROTOFILAMENT_SPEC` gives you a
+protofilament does not itself twist. `PROTOFILAMENT_SPEC` describes a
 single protofilament only. For the full tube, see
 [`MicrotubuleSpec`](microtubules.md).
 

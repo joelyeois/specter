@@ -1,6 +1,6 @@
 # Specimens: crowding and ice
 
-A particle in a real cryo-EM sample is not alone in vacuum. It sits in a film
+A particle in a cryo-EM sample sits in a film
 of vitreous ice, usually a few hundred ångströms thick, and other copies of
 the same particle lie close by. Both contribute to the image: the ice adds a
 structured background that the particle's contrast has to compete with, and
@@ -36,13 +36,17 @@ scatter will take, in order:
 
 The order is fixed by the physics rather than by the order of the calls: the
 template is rotated to the image's pose first, the neighbours are placed
-around it, and the ice fills whatever space they leave. The last step belongs
-to the next page, [Scattering](scattering.md).
+around it, and the ice fills whatever space they leave. The last step, and
+the `exact`, `oversample` and `alpha` settings the plan names, belong to the
+next page, [Scattering](scattering.md).
 
 `Specimen.materialize` takes the same arguments as `Specimen.scatter` and
 returns the volumes the beam would pass through, as a `(n, Z, Y, X)` tensor,
 without propagating anything. The rest of this page uses it to look inside
-the recipe.
+the recipe. The examples pass it a `Poses` (one orientation per image,
+introduced under [Scattering](scattering.md#orienting-the-particle)) and the
+beam `voltage`, and the last section an `Exposure` (the dose, introduced
+under [Detection](detection.md)).
 
 ## Crowding
 
@@ -163,7 +167,7 @@ from 500 Å on they are whole, and only the water above and below changes.
 
 The ice's projected potential grows in proportion to the thickness, but a
 uniform phase shift is invisible in an image. What competes with the particle
-is the ice's fluctuation about that mean, which grows from 179 to 411 V·Å
+is the ice's fluctuation about that mean, which grows from 178 to 406 V·Å
 between the box depth and 2000 Å while the particle's own projection stays the
 same. `thickness` is therefore a contrast setting: it changes the imaging
 conditions without changing the specimen. Later pages show what thick ice
@@ -223,7 +227,7 @@ building a library for finer sampling.
 Every random draw a specimen makes (the neighbours' positions and
 orientations, the ice crop) comes from a seed derived from the run's `seed`,
 the image's id in its stack (`poses.ids`) and the stage. The same seed
-therefore reproduces a stack exactly, and an image draws the same specimen
+therefore repeats every draw, and an image draws the same specimen
 whether it is built alone or as part of the stack:
 
 ```python
@@ -235,13 +239,10 @@ whether it is built alone or as part of the stack:
 ```
 
 Slicing `poses` keeps each image's id, which is why `poses[2:3]` draws what
-image 2 drew in the full stack. The seed is an argument to each call, not
-state on the specimen, so batches and worker processes need nothing shared to
-agree. Without a `seed`, the draws come from the global random number
-generator and depend on how the images were batched. `specter.seed(0)` in the
-setup fixes that generator, and with it the poses `Poses.random` draws;
-`Poses.random(n, seed=...)` fixes the poses alone. See
-[Reproducibility](../concepts/conventions.md#reproducibility).
+image 2 drew in the full stack. Without a `seed`, the draws come from the
+global random number generator and depend on how the images were batched.
+[Particle stacks](particle-stacks.md#reproducibility) states what a seed
+guarantees for a whole stack.
 
 ## Radiation damage
 

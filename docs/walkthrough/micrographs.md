@@ -1,7 +1,9 @@
 # Micrographs
 
-A particle stack images each particle in its own box, and draws that box's
-neighbours and ice afresh for every image. A micrograph is a different kind of
+This page builds a field of particles in one slab of ice, images it as a
+single exposure, and varies the ice thickness across the field. A particle
+stack images each particle in its own box, and draws that box's neighbours
+and ice afresh for every image. A micrograph is a different kind of
 specimen: one wide field of particles frozen in one slab of ice, recorded in
 one exposure. SPECTER splits it into a recipe and a realisation. A `Field`
 records what fills the field of view, `Field.draw` assembles one `Sample`
@@ -27,9 +29,8 @@ space between them with amorphous ice:
 ```
 
 A micrograph's volume is assembled in host memory, which is why the template
-is moved to the CPU first: at 4096 px a 500 Å slab is 33.5 GB. Each copy is
-rotated on the device and stamped into the host canvas, and the ice is built
-and blended a slab at a time, so the device holds only a few slabs at once.
+is moved to the CPU first; the device holds only a few slabs of it at a time
+(see [Generate a micrograph](../user-guide/micrograph.md)).
 `molecular_mass` sets how much ice each copy displaces
 ([Solvent displacement](../concepts/ice.md#solvent-displacement)). Spacing the
 copies by the template's largest diameter packs them as closely as their
@@ -87,10 +88,7 @@ samples it down to the 1536 px image
 ([Grid aliasing](../concepts/scattering/multislice.md#grid-aliasing-oversample-and-klim)).
 The defocus a `CTF` carries is that of the specimen's midplane, the value a
 CTF fit reports and CryoSPARC (Punjani et al. 2017) and RELION (Scheres 2012)
-record; the `ExitWave` records how
-far its exit face lies from that plane and `apply_ctf` accounts for the
-difference
-([The defocus reference plane](../concepts/conventions.md#the-defocus-reference-plane)).
+record ([The defocus reference plane](ctf.md#the-defocus-reference-plane)).
 
 ![The detected micrograph at full field, low-passed to 15 Å, and a zoomed region.](../assets/images/walkthrough/micrographs-image.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
@@ -109,7 +107,7 @@ its mean, beside that of the noiseless intensity. The two differ by a flat
 floor of 0.025 at every frequency.
 ///
 
-Three features are visible. The Thon rings are the oscillation of the
+The Thon rings are the oscillation of the
 transfer function, dark where it passes through zero (see
 [Contrast transfer function](ctf.md)). The broad maximum near
 0.26 Å⁻¹ is the structure of the amorphous ice, which scatters most strongly

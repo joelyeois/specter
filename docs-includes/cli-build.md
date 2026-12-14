@@ -33,7 +33,7 @@ specter build tomogram [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
-| `--n_tomograms` | `INTEGER` | `1` | Number of independent tomograms to generate. Beyond the first, each one is written into its own numbered subdirectory of --output_dir (0001/, 0002/, ...) and, if --seed is set, gets its own incrementing seed, so runs do not collide but stay reproducible. |
+| `--n_tomograms` | `INTEGER` | `1` | Number of independent tomograms to generate. With more than one, each is written into its own numbered subdirectory of --output_dir (0001/, 0002/, ...), the first included, with its own seed derived from --seed and its index. |
 
 **Specimen**{ #specter-build-tomogram-specimen }
 
@@ -113,7 +113,7 @@ specter build tomogram [OPTIONS]
 
 Generate a library of amorphous-ice configurations.
 
-An alternative to the library bundled with specter, for simulations that need ice at another pixel size, in a volume larger than the bundled cells (256 A at 1 A/voxel), or more independent configurations. Each one is a full optimisation against the S(k) and ML-BOP energy of real amorphous ice, costing about 3-9 minutes on one GPU at the default cell size. Pass several GPUs to --device to shard them, and re-run the same command to resume an interrupted run.
+An alternative to the library bundled with specter, for simulations that need ice at another pixel size, in a volume larger than the bundled cells (256 A at 1 A/voxel), or more independent configurations. Each one is a full optimisation against the S(k) and ML-BOP energy of real amorphous ice, costing about 2.5 minutes on one GPU at the default cell size. Pass several GPUs to --device to shard them, and re-run the same command to resume an interrupted run.
 
 Point a simulation's --ice_cache_dir at the output directory to use the result.
 

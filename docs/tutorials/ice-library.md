@@ -121,8 +121,8 @@ A central slice of a 64 Å crop from the new library and from the bundled one
 line marks 3.7 Å.
 ///
 
-The two libraries agree where it matters for imaging: the crops' mean
-potentials, 4.55 V and 4.52 V, match, and both spectra peak at the water
+The two libraries agree in the two quantities an image depends on most: the
+crops' mean potentials, 4.55 V and 4.52 V, match, and both spectra peak at the water
 ring. Each crop is a random rotation and
 translation of a configuration, rendered with the water-molecule kernel at
 whatever voxel size the request asks for.

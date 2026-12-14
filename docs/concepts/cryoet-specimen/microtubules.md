@@ -16,8 +16,8 @@ rigid copies of a single tubulin dimer, the same machinery
 [filaments](filaments.md) use, so a microtubule costs one
 `PotentialBuilder` render plus one rotation per dimer.
 
-`PROTOFILAMENT_SPEC` is different: it gives you a **single**
-protofilament, one strand, no tube, no lumen, no seam. It stacks the same
+`PROTOFILAMENT_SPEC` describes a single protofilament, without a tube,
+a lumen or a seam. It stacks the same
 dimer template described [below](#the-dimer-template) along a
 [filament](filaments.md) path, so a straight free protofilament is one
 protofilament of this lattice.
@@ -62,14 +62,14 @@ misplaces the neighbouring protofilaments by up to 19 Å.
 The 13-protofilament cross-section, and the unrolled lattice showing the stagger and the seam.
 ///
 
-### The seam is not a special case
+### The seam
 
 Walking once around the tube accumulates \(N s = n_\mathrm{start} r\)
-of axial offset: three monomers, i.e. **1.5 dimers**. Since the
+of axial offset: three monomers, or 1.5 dimers. Since the
 repeating unit is the dimer, following 13 lateral bonds back around to
 protofilament 0 lands half a dimer away from where protofilament 0
 starts. That half-dimer is one monomer, so an α ends up
-against a β: the A-lattice **seam**, with the other twelve junctions
+against a β: the A-lattice seam, with the other twelve junctions
 B-lattice (Mandelkow et al. 1986).
 
 The code carries no special case for it. Because the stagger derives
@@ -113,7 +113,7 @@ compacts the lattice, shortening the dimer repeat from about 83 Å to 81 Å
 the GMPCPP lattice of 3JAL to the GDP spacing. A microtubule in a cell is a
 GDP lattice, so `MONOMER_RISE` is 41.0 Å and `DIMER_REPEAT` 82.0 Å.
 
-The stagger isn't a fixed property of the lateral bond: a lattice with a
+The stagger is not a fixed property of the lateral bond: a lattice with a
 different protofilament number accommodates it by sliding the lateral
 bond, which keeps the protofilaments close to parallel with the tube axis
 at every \(N\).
@@ -121,11 +121,11 @@ at every \(N\).
 !!! warning "No supertwist"
     Non-13-protofilament microtubules do supertwist slightly
     (Chrétien & Wade 1991), and SPECTER does not model it. The residual implied by deposited
-    helical parameters is ~0.1°, and those parameters aren't precise
-    enough to pin it down: two 14-protofilament entries report 25.7°
-    vs 25.75° per subunit, which alone moves the implied skew by
-    ~0.15°. Modelling it properly needs direct moiré-period
-    measurements as a source, not PDB metadata.
+    helical parameters is about 0.1°, and those parameters are not
+    precise enough to determine it: two 14-protofilament entries report
+    25.7° and 25.75° per subunit, a difference that alone moves the
+    implied skew by about 0.15°. Modelling it requires direct
+    moiré-period measurements.
 
 ## The dimer template
 
@@ -191,8 +191,8 @@ The default random walk at the in-cell persistence length versus a buckled arc, 
 
 A microtubule's axis follows the same persistent random walk filaments
 use, carried by [parallel-transport frames](#framing) (Bishop 1975) so the
-protofilaments don't shear apart around a bend. Its flex angle is
-**derived**, not tuned: matching the walk's
+protofilaments do not shear apart around a bend. Its flex angle is
+derived: matching the walk's
 \(\langle\theta^2\rangle = f^2/3\) to a worm-like chain's
 \(2\Delta s / L_p\) gives
 
@@ -226,8 +226,9 @@ extent: over 600 nm the walk's tangent turns about as far as that of the
 varying curvature in three dimensions. Raising the flex angle instead
 produces a kinked tube, a different object.
 
-Bending doesn't strain the lattice: no stretched outer wall, no
-compressed inner wall, no protofilament-number transition. At a 10 µm
+Bending does not strain the lattice: the outer wall is not stretched,
+the inner wall is not compressed, and the protofilament number does not
+change. At a 10 µm
 radius of curvature the real wall strain is
 \(r/R_\mathrm{curv} = 0.125\%\), far below what a voxel grid resolves.
 
@@ -246,27 +247,27 @@ filaments use the same frames, with their helical twist added on top
 ## Placement
 
 SPECTER centres every microtubule on a uniformly random point and, by
-default, spans the volume's diagonal, so it crosses the field the way
-real ones do instead of trailing off from an interior point.
+default, spans the volume's diagonal, so it crosses the whole field of
+view.
 
 `confine_to_slab` (default on) rejects initial directions that would
 leave the volume's thinnest dimension before the tube reaches full
-length. You can't steeply tilt a micrometre-long, 25 nm-wide tube
-inside 100–300 nm of ice; rejecting on the actual box keeps that a
-consequence of the specimen rather than a tilt-angle parameter.
+length. A micrometre-long tube 25 nm wide cannot lie steeply inclined
+within 100–300 nm of ice, and rejecting against the box enforces that
+without a separate tilt-angle parameter.
 
-Otherwise placement inherits filaments' limitations: microtubules
-aren't region-gated, and don't avoid one another, the membrane shell,
-or the carbon film (SPECTER drops dimers landing in carbon afterwards,
-leaving a gap). Everything placed after them *does* avoid them, though:
-beads and the whole protein-fill stage read placed microtubule voxels
-as obstacles.
+Otherwise placement has the limitations of filament placement:
+microtubules are not region-gated and do not avoid one another, the
+membrane shell or the carbon film (dimers that fall in carbon are dropped
+afterwards, which leaves a gap). The stages placed after them avoid them:
+beads and protein fill treat placed microtubule voxels as obstacles, and
+the interior of each tube is sealed along its whole length, so nothing is
+packed into the lumen.
 
 ### Ground truth
 
-Every dimer of one tube shares a **single** instance-label id, so a
-microtubule reads as one object in the segmentation rather than ~950
-loose dimers. `export_picks` writes one `-microtubule` entry per tube
+Every dimer of one tube shares a single instance-label id, so a
+microtubule is one object in the segmentation. `export_picks` writes one `-microtubule` entry per tube
 carrying its axis polyline, radius and protofilament count. The polyline's
 points run from the minus end to the plus end, since every dimer's \(+Z\)
 follows the axis in the direction of increasing point index. The
@@ -296,11 +297,11 @@ bend_radius = 30000.0    # 3 µm; omit for the in-cell random walk
 
 ## Limitations
 
-- **No MIPs.** The lumen stays empty: no microtubule inner proteins, no
-  lumenal particles.
-- **No MAPs or motors.** No kinesin/dynein decoration, no tau, no tip
-  structures (flared or ram's-horn ends).
-- **No supertwist**, as above.
+- **No microtubule inner proteins (MIPs).** The lumen is empty.
+- **No microtubule-associated proteins (MAPs) or motors.** There is no
+  kinesin or dynein decoration, no tau, and no tip structure (flared or
+  ram's-horn ends).
+- **No supertwist** (see [Lattice constants](#lattice-constants)).
 - **No lattice defects** other than the seam: no protofilament-number
   transitions partway along a tube.
 - **No collision avoidance**, inherited from filament placement.

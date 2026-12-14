@@ -12,6 +12,7 @@
 # ice_thickness: 0.0 (probe)
 # crowd_min_distance: 360.8 (probe)
 # bfactor: 0.0 (fixed)
+# ice_motion_variance is calibrated for ice_model='gd'; with --ice_model random, pass --ice_motion_variance 0 for unmoving random ice
 
 [specimen]
 pdb_source = "8b0x"

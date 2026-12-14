@@ -24,13 +24,13 @@ empiar-11377-64particles-pdbframe.cs
 empiar-11377-64particles-pdbframe.cs
   Poses and CTF: copied particle for particle from 
 empiar-11377-64particles-pdbframe.cs
-SNR ratio sim/exp per band: 1.21 [1.03, 1.44], 2.20 [2.06, 2.36], 3.80 [3.03, 
-4.92], 4.15 [1.40, 29.77], nan  | twin d = 0.05
+SNR ratio sim/exp per band: 1.56 [1.33, 1.81], 4.06 [3.81, 4.34], 4.68 [4.01, 
+5.51], 10.93 [4.44, 43.88], nan  | twin d = 0.25
 ───────────────────── Writing matched.toml and the report ──────────────────────
 ✓ match/matched.toml
 ✓ match/match_report.md
 ✓ match/match_report.png
-residual: the simulation is 4x (68%: 3x to 5x) cleaner than the experiment in at
+residual: the simulation is 5x (68%: 4x to 6x) cleaner than the experiment in at
 least one band coarser than 6.7 Å. No parameter of the forward model closes 
 this; see Warnings.
-Done in 1m 11s
+Done in 3m 24s

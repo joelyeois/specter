@@ -3,11 +3,22 @@
 These tutorials cover topics beyond the [walkthrough](../walkthrough/index.md),
 which they assume you have read. Each is a self-contained page of code and
 figures, built from a script in
-[`docs-figures/tutorials/`](https://github.com/joelyeois/specter/tree/main/docs-figures/tutorials)
-that you can run yourself with `uv run python docs-figures/tutorials/<name>.py`.
-Read them in any order.
+[`docs-figures/tutorials/`](https://github.com/joelyeois/specter/tree/main/docs-figures/tutorials).
+The first two groups are the ones most simulations need; "Extending SPECTER"
+is for readers who want gradients or stages of their own.
 
-## In depth
+!!! note "Running the scripts"
+
+    `uv run python docs-figures/tutorials/<name>.py` runs a page's script from
+    a clone of the repository. The scripts assume a CUDA GPU
+    (`device="cuda"`) and network access, since they fetch their structures
+    from the PDB. The default scattering factors use the
+    [Monomer Library](../installation.md)
+    to add hydrogens, so numbers printed without it differ from those shown.
+    Running a script rewrites that page's figures and printed output in the
+    checkout.
+
+## Workflows
 
 <div class="grid cards" markdown>
 
@@ -25,6 +36,12 @@ Read them in any order.
     Build a crowded cellular volume from membranes, filaments, packed proteins,
     gold beads and carbon, with its ground truth, and tilt it.
 
+</div>
+
+## Physics options
+
+<div class="grid cards" markdown>
+
 -   [![Radiation damage and the solvent](../assets/images/tutorials/dose_damage-thumbnail.png)](dose-damage.md)
 
     **[Radiation damage and the solvent](dose-damage.md)**
@@ -39,6 +56,15 @@ Read them in any order.
     Remove inelastically scattered electrons as an energy filter does, and
     model what an unfiltered image keeps.
 
+</div>
+
+## Extending SPECTER
+
+These pages work below the objects of the walkthrough, with gradients, the
+engines the objects call, and the ice optimiser.
+
+<div class="grid cards" markdown>
+
 -   [![Gradients through the forward model](../assets/images/tutorials/differentiable-thumbnail.png)](differentiable.md)
 
     **[Gradients through the forward model](differentiable.md)**
@@ -51,11 +77,11 @@ Read them in any order.
     **[Composing a forward model by hand](custom-forward-model.md)**
 
     Rebuild the image from SPECTER's engines one stage at a time, then
-    replace a stage with your own.
+    add a stage of your own.
 
--   [![A tilt series from the engines](../assets/images/tutorials/tilt_series_engines-thumbnail.png)](tilt-series-engines.md)
+-   [![Composing a tilt series by hand](../assets/images/tutorials/tilt_series_engines-thumbnail.png)](tilt-series-engines.md)
 
-    **[A tilt series from the engines](tilt-series-engines.md)**
+    **[Composing a tilt series by hand](tilt-series-engines.md)**
 
     Blend the ice, size the volume for the tilt range, and propagate, focus
     and detect each tilt by hand, identically to the objects.
@@ -85,13 +111,6 @@ or the geometry.
     `basic` · An atomic model rendered into a potential volume, plotted
     as a slice and two projections.
 
--   [![Single atoms in bright field](../assets/images/tutorials/single_atoms-thumbnail.png)](single-atoms.md)
-
-    **[Single atoms in bright field](single-atoms.md)**
-
-    `specialized` · The projected potentials of five single atoms, and their
-    coherent bright-field image.
-
 -   [![Inspecting an exit wave](../assets/images/tutorials/exit_wave-thumbnail.png)](exit-wave.md)
 
     **[Inspecting an exit wave](exit-wave.md)**
@@ -113,19 +132,26 @@ or the geometry.
     `basic` · A stack of micrographs written as an MRC file, with the STAR
     file that records each image's transfer function.
 
+-   [![Membrane organelles: the four kinds](../assets/images/tutorials/membrane_organelles-thumbnail.png)](membrane-organelles.md)
+
+    **[Membrane organelles: the four kinds](membrane-organelles.md)**
+
+    `basic` · A vesicle, a branched tubule, a cisterna and a mitochondrion
+    from `MembraneGenerator`.
+
+-   [![Single atoms in bright field](../assets/images/tutorials/single_atoms-thumbnail.png)](single-atoms.md)
+
+    **[Single atoms in bright field](single-atoms.md)**
+
+    `specialized` · The projected potentials of five single atoms, and their
+    coherent bright-field image.
+
 -   [![A transfer function of your own](../assets/images/tutorials/custom_transfer-thumbnail.png)](custom-transfer-function.md)
 
     **[A transfer function of your own](custom-transfer-function.md)**
 
     `specialized` · A knife edge in the back focal plane, applied to the
     wave's array between two verbs.
-
--   [![The four organelle kinds](../assets/images/tutorials/membrane_organelles-thumbnail.png)](membrane-organelles.md)
-
-    **[The four organelle kinds](membrane-organelles.md)**
-
-    `basic` · A vesicle, a branched tubule, a cisterna and a mitochondrion
-    from `MembraneGenerator`.
 
 -   [![Composing a membrane from primitives](../assets/images/tutorials/membrane_primitives-thumbnail.png)](membrane-primitives.md)
 

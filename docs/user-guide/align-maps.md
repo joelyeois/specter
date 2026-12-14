@@ -13,6 +13,15 @@ them voxel by voxel, by a Fourier shell correlation or a difference map,
 requires that one be moved onto the other first, and imposing a symmetry
 requires that the axes be where the symmetry operators expect them.
 
+## Prerequisites
+
+Both commands read cubic `.mrc` volumes, and `specter align volumes`
+requires the two maps to have the same box and voxel size. The search runs
+on the device named by `--device` (default `cuda`) and falls back to the CPU
+when CUDA is requested and absent. A command refuses to replace an existing
+output file unless `--overwrite` (`-f`) is given, so repeating one of the
+examples below requires that flag.
+
 ## Align a map to its symmetry axes
 
 ```bash
@@ -62,8 +71,8 @@ differ by that rotation.
 `score` is a correlation over the resolution band the search used, between
 the symmetry copies of the map or between the two maps, after each
 resolution shell has been scaled to equal weight. It is 1 for exact
-agreement and falls with noise, so a low score on a noisy map is not a
-failure.
+agreement and falls with noise, so a low score on a noisy map does not
+indicate a wrong pose.
 
 `significance` is the agreement measured in resolution shells that the
 search had not yet used when it chose the orientation, in standard
@@ -99,8 +108,6 @@ interpolated, so the aligned map loses no resolution.
 
 ## Limitations
 
-- Both commands require cubic volumes, and `specter align volumes` requires
-  equal box and voxel sizes.
 - Only proper rotations are searched. A map of the opposite hand is not
   aligned to its mirror image.
 - `significance` tests the pose against noise. A clean map given the wrong

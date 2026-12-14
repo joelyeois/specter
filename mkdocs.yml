@@ -64,6 +64,7 @@ nav:
   - Home: index.md
   - Get started:
       - Overview: overview.md
+      - Quickstart: quickstart.md
       - Installation: installation.md
       - Basic examples: basic-examples.md
   - User guide:
@@ -82,22 +83,25 @@ nav:
           - From Python to the command line: walkthrough/command-line.md
       - Tutorials:
           - tutorials/index.md
-          - Simulating a real dataset: tutorials/real-dataset.md
-          - Cellular specimens for cryo-ET: tutorials/cellular-specimens.md
-          - Radiation damage and the solvent: tutorials/dose-damage.md
-          - Inelastic scattering and energy filtering: tutorials/inelastic.md
-          - Gradients through the forward model: tutorials/differentiable.md
-          - Composing a forward model by hand: tutorials/custom-forward-model.md
-          - A tilt series from the engines: tutorials/tilt-series-engines.md
-          - Building an ice library: tutorials/ice-library.md
+          - Workflows:
+              - Simulating a real dataset: tutorials/real-dataset.md
+              - Cellular specimens for cryo-ET: tutorials/cellular-specimens.md
+          - Physics options:
+              - Radiation damage and the solvent: tutorials/dose-damage.md
+              - Inelastic scattering and energy filtering: tutorials/inelastic.md
+          - Extending SPECTER:
+              - Gradients through the forward model: tutorials/differentiable.md
+              - Composing a forward model by hand: tutorials/custom-forward-model.md
+              - Composing a tilt series by hand: tutorials/tilt-series-engines.md
+              - Building an ice library: tutorials/ice-library.md
           - Short recipes:
               - A potential from a PDB entry: tutorials/pdb-potential.md
-              - Single atoms in bright field: tutorials/single-atoms.md
               - Inspecting an exit wave: tutorials/exit-wave.md
               - The coincidence radius of a camera: tutorials/coincidence-radius.md
               - Saving micrographs with a STAR file: tutorials/save-micrographs.md
+              - "Membrane organelles: the four kinds": tutorials/membrane-organelles.md
+              - Single atoms in bright field: tutorials/single-atoms.md
               - A transfer function of your own: tutorials/custom-transfer-function.md
-              - The four organelle kinds: tutorials/membrane-organelles.md
               - Composing a membrane from primitives: tutorials/membrane-primitives.md
               - A gallery of composed membranes: tutorials/membrane-gallery.md
       - Command-line guides:
@@ -108,7 +112,7 @@ nav:
               - Match an experimental dataset: user-guide/dataset-twin.md
           - Build:
               - Build a tomogram specimen: user-guide/build-tomogram.md
-              - Using the ice cache: user-guide/ice-cache.md
+              - Build an ice library: user-guide/ice-cache.md
               - Render a potential map: user-guide/potential-map.md
           - Reconstruct:
               - Reconstruct a volume: user-guide/reconstruction.md
@@ -118,6 +122,7 @@ nav:
               - Configure a run: user-guide/configuration.md
               - Manage jobs: user-guide/jobs.md
               - Manage the PDB cache: user-guide/cache.md
+              - Performance and memory: user-guide/performance.md
   - Theory:
       - Overview: concepts/index.md
       - Pipeline overview: concepts/pipeline-overview.md
@@ -151,6 +156,9 @@ nav:
           - Specimen deformation: concepts/specimen-deformation.md
           - Aberrations: concepts/aberrations.md
           - Detector: concepts/detector.md
+      - Reconstruction:
+          - The converged solve: concepts/reconstruction-solver.md
+          - Validation of tomogram reconstruction: concepts/tomogram-reconstruction-validation.md
   - Reference:
       - CLI:
           - Overview: api/cli/index.md
@@ -183,6 +191,15 @@ nav:
           - specter.specimen: api/specimen.md
           - specter.tilt: api/tilt.md
           - Core modules: api/core.md
+      - Benchmark reports:
+          - Particle output memory: assets/particle-output-memory/README.md
+          - Dose-damage memory: assets/dose-damage-memory/README.md
+          - Micrograph slice views: assets/micrograph-slice-views/report.md
+          - Tilt-series memory: assets/tiltseries-memory/README.md
+          - Tomogram memory: assets/tomogram-memory/report.md
+          - Ice active pairs: assets/ice-active-pairs/README.md
+          - Match absorption memory: assets/match-absorption-memory/README.md
+          - Reconstruction input memory: assets/reconstruction-input-memory/report.md
       - Bibliography: references.md
 
 plugins:

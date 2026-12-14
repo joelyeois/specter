@@ -4,8 +4,7 @@ Every SPECTER forward simulator, whether it produces a single particle
 image, a full micrograph, or a cryo-ET tilt series, runs the same ordered
 sequence of stages on a 3D potential volume. The three differ only in
 what builds that volume and how many times the chain repeats per run.
-This page lays out the sequence once; each stage has its own page with
-the underlying math.
+Each stage below links to the page that derives it.
 
 !!! example "In code"
     This page is the theory behind [the walkthrough](../walkthrough/index.md), which shows it step by step with code and figures.
@@ -59,26 +58,21 @@ the underlying math.
    [Ice structure](ice.md).
 7. **Objective aperture** *(optional)*. When `objective_aperture` is set,
    the potential is low-passed at the aperture's cut-off, since the
-   scattering beyond it is charged as absorption rather than propagated.
-   This has no effect at 1 Å/px and coarser.
-8. **Scattering.** `Scattering` propagates the electron wave through the
-   finished volume to a complex exit wave \(\psi(x,y)\). See
-   [Scattering](scattering/index.md).
-9. **Aberrations.** `Aberration` applies the microscope's transfer
-    function (defocus, spherical aberration, astigmatism, and
-    coherence/dose envelopes) to the exit wave, through
-    `ExitWave.apply_ctf`. An exit wave turned into an intensity without it
-    skips this stage. See [Aberrations](aberrations.md).
-10. **Detector.** `Detector` turns the aberrated wave into expected
-    electron counts per pixel, modelling MTF, DQE(0), shot noise, and (for
-    direct electron detectors) coincidence loss. See
-    [Detector](detector.md).
+   scattering beyond it is charged as absorption instead of being
+   propagated. The filter acts only where the cut-off lies inside the
+   grid's Nyquist frequency: a 12 mrad aperture at 300 kV (0.61 Å⁻¹) leaves
+   a 1 Å/px volume unchanged, and at 200 kV (0.48 Å⁻¹) it does not.
+8. **Scattering.** The electron wave is propagated through the finished
+   volume to a complex exit wave \(\psi(x,y)\).
+9. **Aberrations.** The microscope's transfer function is applied to the
+   exit wave.
+10. **Detector.** The aberrated wave is converted to expected electron
+    counts per pixel and recorded.
 
-Stages 8 through 10 are [forward simulation](forward-simulation.md)
-proper; stages 1 through 7 assemble the volume that forward
-simulation runs on. The split also marks where the
-single-particle and cryo-ET pipelines diverge: they build \(V\)
-differently but hand it to the same downstream chain.
+Stages 8 through 10 are described under
+[forward simulation](forward-simulation.md); stages 1 through 7 assemble
+the volume on which they run. The single-particle and cryo-ET pipelines
+build \(V\) differently and share stages 8 through 10.
 
 ## How the objects use it
 
@@ -86,7 +80,7 @@ differently but hand it to the same downstream chain.
   every `scatter` call: it rotates the coordinates, then `PotentialBuilder`
   voxelizes them. This is the more expensive path per image, and the one
   that keeps gradients with respect to the atomic coordinates.
-- **`Specimen`** with a pre-built volume poses the *volume* itself for
+- **`Specimen`** with a pre-built volume poses the volume itself for
   each image, without interpolation by default: a single-scatter model
   samples the volume's transform on the posed Ewald surface
   (`rotate_mode="surface"`), and multislice, or any model on a specimen
@@ -94,8 +88,8 @@ differently but hand it to the same downstream chain.
   transform (`"exact"`). Trilinear interpolation (`"real"`, `"fourier"`)
   is available on request; see
   [Conventions](conventions.md#applying-a-pose-real-space-or-fourier-space).
-  It is cheaper per image than the coordinate path, at the cost of losing
-  per-atom gradients. `Specimen.crowd`, `Specimen.damage` and
+  It is cheaper per image than the coordinate path and carries no gradient
+  to individual atoms. `Specimen.crowd`, `Specimen.damage` and
   `Specimen.solvate` record stages 3, 5 and 6, which `scatter` applies to
   every image in the fixed order above.
 - **`Field`** describes a whole field of view rather than one box.
@@ -113,10 +107,10 @@ differently but hand it to the same downstream chain.
   tilt's affine pose rather than materializing a full rotated copy per
   angle (see
   [Scattering](scattering/index.md#scattering-vs-iterativescattering)).
-  Dose accumulates across tilts; the per-tilt physics is otherwise
-  unchanged from a single particle image.
+  Dose accumulates across tilts; the per-tilt physics is otherwise that of
+  a single particle image.
 
-## The same chain runs in reverse
+## Reconstruction with the same stages { #the-same-chain-runs-in-reverse }
 
 `Reconstructor` and `TomogramReconstructor` optimize a volume by running
 the scattering and aberration stages of this chain on a candidate volume
@@ -126,10 +120,8 @@ volume only, since its tilt poses are fixed. Both use the same scattering
 and transfer-function code as the simulators, so a change to either
 stage's physics reaches both directions.
 
-The inverse does not run the whole chain. It accepts only the `Propagation`
-and `Optics` settings groups. `Envelopes` and `Camera` are absent on
-purpose: an experimental dataset gives no way to determine them, and the
-high-frequency loss they describe is absorbed into the reconstructed
-volume, so assuming values for them would add information the data do not
-contain. Both reconstructors also reject `absorption_model="inelastic_mfp"`.
+A reconstruction runs only part of the chain. It accepts the `Propagation`
+and `Optics` settings groups and has no `Envelopes` or `Camera`: an
+experimental dataset does not determine them, and the high-frequency loss
+they describe is absorbed into the reconstructed volume. Both reconstructors also reject `absorption_model="inelastic_mfp"`.
 See [Reconstruct a volume](../user-guide/reconstruction.md).

@@ -12,11 +12,10 @@ the ice, and models the solvent's motion on its own.
 
 Before you start: this tutorial assumes [Specimens: crowding and
 ice](../walkthrough/specimens.md), [Contrast transfer
-function](../walkthrough/ctf.md) and [Detection](../walkthrough/detection.md).
+function](../walkthrough/ctf.md) and [Detection](../walkthrough/detection.md). The script runs in about 20 s on one GPU.
 
-Both the specimen-side damage and the solvent motion are opt-in. Their effect
-on matching real particle stacks, and the motion variances that real data
-support, are still being validated.
+Both the specimen-side damage and the solvent motion are opt-in; see
+[Limitations](#limitations).
 
 ## Setup
 
@@ -73,11 +72,17 @@ weight; the noise it is normalised to is the same.
 The envelope can act in two places. On the transfer function
 (`apply_ctf(dose_envelope=...)`), it multiplies the whole image, ice
 included. On the specimen (`Specimen.damage()`), it attenuates the particle's
-3D potential before the ice is added, so the water is never damaged:
+3D potential, and the hole the particle leaves in the solvent with it, before
+the ice is added. The envelope was measured on a particle's contrast against
+the water it displaces, so both take it, and the ice itself is never damaged:
 
 ```python
 --8<-- "docs-figures/tutorials/dose_damage.py:routes"
 ```
+
+The script then measures the rotationally averaged power of each stack in the
+band of the water ring, relative to the undamaged stack (the measurement is in
+the script, after the quoted section):
 
 ```{ .text .output }
 --8<-- "docs-includes/tutorials/dose_damage-routes.txt"
@@ -87,8 +92,9 @@ The printed band is the 3.7 Å water ring, the strongest feature of the ice's
 structure. On the transfer function its power follows \(E^2\) exactly, down
 to 12% at 40 e⁻/Å² and 6% at 80. That is the protein's damage law applied to
 the solvent, as if the water's own structure were destroyed by the beam.
-Water is not damaged in that sense: each frame of a raw movie shows the ring
-at full strength across 50 e⁻/Å². On the specimen, the ring keeps 92% to 95%
+Water is not damaged in that sense: the ring persists in the individual
+frames of a movie throughout an exposure (McMullan et al. 2015). On the
+specimen, the ring keeps 92% to 95%
 of its power at every dose, the remainder being the particle's own
 contribution to that band, which is damaged.
 
@@ -98,6 +104,8 @@ particle exactly:
 ```python
 --8<-- "docs-figures/tutorials/dose_damage.py:dry"
 ```
+
+Measured the same way in three bands at 40 e⁻/Å²:
 
 ```{ .text .output }
 --8<-- "docs-includes/tutorials/dose_damage-dry.txt"
@@ -132,7 +140,7 @@ the pre-exposure of the tilts before it.
 
 ## The solvent under exposure
 
-What the beam does to the ice is make it move. Every frame still holds water
+The beam makes the ice move. Every frame still holds water
 with the equilibrium structure, but successive frames hold different
 arrangements of it, so the ice's Fourier amplitudes lose correlation with dose.
 A summed image keeps only the fraction \(\mathcal S(k)\) of a frozen ice's
@@ -144,6 +152,10 @@ the 3.7 Å ring (0.38 Å² for their 300 kV exposure):
 ```python
 --8<-- "docs-figures/tutorials/dose_damage.py:motion"
 ```
+
+The first line below is printed by the quoted code. The rest compare the
+projected power of the two volumes per band with the two coherence models
+(`specter.ice.solvent_exposure_power`), in the script after the quoted section:
 
 ```{ .text .output }
 --8<-- "docs-includes/tutorials/dose_damage-motion.txt"
@@ -158,7 +170,7 @@ independent-kick Gaussian model (dashed). Right: one projection of the frozen
 and the moving ice, low-pass filtered to 10 Å, on one grey scale.
 ///
 
-The filter keeps the mean potential, 4.5474 V in both volumes, so the ice
+The filter keeps the mean potential, 4.5482 V in both volumes, so the ice
 still displaces and absorbs as before; only its fluctuation changes. At the
 ring the two models agree by construction (0.087 and 0.088). They part at long
 wavelengths. Relaxed ice is nearly incompressible, so its density
@@ -201,6 +213,12 @@ specter simulate particles \
 `--dose_envelope_target specimen`; the config validator refuses the other
 combination before any work is done. `--dose_weights_path` replaces the equal
 frame weights with a motion-correction job's own.
+
+## Limitations
+
+The effect of the specimen-side envelope and of the solvent motion on
+matching real particle stacks, and the motion variances that real data
+support, are not yet validated.
 
 ## See also
 

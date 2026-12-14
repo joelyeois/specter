@@ -11,7 +11,7 @@ from bulk material physics instead: gold's bulk mass density → number
 density → per-atom potential integral, using SPECTER's own atomic
 potential parameterizations.
 
-The generator builds each bead from **real fcc gold atoms**: randomly
+The generator builds each bead from fcc gold atoms: randomly
 oriented, Debye-Waller jittered, and splatted through the atomic
 potential kernel, inside an irregular, volume-matched boundary.
 
@@ -23,7 +23,7 @@ potential kernel, inside an irregular, volume-matched boundary.
     `TomogramSpecimenGenerator._stamp_beads`.
     `docs-figures/cryoet_specimen_beads.py` produces the figures.
 
-## Getting to volts
+## Potential calibration
 
 The calibration below fixes the bead's absolute scale, with no free
 parameter:
@@ -54,9 +54,9 @@ material, and they agree to 0.2%. The rendered bead's interior mean lands
 on the same value, ≈29 V, the literature ballpark for gold (Popescu et al.
 2007).
 
-## Atoms, not a gas
+## Crystalline fill { #atoms-not-a-gas }
 
-The bead's atoms form a crystal lattice, not a gas cloud: fcc, with
+The bead's atoms form an fcc crystal lattice, with
 Debye-Waller jitter (\(u_{\text{RMS}} = 0.087\) Å, from \(B \approx 0.6\)
 Å² near room temperature). The generator convolves them with the real
 atomic potential kernel:
@@ -67,28 +67,27 @@ A bead's central slice at 1 Å/voxel, resolving lattice fringes, and at 5 Å/vox
 ///
 
 The generator draws each bead's crystal orientation uniformly over
-SO(3), so no two fiducials show their fringes running the same way.
+SO(3), so the lattice fringes of different fiducials are unaligned.
 
-The generator doesn't offer a uniform gas of atoms (scattered at bulk
-number density, binned into voxels, the fill CryoTomoSim uses; Purnell et
-al. 2023) as an alternative fill. A Poisson
-gas carries per-voxel shot noise a crystalline solid does not have
-(~10% of the projected signal at a 5 Å voxel against ~3% for the
-lattice, rising to ~22% at 2 Å) and collapses each atom's whole
-potential integral into a single voxel. There is no voxel size at
-which it would be more accurate.
+A uniform gas of atoms, scattered at bulk number density and binned into
+voxels (the fill of CryoTomoSim; Purnell et al. 2023), is not offered as
+an alternative. A Poisson gas carries per-voxel shot noise that a
+crystalline solid does not have (about 10% of the projected signal at a
+5 Å voxel against about 3% for the lattice, rising to about 22% at 2 Å),
+and it places each atom's whole potential integral in a single voxel. It
+is the less accurate fill at every voxel size.
 
 ## The boundary
 
 Commercial cryo-ET fiducials are citrate-reduced colloidal gold:
-multiply-twinned, irregular particles. Neither obvious idealisation
-describes them well. An exact sphere isn't a shape gold forms, and fcc
-gold's equilibrium truncated octahedron (a Wulff solid), describing an
-annealed single crystal instead, gives a population no shape variety at
-all, only pose variety.
+multiply-twinned, irregular particles. Neither simple idealisation
+describes them. Gold does not form an exact sphere. The truncated
+octahedron of fcc gold is its Wulff solid, the shape that minimises
+surface energy for an annealed single crystal, and a population of them
+would vary in pose but not in shape.
 
-SPECTER ships a band-limited spherical-harmonic modulation of the radius
-instead:
+The boundary is therefore a band-limited spherical-harmonic modulation of
+the radius:
 
 \[
 R(\hat{u}) = s\,\bigl(1 + a\,f(\hat{u})\bigr),
@@ -111,44 +110,41 @@ Below about 0.06 a bead is visually indistinguishable from a sphere while
 still costing the harmonic machinery; 0.12–0.20 reads as an irregular
 particle; 0.0 gives a clean sphere.
 
-SPECTER deliberately does **not** expose the band limit
-(\(\ell_{\max} = 6\)) and spectrum (flat, equal power per mode).
+The band limit (\(\ell_{\max} = 6\)) and the spectrum (flat, equal
+power per mode) are fixed.
 \(\ell_{\max} = 6\) puts
 the finest lumps at ~30° of arc, roughly a quarter of the bead across,
 which is the scale colloidal gold irregularity shows. The spectrum is
 flat rather than the coefficient variance
 \(\propto [\ell(\ell+1)]^{-2}\) of the Helfrich (1973) thermal bending
 spectrum of a lipid bilayer, which has no analogue in a metal
-nanoparticle. A bead's irregularity comes from growth and twinning, not
-bending modes. Neither is known well enough to fit, so exposing them
-would only invite tuning an uncalibrated model until an image looked
-right. `roughness` stays exposed because you can estimate its amplitude
-from EM images of a real bead prep.
+nanoparticle: a bead's irregularity comes from growth and twinning.
+Neither quantity is known well enough to fit, so neither is a parameter.
+`roughness` is a parameter because its amplitude can be estimated from
+electron micrographs of a bead preparation.
 
 ## Placement and polydispersity
 
 The packer places beads with the
 [sphere RSA backend](packing.md#sphere-packing-for-beads-and-membranes),
-right after filaments. A bead is a sphere, so treating it as one
-approximates nothing. Proteins are packed by shape-based collision, the
-only protein backend.
+directly after filaments. For a bead the bounding sphere is its shape.
 Beads avoid the membrane shell, the carbon film, and already-placed
 filaments and beads; the protein-fill stage that follows then avoids them.
 Each bead is built with its atoms and boundary displaced by the sub-voxel
 part of its position and inserted at the nearest voxel, so its density, its
 instance label and its pick share one position.
 
-They are **not** region-gated. A fiducial sits in the ice, not in a
+Beads are not region-gated. A fiducial lies in the ice and belongs to no
 cytosol or lumen compartment, so `TomogramBeadSpec` has no `location`
-field the way a protein spec does.
+field.
 
-`radius` accepts a `[low, high]` pair, drawn fresh per instance, since real
-colloidal gold isn't monodisperse (a "10 nm" prep spans roughly
-8.5–11.5 nm). The generator draws radii *before* packing, so each bead's
-collision test uses its own size. `bead_roughness` takes a range the same
-way: with a single number every bead is a *different* lumpy shape but the
-*same* degree of lumpy, whereas a range mixes near-round particles with
-rough, irregular ones, the way a real prep does.
+`radius` accepts a `[low, high]` pair, drawn per instance, since
+colloidal gold is not monodisperse (a nominal 10 nm preparation spans
+roughly 8.5–11.5 nm). Radii are drawn before packing, so each bead's
+collision test uses its own size. `bead_roughness` accepts a range in the
+same way: a single value gives every bead a different shape of the same
+roughness, whereas a range mixes near-round particles with irregular
+ones.
 
 The generator writes all beads to a single `gold-bead` pick file,
 regardless of size.
@@ -176,12 +172,12 @@ band limit and spectrum.
 ## Limitations
 
 - **The roughness model is phenomenological.** Its amplitude is
-  measurable; its spectrum is a guess that reproduces the right feature
-  scale, not a growth model.
+  measurable; its spectrum is an assumption that reproduces the observed
+  feature scale and is not a growth model.
 - **No twinning geometry.** Real multiply-twinned particles have flat
   facets and re-entrant grooves; a smooth harmonic modulation does not.
-- **One crystal per bead.** The model doesn't represent a polycrystalline
-  fiducial's grain boundaries.
+- **One crystal per bead.** The grain boundaries of a polycrystalline
+  fiducial are not represented.
 
 ## References
 

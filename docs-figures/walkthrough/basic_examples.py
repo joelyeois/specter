@@ -56,7 +56,7 @@ from specter.imaging import CTF, Exposure, Poses, Structure, simulate_particles
 
 n = 9
 specimen = Structure.from_pdb("6bdf").render(voxel_size=1.0, box=256, device="cuda")
-specimen = specimen.crowd(min_distance=190.0).solvate(model="gd", thickness=300.0)
+specimen = specimen.crowd(min_distance=192.0).solvate(model="gd", thickness=300.0)
 
 images = simulate_particles(
     specimen,

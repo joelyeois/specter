@@ -9,8 +9,9 @@ slice-to-slice propagation entirely.
     This page is the theory behind [Scattering](../../walkthrough/scattering.md#propagation-models), which shows it step by step with code and figures.
 
 !!! info "Source"
-    `Scattering.firstborn` / `.kinematic` / `.projection` / `.ctf` and
-    their `IterativeScattering` counterparts.
+    `Scattering.firstborn`, `.kinematic`, `.projection`, `.ctf`, their
+    `IterativeScattering` counterparts, and `scattering.surface_slice_sum`
+    for the three single-scatter models under `rotate_mode="surface"`.
     `docs-figures/scattering_accuracy.py` produces the figures.
 
 ## First Born
@@ -38,35 +39,33 @@ combines slices by addition rather than multiplication:
 \psi = 1 + \sum_{z} \mathcal{F}^{-1}\!\big[\mathcal{F}\big[\exp(i\sigma\Delta z V_z) - 1\big]\cdot F_z\big]
 \]
 
-This is the first-order term of the same multislice Born series
-`multislice` sums exactly, so it is a strictly better single-scattering
-approximation than `firstborn` in principle. In practice, the two track
-each other closely: keeping the per-slice amplitude exact matters far
-less than the additive (rather than multiplicative) slice combination
-they share, which is the actual source of both models' error (see
-below).
+This is the first-order term of the Born series that `multislice` sums
+exactly, and so a better single-scattering approximation than `firstborn` in
+principle. In practice the two track each other closely, because the error
+of both models comes from combining slices by addition instead of
+multiplication (see below), and the exact per-slice amplitude changes little.
+`kinematic` is available from Python only.
 
 ## Where the linearization breaks down
 
-`firstborn` and `rytov` share one underlying complex quantity, \(\Theta =
-\sigma\Delta z\sum_z\mathcal{F}^{-1}[\mathcal{F}[V_z]\cdot F_z] = a+ib\):
-`rytov` is \(\exp(i\Theta)\), and `firstborn` is its linearization,
-\(1+i\Theta\). Splitting \(\Theta\) into real and imaginary parts shows
-why linearizing before squaring is not a safe order of operations:
+`firstborn` and `rytov` share one complex quantity, \(\Theta =
+\sigma\Delta z\sum_z\mathcal{F}^{-1}[\mathcal{F}[V_z]\cdot F_z] = a+ib\),
+with \(a = \mathrm{Re}\,\Theta\) and \(b = \mathrm{Im}\,\Theta\). `rytov` is
+\(\exp(i\Theta)\), and `firstborn` is its linearization, \(1+i\Theta\).
+Their intensities are
 
 \[
-|\exp(i\Theta)|^2 = \exp(-2b) \quad\text{(depends only on } b=\mathrm{Im}(\Theta)\text{)},
+|\exp(i\Theta)|^2 = \exp(-2b),
 \qquad
-|1+i\Theta|^2 = 1 - 2b + a^2 + b^2 \quad\text{(picks up a spurious } a^2 \text{ term)}.
+|1+i\Theta|^2 = 1 - 2b + a^2 + b^2 .
 \]
 
-A real phase shift (\(a\)) rotates the wave without changing its
-magnitude at all; only the imaginary part (\(b\), the part Fresnel
-propagation converts into a genuine amplitude change) affects
-\(|\psi|\). Squaring a truncated sum mixes \(a\) and \(b\) together, and
-the resulting \(a^2\) term has no physical counterpart. For any
-predominantly-phase specimen (ice, protein, or any other weakly
-absorptive material), \(a\) dominates \(b\): at low spatial frequency
+The Rytov intensity depends only on \(b\). A real phase shift \(a\) rotates
+the wave without changing its magnitude, and only \(b\), the part that
+Fresnel propagation converts into amplitude, affects \(|\psi|\). The
+first-Born intensity carries an additional \(a^2\) term that has no physical
+counterpart. For a specimen that is predominantly a phase object (ice,
+protein, or any other weakly absorbing material), \(a\) dominates \(b\): at low spatial frequency
 the Fresnel propagator is close to a real, unit-magnitude filter
 (\(F_z(k)\approx 1\) as \(k\to0\)), so most of \(\Theta\)'s power lands
 in the real part, and only the higher-frequency content that diffracts
@@ -82,37 +81,32 @@ Standard deviation of Re(Θ) and Im(Θ) vs. thickness, for a RandomIcemaker ice 
 Correlation of each mode's intensity pattern with multislice's true pattern, vs. thickness. rytov stays at 1.000 throughout; firstborn and kinematic sit near zero across the entire range, including the thinnest specimen tested.
 ///
 
-The spurious \(a^2\) term dominates `firstborn`'s intensity fluctuation
-rather than the physically correct \(-2b\) term, at every thickness
-tested here, including the thinnest. Its pattern correlation with
-`multislice` never exceeds \({\approx}0.02\) and briefly goes negative.
-The same collapse is not specific to `RandomIcemaker` ice: it also
-reproduces (from \({\approx}0.9\) at the thinnest slice to \({\approx}0\)
-at full depth) on a real protein potential, myoglobin (PDB `1mbo`; Phillips 1980).
-Averaged over the whole image, the same \(a^2+b^2 = |\Theta|^2\) excess
-also explains the mean-intensity bias in [Accuracy vs.
-thickness](#accuracy-vs-thickness) below. [Kinematic](#kinematic)
-inherits the same problem for the same structural reason: additive,
-rather than multiplicative, slice combination. Its per-slice
-linearization is not the cause; kinematic keeps that term exact.
+At every thickness tested here, including the thinnest, the \(a^2\) term
+dominates the intensity fluctuation of `firstborn` over the physical
+\(-2b\) term. Its pattern correlation with `multislice` never exceeds
+\({\approx}0.02\) and is negative at some thicknesses. The same loss of
+correlation appears on a protein potential, myoglobin (PDB `1mbo`; Phillips
+1980), where it falls from \({\approx}0.9\) at the thinnest slice to
+\({\approx}0\) at full depth. Averaged over the image, the excess
+\(a^2+b^2 = |\Theta|^2\) is also the mean-intensity bias in [Accuracy vs.
+thickness](#accuracy-vs-thickness) below. [Kinematic](#kinematic) has the
+same error because it also combines slices by addition; its per-slice
+amplitude is exact.
 
 ## Projection
 
-The thin-specimen limit (Kirkland 2010, Ch. 5): sum the potential over Z
-first, then apply a single transmission function with no propagation step
-at all,
+The thin-specimen limit (Kirkland 2010, Ch. 5) sums the potential over Z
+and applies a single transmission function with no propagation step,
 
 \[
 \psi = \exp\!\left(i\sigma\Delta z \sum_{z} V_z\right)
 \]
 
-This is also what `scattering_model="ctf"` returns as a real-valued
-projected potential (`2\sigma\Delta z \sum_z V_z`, without the complex
-exponential), which feeds the linear (weak-phase-object) CTF image model
-(see [Detector](../detector.md) and [Aberrations](../aberrations.md)).
-That aberration model is not a separate setting: every imager derives it
-from `scattering_model` (`aberrations.aberration_model_for_scattering`),
-selecting `"linear"` for `"ctf"` and `"nonlinear"` for every other model.
+`scattering_model="ctf"` returns the same sum as a real-valued projected
+potential, \(2\sigma\Delta z \sum_z V_z\), without the complex exponential.
+It feeds the linear (weak-phase-object) image model described in
+[Aberrations](../aberrations.md#phase-shift-and-amplitude-contrast), which
+the imaging objects select whenever `scattering_model="ctf"`.
 
 ## Accuracy vs. thickness
 
@@ -133,42 +127,42 @@ accuracy figure](rytov.md#accuracy-vs-thickness):
 Relative error in exit-wave intensity vs. multislice, as a function of ice thickness, for first Born, kinematic, and projection (highlighted) against Rytov (faint, for context).
 ///
 
-`projection` scores lower than `firstborn`/`kinematic` here, but not
-because it approximates thickness effects well. Writing
-\(I_{\mathrm{model}} - I_{\mathrm{multislice}} = b + d(x,y)\) with
-\(b = \langle I_{\mathrm{model}}\rangle - \langle
-I_{\mathrm{multislice}}\rangle\) the mean-intensity bias: for
-`firstborn`/`kinematic`, \(|b|\) dominates \(d\)'s spread at every ice
-thickness tested (by a factor of 1.5 at 32 Å, growing to 5.2 at 320 Å),
-so \(E \approx |b|\) almost exactly. This figure amounts to a
-rescaled replot of the mean-intensity bias below. `projection`'s bias is
-exactly 0 at every thickness (its exit wave is unit-modulus by
-construction at `alpha=0`), so its \(E\) instead measures only how far
-`multislice`'s own true contrast is from flat.
+`projection` has a lower \(E\) than `firstborn` and `kinematic`, for a
+reason unrelated to how well it represents thickness. Write
+\(I_{\mathrm{model}} - I_{\mathrm{multislice}} = \beta + d(x,y)\), where
+\(\beta = \langle I_{\mathrm{model}}\rangle - \langle
+I_{\mathrm{multislice}}\rangle\) is the mean-intensity bias and \(d\) the
+zero-mean remainder. For `firstborn` and `kinematic`, \(|\beta|\) exceeds
+the spread of \(d\) at every ice thickness tested (by a factor of 1.5 at
+32 Å, growing to 5.2 at 320 Å), so \(E \approx |\beta|\) and the figure is
+close to a rescaled plot of the mean-intensity bias below. The bias of
+`projection` is exactly 0 at every thickness, because its exit wave has unit
+modulus at `alpha=0`, so its \(E\) measures only the contrast of the
+`multislice` intensity itself.
 
-![Mean exit-wave intensity vs. thickness, per model. A properly normalized exit wave conserves total intensity (multislice and projection stay pinned to 1.0); firstborn and kinematic drift up to +39% by 320 A.](../../assets/images/scattering-mean-intensity-vs-thickness.png){ width="600" }
+![Mean exit-wave intensity vs. thickness, per model. A properly normalized exit wave conserves total intensity (multislice and projection stay pinned to 1.0); firstborn and kinematic drift up to +39% by 320 Å.](../../assets/images/scattering-mean-intensity-vs-thickness.png){ width="600" }
 ///caption
-Mean exit-wave intensity vs. thickness, per model. A properly normalized exit wave conserves total intensity (multislice and projection stay pinned to 1.0); firstborn and kinematic drift up to +39% by 320 A.
+Mean exit-wave intensity vs. thickness, per model. A properly normalized exit wave conserves total intensity (multislice and projection stay pinned to 1.0); firstborn and kinematic drift up to +39% by 320 Å.
 ///
 
-![Exit-wave intensity maps at 320 A, side by side. multislice and rytov show fine, correlated speckle; firstborn is a different, coarser pattern riding on a strongly biased mean; projection is exactly flat.](../../assets/images/scattering-mode-intensity-maps.png){ width="900" style="display:block;margin:1.2em auto;" }
+![Exit-wave intensity maps at 320 Å, side by side. multislice and rytov show fine, correlated speckle; firstborn is a different, coarser pattern riding on a strongly biased mean; projection is exactly flat.](../../assets/images/scattering-mode-intensity-maps.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
-Exit-wave intensity maps at 320 A, side by side. multislice and rytov show fine, correlated speckle; firstborn is a different, coarser pattern riding on a strongly biased mean; projection is exactly flat.
+Exit-wave intensity maps at 320 Å, side by side. multislice and rytov show fine, correlated speckle; firstborn is a different, coarser pattern riding on a strongly biased mean; projection is exactly flat.
 ///
 
-Neither curve tests spatial pattern fidelity; that is the [pattern
-correlation figure](#where-the-linearization-breaks-down) above, where
-only `rytov` tracks the truth. `projection` is not a good general
-substitute for `multislice`: it carries no spatial structure by
-construction and will read as "accurate" on this particular metric for
-exactly as long as the true signal stays small enough for its bias-free
-flatness to win by default. That crossover point is specimen-dependent:
-the bias-driven gap between `projection` and `firstborn` on this ice
-slab (roughly 10x at 320 Å) shrinks to roughly 3x for a real
-single-particle protein at typical imaging depths (tens of Å), where
-accumulated phase, and therefore `firstborn`'s bias, is much smaller.
-`rytov` remains 2-3 orders of magnitude more accurate than every other
-approximate mode at every thickness tested, on both specimen types.
+Neither curve measures the fidelity of the spatial pattern, which the
+[pattern correlation figure](#where-the-linearization-breaks-down) above
+shows and where only `rytov` follows `multislice`. A low \(E\) for
+`projection` therefore does not make it a substitute for `multislice`: its
+exit-wave intensity carries no spatial structure, and its \(E\) stays small
+only while the contrast of the true exit-wave intensity is small. The gap
+between `projection` and `firstborn` depends on the specimen: roughly 10x on
+this ice slab at 320 Å, and roughly 3x for a single-particle protein a few
+tens of Å deep, where the accumulated phase and the first-Born bias are
+smaller. On this sweep `rytov` has the smallest error at every thickness; at
+320 Å it is 0.1%, a factor of about 30 below `projection` and about 300 below
+`firstborn` and `kinematic`, and the margin widens for thinner slabs
+([Rytov](rytov.md#accuracy-vs-thickness)).
 
 ## References
 

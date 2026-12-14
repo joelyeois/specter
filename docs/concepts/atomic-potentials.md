@@ -1,13 +1,12 @@
 # Atomic potentials
 
 Every SPECTER simulation starts from the electrostatic potential of the
-atoms in the structure: `PotentialBuilder` places a per-element (or
-per-bonded-species) potential kernel at every atom's coordinates to build
+atoms in the structure. `PotentialBuilder` places a potential kernel, per
+element or per bonded species, at every atom's coordinates to build
 the 3D volume that `Scattering` then propagates the electron wave through.
-This page traces those single-atom kernels back to their source, works
-through the math behind SPECTER's three parameterizations (Kirkland,
-Lobato, Shtyrov), and checks the Kirkland ones against the worked
-examples in Kirkland's *Advanced Computing in Electron Microscopy*
+This page gives the source and the mathematics of the three
+parameterizations (Kirkland, Lobato, Shtyrov) and compares the Kirkland
+kernels with the worked examples in Kirkland's *Advanced Computing in Electron Microscopy*
 (Kirkland 2010).
 
 !!! example "In code"
@@ -50,11 +49,10 @@ f_e(k) = \sum_{i=1}^{3} \frac{a_i}{k^2 + b_i} \;+\; \sum_{i=1}^{3} c_i\, e^{-d_i
 (`kirkland_atomic_potential_3d_fourier`; Kirkland 2010, Eq. C.15.) Each
 Lorentzian term is a [Lorentzian
 lineshape](https://en.wikipedia.org/wiki/Cauchy_distribution) in \(|k|\);
-its inverse Fourier transform is a screened Coulomb / [Yukawa
+its inverse Fourier transform is a screened Coulomb or [Yukawa
 potential](https://en.wikipedia.org/wiki/Yukawa_potential), the
 \(a/r\cdot e^{-r}\) form that dominates close to the nucleus. The Gaussian
-terms are self-dual under the Fourier transform (Gaussian in, Gaussian
-out) and contribute a softer correction. Inverse-transforming term by term
+terms transform to Gaussians and contribute a smoother correction. Inverse-transforming term by term
 gives the real-space potential (`kirkland_atomic_potential_3d`; Kirkland
 2010, Eq. C.19):
 
@@ -64,9 +62,9 @@ V(r) = 2\pi^2 a_0 e \sum_{i=1}^{3} \frac{a_i}{r}\, e^{-2\pi r \sqrt{b_i}}
 \]
 
 with \(a_0 = 0.529\) Å (Bohr radius) and \(e = 14.4\) V·Å (Kirkland's
-electron-charge unit, chosen so \(V(r)\) comes out directly in volts). The
-2D projected form used by the faster `projection` scattering path
-(`kirkland_atomic_potential_2d`) replaces the Lorentzian terms' real-space
+electron-charge unit, chosen so that \(V(r)\) is in volts). The
+2D projected form (`kirkland_atomic_potential_2d`), which
+`PotentialBuilder.forward(method="2d")` renders, replaces the Lorentzian terms' real-space
 partner with the modified Bessel function \(K_0\) (the 2D projection of a
 3D Yukawa potential):
 
@@ -78,10 +76,9 @@ V_{\mathrm{2D}}(r) = 4\pi^2 a_0 e \sum_{i=1}^{3} a_i\, K_0\!\big(2\pi r \sqrt{b_
 The figure below decomposes gold's (Z=79) fitted potential into its
 individual Lorentzian and Gaussian terms. The Lorentzian terms dominate:
 their coefficients run one to two orders of magnitude larger than the
-Gaussians', and they carry the near-singular behavior close to \(r=0\)
-(physically expected, since an atomic nucleus is a point charge at this
-scale). The Gaussian terms only matter as a small, smooth correction
-across the whole range.
+Gaussians', and they carry the near-singular behavior close to \(r=0\),
+as expected of a nucleus that is a point charge at this scale. The Gaussian
+terms are a small, smooth correction across the whole range.
 
 ![Kirkland's fit for gold, decomposed into its 3 Lorentzian and 3 Gaussian terms.](../assets/images/atomic-potential-lorentzian-gaussian-terms-kirkland.png){ width="700" }
 ///caption
@@ -113,10 +110,10 @@ The modified Bessel functions \(K_0\) and \(K_1\) enter only the
 projected, two-dimensional potential (`lobato_atomic_potential_2d`), where
 the integral of these terms along the beam direction produces them.
 
-`ice/_kernels.py` and `PotentialBuilder` treat Kirkland and Lobato as
-interchangeable, equally-validated element-indexed parameterizations;
-`atomic-potential-parameterization-comparison.png` below confirms they
-agree closely in practice.
+`ice/_kernels.py` and `PotentialBuilder` accept Kirkland and Lobato
+interchangeably as element-indexed parameterizations. For carbon the two
+agree to within 0.1% (see the comparison figure
+[below](#shtyrov-bonded-species-gaussian-sum)).
 
 ## Shtyrov: bonded-species Gaussian sum
 
@@ -125,11 +122,9 @@ from relativistic Hartree-Fock atomic structure. At cryo-EM resolutions,
 most atoms sit in covalent or hydrogen-bonded environments (the oxygen in
 a water molecule, a carbon in a peptide backbone) whose local electron
 density differs measurably from an isolated atom's. Shtyrov et al. (2026)
-take a different approach: rather than computing scattering
-factors ab initio, they infer them empirically, via a Bayesian approach,
-directly from high-resolution cryo-EM electrostatic-potential
-maps (catalase reconstructions plus a broader public training set), then
-fit a pure five-term Gaussian sum per *bonded species descriptor* (e.g.
+infer scattering factors by Bayesian estimation from high-resolution
+cryo-EM electrostatic-potential maps (catalase reconstructions and a
+broader public training set), then fit a five-term Gaussian sum per *bonded species descriptor* (e.g.
 `"O(HH)"`, `"C(HHHC)"`, as produced by `PDB.get_atom_species`) rather than
 per element, as implemented by their [`sffit`](https://github.com/as2875/sffit)
 tool:
@@ -146,16 +141,21 @@ Being a pure Gaussian sum, both directions are elementary
 V(r) = 2\pi e\, a_0 \sum_{i=1}^{5} a_i \left(\frac{4\pi}{b_i}\right)^{3/2} e^{-4\pi^2 r^2 / b_i}
 \]
 
-Atoms whose bonded species isn't in the bundled table fall back to
+Atoms whose bonded species is not in the bundled table fall back to
 `peng_atomic_potential_3d`, the per-element independent-atom scattering
 factors (Peng et al. 1996) built into [gemmi](https://gemmi.readthedocs.io/)
 (Wojdyr 2022). SPECTER evaluates it with the same
-closed form, so it combines coherently (same units, same functional form)
-with matched-species Shtyrov kernels in one potential volume. `PotentialBuilder`
-and `MicrographSpecimenGenerator`/`TomogramSpecimenGenerator` default to
-`parameterization="shtyrov"` for this reason.
+closed form, in the same units, so it adds to matched-species Shtyrov
+kernels in one potential volume. `PotentialBuilder` and
+`TomogramSpecimenGenerator` default to `parameterization="shtyrov"`.
+`MicrographSpecimenGenerator` takes a template that is already rendered and
+has no parameterization of its own.
 
-Hydrogen decides how often that fallback fires. Twenty of the forty-two
+A builder that is given no species has nothing to match. `Specimen.from_atoms`
+renders bare coordinates, which carry no bonds, so under the default every
+atom takes its element's Peng factors.
+
+The frequency of the fallback depends on hydrogen. Twenty of the forty-two
 tabulated species name a hydrogen neighbour, and a species descriptor is built
 from the atoms present in the model, so a methyl carbon in a
 structure without hydrogens is described as `C(C)` rather than `C(HHHC)` and
@@ -176,11 +176,10 @@ Kirkland, Lobato, and Peng's independent-atom-model potentials for carbon, overl
 Kirkland and Lobato, both fit directly to the same tabulated bare-carbon
 scattering factors, agree to within 0.1% everywhere in this plot. Peng's
 independently-fit model tracks both closely for \(r \gtrsim 0.05\) Å (within
-a few %, briefly overshooting by ~15-20% around \(r\approx0.08\)-0.1 Å), but
-undershoots by more than 2x at \(r = 0.02\) Å, well inside where any real
-bonding environment would matter. That undershoot fits Peng's role as a
-coarser, independently-fit reference used only as a per-element fallback
-for bonded species missing from the Shtyrov table.
+a few %, overshooting by ~15-20% around \(r\approx0.08\)-0.1 Å), but
+undershoots by more than 2x at \(r = 0.02\) Å, a radius below the range
+that a bonding environment affects. Peng serves only as the per-element
+fallback for bonded species missing from the Shtyrov table.
 
 ### Hydrogen coordinates
 
@@ -191,15 +190,15 @@ and whether it comes from ideal or deposited geometry.
 
 The default, `"auto"`, follows the file: hydrogens a structure already carries
 stay exactly where they are, and SPECTER adds hydrogens only to a structure
-that has none. Deposited positions are information the file already
-provides, so moving them gains nothing.
+that has none, since deposited positions are data and ideal geometry would
+replace them with a model.
 
 | | atoms | H | typed |
 |---|---:|---:|---:|
-| **1A6M** — no deposited H, no library | 1,445 | 0 | 56% |
-| 1A6M — `"auto"` (adds them) | 2,668 | 1,223 | 99.6% |
-| **7a4m** (Nakane et al. 2020) — deposited H, `"auto"` (keeps them) | 2,862 | 1,341 | 99.4% |
-| 7a4m — `readd_hydrogens=True` (replaces them) | 2,848 | 1,327 | 99.9% |
+| **1A6M**: no deposited H, no library | 1,445 | 0 | 56% |
+| 1A6M: `"auto"` (adds them) | 2,668 | 1,223 | 99.6% |
+| **7a4m** (Nakane et al. 2020): deposited H, `"auto"` (keeps them) | 2,862 | 1,341 | 99.4% |
+| 7a4m: `readd_hydrogens=True` (replaces them) | 2,848 | 1,327 | 99.9% |
 
 The two explicit settings remain available:
 
@@ -215,12 +214,12 @@ rendered, which on 1A6M lifts typing from 56% to 99.2% while leaving the atom
 set untouched at 1,445.
 
 A partially hydrogenated structure counts as carrying them, so `"auto"` keeps
-what is there rather than replacing the lot; pass `True` to complete it.
+the hydrogens present rather than replacing them; `True` completes it.
 
 ## Which parameterization applies to what
 
 Shtyrov is fitted for biomolecules, and its tabulated species run over
-0.011--0.62 Å⁻¹. A mean inner potential is a k=0 quantity, so evaluating one
+0.011–0.62 Å⁻¹. A mean inner potential is a k=0 quantity, so evaluating one
 from those fits extrapolates below the data they were fitted to. This is
 visible in the tables themselves: `H(C)`'s tabulated values are negative
 across the low-frequency end and cross zero near 0.2 Å⁻¹.
@@ -233,23 +232,24 @@ under two configuration fields:
 | `scattering_factors` | Anything with bond topology: targets, filler, filaments, microtubules, transmembrane proteins | `shtyrov` |
 | `bulk_scattering_factors` | Ice, the carbon film, gold fiducials | `kirkland` |
 
-Measured against electron holography, the split is justified rather than
-stylistic. Amorphous ice at SPECTER's number density is expected near 4.21 V,
-scaled from liquid water's 4.48 ± 0.19 V (Yesibolati et al. 2020); Kirkland gives 4.55-4.58 V and the
-Shtyrov water species 3.63-3.67 V at 0.5-1.5 Å voxels. For amorphous carbon, Kirkland, Lobato and Peng
+Electron holography supports the split. For amorphous ice, Kirkland lies
+closer to the measured mean inner potential than the Shtyrov water species
+does; [Ice structure](ice.md#rendering) gives the
+values. For amorphous carbon, Kirkland, Lobato and Peng
 agree with each other to 0.5%, while the `C(CCC)` proxy sits around 40% above
 all three per unit density against a measured 5.19 V per g/cm³ (Wanner et
 al. 2006).
 
-A membrane's bilayer is unaffected by either field: it is built from bare
-lipid coordinates with no bond topology, so every atom takes the Peng
-fallback described above.
+A membrane's bilayer follows `scattering_factors`, but it is built from bare
+lipid coordinates with no bond topology. Under `shtyrov` every lipid atom
+therefore takes the Peng fallback described above, and under `kirkland` or
+`lobato` it takes those per-element factors.
 
 ## From a single atom to a potential volume
 
 The formulas above give one atom's potential on a continuous radial
 coordinate. `PotentialBuilder` turns a full structure's coordinates into a
-voxel grid two ways:
+voxel grid in one of three ways:
 
 - **Supersample-then-pool** (`compute_supersampling_parameters`,
   `method="3d"`): `PotentialBuilder` samples
@@ -260,21 +260,25 @@ voxel grid two ways:
   FFT-convolves them with the pooled kernel, once per unique element.
   The grid parities of this path are fixed; see
   [below](#supersampling-then-pooling).
-- **Analytic scatter-add** (`method="analytic"`, `PotentialBuilder`'s
-  default regardless of parameterization): rather than supersampling and
-  pooling, `PotentialBuilder` integrates each atom's Gaussian terms
-  analytically (closed-form, via `erf`) over every voxel they overlap in a
-  small local window, then scatter-adds the result into the volume. This
-  needs no FFT and no precomputed kernel; it dispatches on
-  `parameterization` to
+- **Analytic scatter-add** (`method="analytic"`, the default for every
+  parameterization): `PotentialBuilder` averages each atom's terms over
+  every voxel they overlap in a small local window, then scatter-adds the
+  result into the volume. Gaussian terms are integrated over the voxel in
+  closed form with `erf`, which is exact. The screened-Coulomb terms of
+  Kirkland and Lobato have a \(1/r\) singularity and no such closed form, so
+  they are averaged over the sphere of the voxel's volume
+  (`yukawa_shell_average`), an approximation with a typical relative error
+  of 2-3% per term and a worst case near 20%. The path needs no FFT and no
+  precomputed kernel. It dispatches on `parameterization` to
   `build_potential_volume_analytic_scatter_kirkland`/`_lobato`, or, for
   Shtyrov, to `build_potential_volume_analytic_scatter` on each atom's
-  per-bonded-species coefficients (falling back to per-element Peng where
-  a species doesn't resolve). It also runs much faster than
-  supersample-then-pool at typical atom counts and stays fully
-  differentiable with respect to atom coordinates; `method="3d"` remains
-  the only option under `periodic=True`, which the analytic path does not
-  implement.
+  per-bonded-species coefficients, with per-element Peng where a species
+  does not resolve. It is differentiable with respect to atom coordinates.
+  It does not implement `periodic=True`, for which `method="3d"` is
+  required.
+- **Projected kernels** (`method="2d"`): each element's projected potential
+  is placed in the plane, without a depth axis. It is not available with
+  species-grouped Shtyrov potentials or with `periodic=True`.
 
 ### Supersampling then pooling
 
@@ -301,10 +305,11 @@ kernels render ice, where the half-voxel offset combined with a linear
 convolution would leave the canvas faces at reduced potential; see
 [Ice structure](ice.md#rendering).
 
-Both methods give the exact voxel *average* of the potential rather than a point
-sample at the nearest grid point. The underlying potential peaks sharply
-at the atom center, so a point sample would bounce around with sub-voxel
-atom position.
+The two 3D methods render the voxel average of the potential rather than a
+point sample at the nearest grid point; the average is exact for Gaussian
+terms and approximate as described above for screened-Coulomb terms. The
+potential peaks sharply at the atom centre, so a point sample would depend
+strongly on the atom's sub-voxel position.
 
 The analytic path also needs a cutoff radius `rcut` beyond which SPECTER
 treats an atom's contribution as negligible. Left unset, `PotentialBuilder`
@@ -322,10 +327,10 @@ an isotropic B-factor per atom, and `PotentialBuilder(b_factors=...)`
 applies it. In Fourier space a Debye-Waller factor multiplies an atom's
 scattering amplitude by \(\exp(-Bk^2/4)\), which for a sum of Gaussians is a
 widening of each term, \(b_i \rightarrow b_i + B\). The closed form is
-therefore unchanged and the damping costs nothing to apply.
+therefore unchanged and the damping adds no cost.
 
 Damping is off by default; the `use_deposited_bfactors` config field enables
-it. Two properties govern whether it is worth enabling.
+it. Two properties govern its use.
 
 The first is that it duplicates an imaging term unless it varies per atom.
 `Aberration(bfactor=...)` multiplies the whole transfer function by the same
@@ -378,8 +383,7 @@ comparison.
 SPECTER's 3D atomic potential against radius, per element, compared against Kirkland's Fig. 5.4.
 ///
 
-The same potentials projected to 2D, as used by the faster projection
-path:
+The same potentials projected to 2D:
 
 ![SPECTER's 2D projected atomic potential against radius, per element, compared against Kirkland's Fig. 5.5.](../assets/images/projected-atomic-potential-2d-kirkland.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
@@ -409,8 +413,8 @@ SPECTER's coherent bright-field image of C, Si, Cu, Au and U, compared against K
 ///
 
 The line scan below is a horizontal slice through that image, through the
-atom centers. The dip depth and width at every element match to within
-plotting resolution.
+atom centers. The depth and width of the dip at every element coincide
+with the textbook curve at the resolution of the plot.
 
 ![SPECTER's bright-field line scan through C, Si, Cu, Au and U, compared against Kirkland's Fig. 5.13.](../assets/images/coherent-bright-field-linescan-kirkland.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption

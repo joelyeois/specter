@@ -25,7 +25,7 @@ lookup on the signed distance field. The generator does the
 atomic-resolution work once and reuses it everywhere through that
 lookup.
 
-\(\psi(d)\) is measured, not parameterised. `build_reference_lipid_patch`
+\(\psi(d)\) is measured from an atomic model. `build_reference_lipid_patch`
 builds a schematic atomic bilayer patch, `PotentialBuilder` renders it,
 and `compute_bilayer_profile` averages that render laterally over the
 central 60% of the patch, which is the region carrying the intended
@@ -35,86 +35,69 @@ on the same scale as any `PotentialBuilder`-rendered protein template, so
 a membrane and an inserted transmembrane protein are directly
 commensurate in the same volume.
 
-![Left, the measured profile against the two-Gaussian form it replaced. Right, the effect of bilayer_thickness.](../../assets/images/cryoet-bilayer-profile.png){ width="900" style="display:block;margin:1.2em auto;" }
+![Left, the measured profile against a two-Gaussian leaflet model. Right, the effect of bilayer_thickness.](../../assets/images/cryoet-bilayer-profile.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
-Left, the measured profile against the two-Gaussian form it replaced. Right, the effect of bilayer_thickness.
+Left, the measured profile against a two-Gaussian leaflet model. Right, the effect of bilayer_thickness.
 ///
 
-The profile is a slab with headgroup peaks on it, not two isolated lines.
-Headgroups reach 8.5 V and the acyl core sits near 5.4 V, both above
+The profile is a slab carrying two headgroup peaks. Headgroups reach 8.5 V and the acyl core sits near 5.4 V, both above
 amorphous ice at roughly 4.6 V, so a bilayer scatters more strongly than
 its surroundings across its whole thickness.
 
-That the core exceeds ice is not obvious, and reasoning from mass density
-gets the sign wrong: hydrocarbon at 0.9 g/cm³ is the less dense material.
-For electrons the relevant currency is not electron density. The
-Mott-Bethe relation (Bethe 1928; Mott 1930) leaves a diffuse one-electron atom screening its own proton poorly at low
-\(k\), so hydrogen scatters about 2.5× what carbon does per unit mass,
-and the acyl core is the most hydrogen-rich region of the molecule. The
-same effect governs the [amorphous ice](../ice.md) kernel.
+The core exceeds ice although hydrocarbon, at 0.9 g/cm³, is the less
+dense material, because electron scattering does not follow mass or
+electron density. Under the Mott-Bethe relation (Bethe 1928; Mott 1930) a
+diffuse one-electron atom screens its own proton poorly at low \(k\), so
+hydrogen scatters about 2.5× what carbon does per unit mass, and the acyl
+core is the most hydrogen-rich region of the molecule. The same effect
+governs the [amorphous ice](../ice.md) kernel.
 
 `bilayer_thickness` rescales the measured profile along \(z\) at fixed
-amplitude, so the integrated potential scales with thickness. That is the
-physical relationship rather than a convention: lipid volume is
-conserved, so a bilayer of thickness \(t\) built from lipids of volume
+amplitude, so the integrated potential scales with thickness. The scaling
+follows from conservation of lipid volume: so a bilayer of thickness \(t\) built from lipids of volume
 \(V\) occupies \(2V/t\) per lipid and deposits \(t \cdot (\text{scattering
 per lipid}) / V\) per unit area. Normalising the integral instead would
 make a thinner membrane denser.
 
-### The two-Gaussian profile this replaced
+### Comparison with a two-Gaussian profile
 
-Until 2026-08-31 \(\psi(d)\) was two Gaussians standing on vacuum, one per
-leaflet, scaled by a fitted amplitude. It is worth knowing why, because
-the construction is superficially reasonable and reproduces the
-"railroad track" appearance of a real bilayer micrograph directly.
+A common analytic model of a bilayer is two Gaussians standing on vacuum,
+one per leaflet, which reproduces the two dark lines of a bilayer in a
+micrograph. Those lines are an imaging signature: they arise because the
+headgroups are locally denser and because phase contrast enhances the
+gradient, while the space between them is filled by the acyl chains. A
+specimen built from two Gaussians omits the acyl core, and the simulator
+then applies the imaging contrast a second time.
 
-That appearance is an *imaging* signature. Two dark lines arise because
-the headgroups are locally denser and because CTF phase contrast enhances
-the gradient, not because the space between them is empty. Building the
-appearance into the specimen therefore counts it twice, since the
-simulator then images that specimen, and it deletes the acyl core the
-bilayer actually holds.
+In a single slice the headgroup peaks dominate and the two profiles are
+comparable. In projection, which integrates through the membrane, the
+two-Gaussian form carries 53 V·Å against 254 V·Å for the measured profile,
+a factor of 4.8 less projected membrane contrast.
 
-The cost is invisible where it was looked for and dominant where it was
-not. In a single slice the headgroup peaks dominate and the two profiles
-look comparable. In a projection, which integrates through the membrane,
-the analytic form carries 53 V·Å against the measured profile's 254 — a
-4.8× shortfall in projected membrane contrast.
+## Amplitude
 
-## Amplitude: why there is no longer one
+\(\psi(d)\) is used as measured, in volts. No amplitude scalar rescales
+it, and no parameter scales the contrast of a membrane. Contrast that
+varies between real membranes comes from defocus, ice thickness and lipid
+composition.
 
-There is no amplitude scalar. \(\psi(d)\) is used as measured, in volts,
-and nothing rescales it to a peak.
+\(\psi(d)\) is a plane average, the mean potential over a plane at
+height \(d\), and is commensurate only with another plane average. The
+peak of a single rendered atom cannot calibrate it, because an atom's
+centre is a cusp with no grid-independent value: phosphorus measures
+400.5 V at 0.5 Å sampling, 26.9 V at 2.0 Å and 4.1 V at 4.0 Å.
 
-One was fitted until 2026-08-30, by rendering each unique species in the
-lipid template as a **single isolated atom** and taking the tallest raw
-peak, most often the phosphate phosphorus. The reasoning was that
-averaging the full patch laterally diluted that peak roughly 20-fold and
-so could not be the right reference.
-
-Both halves of that were wrong. The dilution was measured over the whole
-patch, including its under-populated jittered edges, which
-`compute_bilayer_profile` never averages over. And an atom's own centre
-is a cusp: phosphorus measures 400.5 V at 0.5 Å sampling, 26.9 V at 2.0 Å
-and 4.1 V at 4.0 Å, so it has no grid-independent value and cannot
-calibrate anything at any voxel size. The fitted amplitude overstated the
-bilayer 5.1×.
-
-The rule that failure illustrates still governs anything compared against
-this profile: \(\psi(d)\) is a plane average, the mean potential over a
-plane at height \(d\), and a plane average is commensurate only with
-another plane average.
-
-A general principle recurs here: **the smoothness real cryo-ET membranes
-show comes from the microscope's resolution limits, applied to the ground
-truth after the generator builds it** (CTF, multislice, detector MTF; see
-[Forward simulation](../forward-simulation.md)), not from pre-averaging
-the ground truth itself.
+The smoothness of membranes in experimental tomograms comes from the
+resolution limits of the microscope (transfer function, multiple
+scattering, detector MTF; see
+[Forward simulation](../forward-simulation.md)), which the simulator
+applies to the specimen after it is built. The specimen itself is not
+pre-averaged.
 
 ### What anchors the scale
 
-One identity, with no free parameter. Integrated across the bilayer,
-\(\psi\) is fixed by chemistry alone:
+The scale is fixed by one identity with no free parameter. Integrated
+across the bilayer, \(\psi\) is determined by composition:
 
 \[
 \int \psi(z)\,dz = \frac{2 \times (\text{scattering per lipid})}
@@ -129,18 +112,9 @@ predicts the mean inner potential of sweet-potato β-amylase (PDB 1FA2;
 Cheong et al. 1995) as 7.03 V against 7.00 V measured by rendering it, so
 the check is not circular.
 
-Hydrogen is load-bearing in that census. POPC's 82 hydrogens are a
-quarter of the molecule's total scattering, and a template omitting them
-carries only 59% of a real lipid.
-
-There is deliberately no knob to scale a membrane's contrast up or down.
-A `membrane_scale_range` existed until 2026-08-31, drawing a per-instance
-multiplier from `(0.5, 1.0)`, and it was part of how the calibration error
-above stayed hidden: a bilayer 5.1x too bright, dimmed 0.75x on average,
-reads as merely wrong rather than obviously wrong. Contrast that varies
-between real membranes comes from defocus, ice thickness and lipid
-composition, which are modelled in their own right; an arbitrary
-multiplier on one species' potential is not a model of any of them.
+Hydrogen contributes a quarter of the total: POPC's 82 hydrogens account
+for 25% of the molecule's scattering, and a template omitting them carries
+59% of a full lipid.
 
 ## Rendering on the output grid
 
@@ -182,11 +156,13 @@ available without a mesh or a KD-tree. Placement uses that directly:
    field's grid are moved by Newton iteration along the unit normal
    \(\hat{\mathbf{n}} = \nabla\phi / |\nabla\phi|\):
    \(\mathbf{x} \leftarrow \mathbf{x} - \phi(\mathbf{x})\,\hat{\mathbf{n}}(\mathbf{x}) / \max(\partial_{\hat{\mathbf{n}}}\phi, 1)\).
-   The slope term is required because a field built by a distance
-   transform has no voxel centre within one spacing of the surface, so
-   \(\phi\) changes by two spacings across the cell that straddles it. A
-   step of \(\phi\) alone overshoots there and oscillates about the
-   surface without converging.
+   A membrane field is a signed distance, so the slope
+   \(\partial_{\hat{\mathbf{n}}}\phi\) is close to 1 and the step is
+   close to \(\phi\). The slope is measured so that a field steeper than
+   a distance, on which a step of \(\phi\) would overshoot, still
+   converges, and the clamp keeps a step no longer than \(|\phi|\). Up to
+   20 candidates are drawn per requested site, and a candidate is kept
+   when it lies within 1 Å of the surface.
 2. **Reject crowded sites**, enforcing `min_transmembrane_spacing`
    centre-to-centre.
 3. **Orient.** Align the protein's canonical axis to the local normal,
@@ -194,32 +170,30 @@ available without a mesh or a KD-tree. Placement uses that directly:
    construction CTS and polnet both use; Purnell et al. 2023;
    Martinez-Sanchez et al. 2024).
 4. **Set the depth.** Translate along the aligned axis so the
-   transmembrane span's midpoint sits at the bilayer mid-plane. Never
-   rescale: hydrophobic mismatch between a protein's real span and the
-   local bilayer thickness is a genuine biophysical effect, not something
-   to hide by stretching the structure.
+   transmembrane span's midpoint sits at the bilayer mid-plane. The
+   structure is not rescaled: hydrophobic mismatch between a protein's
+   span and the local bilayer thickness is a physical effect and is
+   retained.
 
-"Canonical axis" means the structure's **longest principal axis of
-inertia**, not its file z-axis. A deposited structure's native axes are an
-artifact of how it was solved; for a membrane protein with a large
-asymmetric extramembrane domain, that domain's real spatial extent is the
-physically meaningful "sticks out of the membrane" direction. Confirmed
-empirically on a real structure: its principal axis diverged far from
-its native z-axis, and depth-centering along the wrong one left the
-extramembrane domain pointing off at an angle. The generator doesn't
-resolve the *sign* of that axis. With no topology information
-(cytoplasmic vs. extracellular) to break the symmetry, which end becomes
-\(+z\) is an arbitrary but deterministic PCA-sign choice.
+The canonical axis is the structure's longest principal axis of inertia.
+The z-axis of a deposited file depends on how the structure was solved and
+need not lie along the membrane normal, whereas the principal axis follows
+the extent of the molecule, including any extramembrane domain. The
+generator does not resolve the sign of the axis: without topology
+information (cytoplasmic or extracellular), the end that becomes \(+z\)
+is a deterministic but arbitrary choice of the principal-component sign.
 
 `frequency` sets both how many sites are requested and how they are
 shared out: the generator samples `sum(frequency)` sites over all species,
 then chooses a species per site by weighted random draw on `frequency`. In a
 TOML config the same field is spelled `n_copies` on a
 `[[membrane_transmembrane_specs]]` entry, and counts per membrane instance.
-The requested site count isn't guaranteed: if the surface is
-too small for that many well-spaced sites, the generator warns and places
-what it found. Sites are sampled on the outermost membrane of an
-organelle only (see [Membrane shape](../membrane-shape/index.md#limitations)).
+The requested site count is an upper bound: if the surface is too small
+for that many well-spaced sites, the generator warns and places those it
+found. Sites are sampled on the outermost membrane of an organelle only
+(see [Membrane shape](../membrane-shape/index.md#limitations)). In a
+tomogram, a placement whose centre falls outside the volume or on the
+carbon film is removed from the ground truth with a warning.
 
 ## Parameters at a glance
 
@@ -227,10 +201,19 @@ organelle only (see [Membrane shape](../membrane-shape/index.md#limitations)).
 |---|---|---|
 | `bilayer_thickness` | Phosphate-to-phosphate leaflet spacing \(t\), Å | 37.0 |
 | `bilayer_layer_sigma_angstrom` | Additional Gaussian broadening along \(z\), Å | 0.0 |
-| `min_transmembrane_spacing` | Minimum centre-to-centre site spacing, Å | 40.0 |
+| `min_transmembrane_spacing` (TOML `membrane_min_transmembrane_spacing`) | Minimum centre-to-centre site spacing, Å | 40.0 |
 | `transmembrane_occupancy_fraction` | Protein-over-lipid blending threshold, as a fraction of \(\psi_{\max}\) (see below) | 0.05 |
 | `frequency` (per spec; TOML `n_copies`) | Site count contributed by the species, and its weight in the per-site draw | 1 |
-| `tm_span_mask` (per spec) | Atom mask selecting the membrane-spanning region | None (full z-extent) |
+| `tm_span_mask` (per spec; Python API only) | Atom mask selecting the membrane-spanning region | None (full z-extent) |
+
+Names are the Python arguments. In a `specter build tomogram` config,
+`bilayer_thickness`, `bilayer_layer_sigma_angstrom`,
+`transmembrane_occupancy_fraction` and `parameterization` are set per
+`[[membrane]]` table, and the minimum spacing is the top-level field
+`membrane_min_transmembrane_spacing`. A `[[membrane_transmembrane_specs]]`
+entry reads `pdb_source`, `n_copies` and `parameterization` only, so
+`tm_span_mask` is available from Python alone; it is ignored when a spec
+supplies a prebuilt `template`.
 
 \(t\) defaults to 37.0 Å, the phosphate-to-phosphate spacing \(D_{HH}\)
 measured by X-ray scattering for fully hydrated fluid POPC at 30 °C
@@ -238,11 +221,8 @@ measured by X-ray scattering for fully hydrated fluid POPC at 30 °C
 Fluid phosphatidylcholines span 35–38 Å: the same measurement gives
 35.3 Å for DMPC and 36.7 Å for DOPC, and a review of earlier measurements
 lists 36.0 Å for DMPC, 36.9 Å for DOPC and egg PC, and 38.3 Å for DPPC at
-50 °C (Nagle & Tristram-Nagle 2000). The default was 30.0 until
-2026-08-30, the midpoint of polnet's `MB_THICK_RG` (25–35 Å;
-Martinez-Sanchez et al. 2024), a range sitting entirely below the
-experimental one. The reference template's own spacing is 40 Å, so the
-default rescales it by 0.925.
+50 °C (Nagle & Tristram-Nagle 2000). The reference template's own spacing
+is 40 Å, so the default rescales it by 0.925.
 
 `transmembrane_occupancy_fraction` does not set how many proteins are
 placed. It sets where an inserted protein replaces the lipid instead of
@@ -255,31 +235,28 @@ between. The midpoint of that band, \(f\,\psi_{\max}\), is the boundary
 that assigns a voxel to the protein's instance label rather than to the
 membrane label.
 
-`bilayer_layer_sigma_angstrom` is *additional* broadening, and defaults to none.
-It set the leaflet peak width of the analytic profile; the measured
-profile carries whatever width its atomic model implies, and the
-renderer averages it over the output voxel separately, so the setting
-adds blur and sets no width.
+`bilayer_layer_sigma_angstrom` is additional broadening and defaults to
+none. The measured profile carries the width its atomic model implies, and
+the renderer averages it over the output voxel separately, so the setting
+only adds blur.
 
 ## Limitations
 
-- **The reference lipid template is schematic**, and it now sets the
-  entire profile rather than just a scale factor. Its census is exact POPC
-  stoichiometry, so the integrated potential is anchored to chemistry, but
-  the per-leaflet atom z-offsets are hand-picked from bilayer structural
-  biology plus jitter, not a relaxed or MD-equilibrated structure. The
+- **The reference lipid template is schematic**, and it sets the entire
+  profile. Its composition is exact POPC stoichiometry, so the integrated
+  potential is anchored to chemistry, but the per-leaflet atom z-offsets
+  are chosen from bilayer structural data with added jitter and are not a
+  relaxed or MD-equilibrated structure. The
   distribution of that integral along \(z\) is therefore modelled, and
   the template's own 40 Å phosphate spacing sits about 2 Å above the
-  35–38 Å measured for fluid phosphatidylcholines. Sourcing \(\psi(z)\)
-  from an MD snapshot or from published component density profiles is the
-  open item.
+  35–38 Å measured for fluid phosphatidylcholines.
 - **No leaflet asymmetry.** \(\psi(d)\) is symmetric about the mid-plane;
   real membranes are not.
 - **No lipid composition.** One profile per membrane instance, with no
   notion of rafts, cholesterol, or local thickness variation.
-- **Depth alignment defaults to the full z-extent** when you don't give a
-  `tm_span_mask`, which is wrong for a protein with a large soluble domain
-  on one side only.
+- **Depth alignment defaults to the full z-extent** without a
+  `tm_span_mask`, which misplaces a protein with a large soluble domain on
+  one side only.
 
 ## References
 

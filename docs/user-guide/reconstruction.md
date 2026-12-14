@@ -1,35 +1,55 @@
 # Reconstruct a volume
 
-Ghostbuster is the inverse of the forward simulator: it refines a 3D
-scattering potential (and, optionally, per-particle rotations, translations,
-and defocus) so that the same forward model `specter simulate particles`
-uses reproduces a stack of experimental images. The forward pipeline goes
-coordinates &rarr; images; `specter reconstruct particles` goes the other
-way, images &rarr; volume. See [Pipeline overview](../concepts/pipeline-overview.md)
-and [Forward simulation](../concepts/forward-simulation.md) for the model it
-fits against.
+`specter reconstruct particles` fits a 3D scattering potential to a stack of
+experimental particle images through the forward model that
+`specter simulate particles` uses. The poses and CTF parameters come from a
+CryoSPARC (Punjani et al. 2017) refinement and are held fixed by default.
+[Pipeline overview](../concepts/pipeline-overview.md) and
+[Forward simulation](../concepts/forward-simulation.md) describe the model
+that is fitted. The command is also available as
+`specter ghostbuster particles`.
 
-`specter reconstruct particles` is also reachable as `specter ghostbuster
-particle`: the two names run the same command, so it answers to whichever
-one you or the docs use.
+This page covers single-particle reconstruction. Tilt-series reconstruction
+(`specter reconstruct tomogram`) is described in
+[Reconstruct a tomogram](tomogram-reconstruction.md).
 
-This covers single-particle reconstruction. Cryo-ET tilt-series
-reconstruction (`specter reconstruct tomogram`, and
-`TomogramGhostbuster`/`TomogramReconstructor` in the Python API) is described
-in [Reconstruct a tomogram](tomogram-reconstruction.md).
+## Prerequisites
+
+- A CryoSPARC particle `.cs` file from a refinement. It supplies the poses,
+  the CTF parameters, the per-particle scale and the half-set labels of each
+  particle. RELION `.star` files are not read by this command.
+- The particle stack (`.mrc`/`.mrcs`) in the `.cs` file's row order: row *i*
+  of the `.cs` file is slice *i* of the stack. A stack that the `.cs` file
+  reports to be in another order is refused; see
+  [Pairing rows to images](#pairing-rows-to-images).
+- The total fluence of the dataset in e⁻/Å². It sets the Poisson statistics
+  that weight the loss, so it must be the measured value.
+- A CUDA GPU. `--device cpu` runs the same fit at 32-bit precision and is
+  much slower.
 
 ## Basic usage
 
-Every run loads a TOML config first, then applies any flags you pass on the
-command line as overrides:
+Three settings have no default and are required:
 
 ```bash
-specter reconstruct particles --config configs/reconstruct.toml
+specter reconstruct particles \
+    --cs_path particles.cs \
+    --images_path particles.mrcs \
+    --dose 40
 ```
 
-`configs/reconstruct.toml` has no runnable default: unlike the simulator
-configs, its `[data]` section must name a real CryoSPARC (Punjani et al.
-2017) dataset. Copy it and fill in the two paths reconstruction reads from:
+The run reconstructs half-sets A and B independently, solves each to
+convergence, and computes the Fourier shell correlation (FSC) between the two
+half-maps. Every reconstruction is a tracked job: the files are written to
+`reconstructions/J001/` (then `J002`, and so on) under the project root,
+which is the nearest parent directory holding a `.specter` marker. On first
+use the command offers to create the marker in the current directory. See
+[Outputs](#outputs) for the files and [Manage jobs](jobs.md) for the
+directory layout.
+
+The same settings can be kept in a TOML file. `configs/reconstruct.toml` in
+the repository lists every field; its `[data]` paths are placeholders and
+must be replaced before the file runs:
 
 ```toml
 [data]
@@ -38,270 +58,39 @@ images_path = "path/to/particles.mrcs"
 dose = 40.0
 ```
 
-`cs_path` supplies poses, CTF parameters, and per-particle scale; `images_path`
-is the particle stack it pairs with. `dose` sets the Poisson
-statistics that weight the loss, so match it to the dataset's real fluence,
-not a placeholder. Reconstruction currently reads CryoSPARC `.cs` only:
-there is no RELION `.star` equivalent yet, unlike the [CryoSPARC dataset
-twin](dataset-twin.md) path on the forward side (see [Generate a particle
-stack](particle-stack.md#example-matching-empiar-11377) for a worked
-`.cs`-driven example).
-
-The forward model predicts electron counts per pixel, so the stack is
-brought into those units before the fit. `image_units` states what the
-stack holds. The default, `"normalized"`, is a CryoSPARC or RELION stack:
-zero mean and unit variance. Each image is first brought to the polarity
-the detector recorded by its `blob/sign` (-1, inverted contrast, when the
-`.cs` file does not record one), then mapped to counts as `sqrt(N) * x + N`, where `N` is `dose` times the
-pixel area. `"counts"` is a stack already in electrons per pixel, such as
-one written by `specter simulate particles` with
-`normalize_particles = false`, and is used unchanged. The units are never
-inferred from the image statistics, because a stack's mean and variance do
-not identify its units reliably.
-
-### Pairing rows to images
-
-Row *i* of the `.cs` file is slice *i* of the stack. That is the contract,
-and it is the one that survives a dataset being copied between machines,
-where a CryoSPARC project's own layout does not.
-
-CryoSPARC does not write its stacks that way. It records where each row's
-image really is in two columns, `blob/path` and `blob/idx`, and a Restack
-Particles job writes its output in the order it reads its inputs rather than
-in the order of the rows it emits, leaving `blob/idx` a permutation. Reading
-such a stack by row pairs every pose with a different particle's image. The
-failure is silent: the images are real particles, the poses are real poses,
-the loss falls, every per-image and rotationally averaged diagnostic looks
-healthy, and the map is wrong.
-
-So the contract is checked rather than assumed. When the `.cs` file carries
-`blob/idx`, or a sibling `.cs` of the same particle group does, and it says
-the stack is not in row order, the run is refused:
-
-```
-particles.cs says its images are not in row order: row 0 is slice 370 of
-batch_0_restacked.mrc, not slice 0.
+```bash
+specter reconstruct particles --config reconstruct.toml --epochs 10
 ```
 
-When there is nothing to check against, which is the ordinary state of a
-passthrough file separated from its siblings, row order is still the
-contract; it simply cannot be verified.
+A flag given on the command line overrides the file. The
+[command reference](../api/cli/reconstruct.md#specter-reconstruct-particles)
+documents every field.
 
-Two ways past a refusal. Put the dataset into row order once, with
-`specter.io.write_row_ordered_csfile`:
+## Checking a run first
 
-```python
-from specter.io import write_row_ordered_csfile
-
-write_row_ordered_csfile("J398/J398_passthrough_particles.cs", "j398.cs")
-```
-
-That **reorders the rows**, not the images: the stack stays where CryoSPARC
-wrote it, and `j398.cs` comes out sorted into its slice order, with each pose
-carried onto its own particle's row and `blob/idx` equal to the row number. On
-a 1000-particle set that is a 628 KB file written in under a second, against
-774 MB to rewrite the stack. It also merges the poses and the image addresses
-into one file, which a CryoSPARC particle group keeps separate.
-
-Reordering rows needs them to account for every slice of one stack, since row
-*i* can only be slice *i* if slice *i* belongs to the set at all. Passing
-`stack_out` writes a new stack in the metadata's row order instead, which
-handles a subset or several source stacks and produces a pair that reads on a
-machine the CryoSPARC project is not on:
-
-```python
-write_row_ordered_csfile(
-    "J398/J398_passthrough_particles.cs", "j398.cs", stack_out="j398.mrcs"
-)
-```
-
-Either form has to run where `blob/path` still resolves and every `.cs` of the
-particle group is present. Or skip it and read the CryoSPARC stack in place,
-unchanged:
+`--test_run` fits one epoch on images binned by `--bin_factor` (default 8)
+and stops:
 
 ```bash
-specter reconstruct particles ... --address_by_blob_idx true
+specter reconstruct particles \
+    --cs_path particles.cs --images_path particles.mrcs --dose 40 \
+    --test_run true
 ```
 
-Before committing to a full run, exercise every code path on a fraction of
-the cost:
+It reads every `.cs` field, applies every physics setting and writes the
+output layout of a full run, so a mistake in the inputs appears within
+seconds. A gold-standard test run also performs one iteration of the
+converged solve.
 
-```bash
-specter reconstruct particles --config configs/reconstruct.toml --test_run true
-```
-
-`--test_run` fits one epoch on `--bin_factor`-binned images (default 8) and
-stops. It touches every `.cs` field, every physics setting, and the output
-layout a full run would, so a config mistake surfaces in seconds instead of
-after a multi-hour job. The
-[command reference](../api/cli/reconstruct.md#specter-reconstruct-particles) documents
-every field.
-
-## The gold-standard workflow
-
-`--halfset gold` is the default, not `--halfset all`. A bare `specter
-reconstruct particles` run splits the particle stack into two halves, A and
-B, reconstructs each independently, and computes the FSC (Harauz & van Heel
-1986) between the two resulting half-maps. This is the same
-independent-validation idea CryoSPARC and RELION use to report resolution
-without a model bias (Henderson et al. 2012; Scheres & Chen 2012).
-`--halfset all` reconstructs every particle into a single volume, ignoring
-the split; `--halfset A` or `--halfset B` reconstructs one half alone, useful
-for a quick look at a single volume before committing to a paired run.
-
-The two halves run as separate worker processes. When `--device` names at
-least two devices, the halves run in parallel and divide the devices
-between them: half A takes every other device starting with the first, and
-half B the rest, so `--device 0,1` gives each half one GPU and
-`--device 0,1,2,3,4,5,6,7` gives A GPUs 0, 2, 4 and 6 and B GPUs 1, 3, 5
-and 7. An odd number of devices gives A one more than B. A half given
-several devices runs both stages data-parallel across them (see
-[Compute](#compute)), in a process group of its own, so the two halves
-never communicate. With one device the halves run sequentially.
-
-### The converged solve
-
-A gold-standard run has two stages. The first fits each half with Adam for
-`--epochs` passes over its particles, as described above. The second,
-selected by `--solver converged` (the default), solves each half to the
-minimum of the same image loss plus a Wiener prior:
-
-$$
-\frac{1}{2}\sum_i \lVert y_i - p_i(V) \rVert^2
-+ \frac{1}{2}\sum_k \lambda(k)\,\lvert \hat V(k) \rvert^2,
-\qquad
-\lambda(k) = \frac{\bar W(k)}{\mathrm{SSNR}(k)},
-$$
-
-where $p_i$ is the forward model's prediction of image $i$, $\bar W(k)$ the
-curvature of the data term averaged over a Fourier shell, and
-$\mathrm{SSNR}(k) = \mathrm{FSC}(k) / (1 - \mathrm{FSC}(k))$ the
-signal-to-noise ratio of one half-map, computed from the FSC averaged over
-five shells and made non-increasing with resolution. Where the FSC hovers
-near zero, its shell-to-shell noise would otherwise change $\lambda$ by an
-order of magnitude between neighbouring shells. This is the prior RELION places on a
-reconstruction (Scheres 2012). The FSC comes from the two Adam
-half-maps after a mask: `--fsc_mask` when it is a map on the reconstruction's
-grid (a mask on any other grid is not used, with a warning, outside
-`--test_run`), otherwise an auto-tightened mask, written to `mask_auto.mrc`, built
-the way CryoSPARC's
-[resolution mask](https://guide.cryosparc.com/processing-data/tutorials-and-case-studies/tutorial-dynamic-masking-in-refinements-v5.0)
-is described. The mean of the halves, weighted by their FSC inside a soft
-sphere, is thresholded at half its maximum; the mask is 1 within $2r$ of
-that region and falls along a cosine to 0 at $5r$. The length $r$ starts at
-the soft-sphere FSC = 0.143 resolution and decreases in steps of 0.125 Å,
-and the mask kept is the tightest whose FSC crosses 0.143 within two Fourier
-shells of its noise-substituted FSC (Chen et al. 2013), the FSC of the
-halves with their phases randomised beyond FSC = 0.8, which measures the
-correlation a mask introduces by itself. On CryoSPARC's half-maps of
-EMPIAR-13202, 10551 and 12391 this mask agrees with the one CryoSPARC wrote
-to within 4% in volume, and the SSNR the two masks give differs by less than
-1% at the median. Each half is then minimised by preconditioned
-nonlinear conjugate gradients from its Adam map: every iteration sums the
-gradient over all of the half's particles, the step length comes from that
-gradient's slope along the search direction and the loss's curvature along
-it, measured on a random 5% of particles, and the preconditioner is
-$1 / (\bar W(k) + \lambda(k))$. Symmetry enters as part of the model: the
-solver varies a map $U$ and predicts the images of its point-group average
-$S(U)$, so it never assumes that averaging an averaged map leaves it
-unchanged, which for I1 holds only inside the inscribed sphere.
-
-Adam on mini-batches stops at a level set by its learning rate and batch
-size, and a map fitted without a prior over-fits the frequencies the data do
-not determine. The minimiser of the regularised loss is instead a
-Wiener-filtered map. Multiplying it by $1 + 1/\mathrm{SSNR}(k)$ undoes the
-filter and gives the unfiltered half-map, which is what an FSC and later
-sharpening expect. `--solver_iterations` (default 4) sets the number of
-iterations. On EMPIAR-13202 at 100 kV (125,000 particles per half, a
-300-voxel box) four iterations from five Adam epochs reached the same map as
-sixteen iterations, to $1 - \mathrm{FSC} \le 3 \times 10^{-6}$ in every band.
-An iteration costs about one Adam epoch. `--solver adam` keeps the Adam maps
-as the result.
-
-On several devices the solve is data-parallel. Every quantity an
-iteration takes from the particles (the gradient, the loss, the curvature
-probes and the line search's loss changes) is a sum over them, so each
-device sums a contiguous share of the particles against its own copy of the
-map, and the shares are summed across the devices before the
-conjugate-gradient update, which every device then takes identically. The
-map and each search direction are copied from the first device to the
-others before the particles see them, so the devices cannot drift apart by
-rounding. The result is the single-device solve's up to the order of the
-summation.
-
-`solver_batchsize` sets how many particles pass through the forward model
-at once, on each device. It changes speed and device memory, not the solution, since every
-iteration sums over all particles. The default, `"auto"`, predicts the
-largest batch that fits before the solve begins. It runs one gradient pass
-and the line search's two passes on a single batch, while holding as many
-map-sized arrays as an iteration holds, and measures the peak device memory.
-Probes at one and two particles give a first estimate, and a third probe at
-a quarter of that estimate gives the line $m(b) = m_0 + m_1 b$ through the
-peaks at two particles and at the third probe, which is solved for the
-largest $b$ with $m(b) \le 0.85\,F$, where $F$ is the free device memory.
-Memory does not grow linearly from the first particle to the second, so the
-line is drawn through the larger batches. Every pass is split into batches
-equal to within one particle, since a short last batch fragments PyTorch's
-memory cache and raises the peak above what the probe measured. The peak is read
-from the driver for this process (NVML), because cuFINUFFT, which evaluates
-the anisotropic-magnification warp, the exact rotation and the exact
-point-group average, allocates outside PyTorch, where PyTorch's own memory
-statistics do not see it. An integer fixes the batch. The prediction is made
-in advance because an allocation that fails inside cuFINUFFT leaves the
-CUDA context unusable, so the batch cannot be found by halving it after an
-out-of-memory error. Halving remains as a fallback for errors raised by
-PyTorch's allocator, which it can recover from. The batch reached and the
-fit are recorded in `job.json`.
-
-### Sharing a reference between halves
-
-`--fsc_ref` and `--cryosparc_ref` log a map-to-model FSC against a known
-reference on every epoch, for reporting only. The reconstruction never
-optimises against it. `--cryosparc_ref` accepts a comma-separated
-`"<A>,<B>"` pair as well as a single path. The pair matters for a
-gold-standard run: it reconstructs both halves from one config, so without
-the pair both halves would be plotted against the same CryoSPARC half-map,
-silently mislabelling one of the two overlays. A single path works for
-`--halfset A`/`B`/`all`, where you compare only one half (or the whole
-stack).
-
-### Outputs
-
-A gold-standard run writes, into its job directory:
-
-- `volume_A.mrc` / `volume_B.mrc`: the two half-map reconstructions. With
-  the converged solve these are the unfiltered half-maps.
-- `volume_A_filtered.mrc` / `volume_B_filtered.mrc`: the minimisers of the
-  regularised loss, which are Wiener-filtered.
-- `volume_A_adam.mrc` / `volume_B_adam.mrc`: the Adam stage's half-maps.
-- `fsc_gold_standard_adam.png`: the half-map FSC of the Adam stage.
-- `mask_auto.mrc`: the mask the SSNR was measured in, when `--fsc_mask` did
-  not supply one.
-- `epochs/<NNN>_A.mrc` / `epochs/<NNN>_B.mrc`: per-epoch snapshots of each
-  half.
-- `epochs/volume_<NNN>_A.png` / `epochs/volume_<NNN>_B.png`: a preview
-  figure of each half's volume at every epoch, for checking progress without
-  opening the `.mrc` files.
-- `fsc_gold_standard.png`: the final half-map FSC, written once both
-  halves finish, with the masked FSC drawn as well when there is a mask:
-  the one the prior used, or `--fsc_mask` on the reconstruction's grid when
-  `--solver adam`. `job.json` records both crossings
-  (`resolution_gold_standard` and `resolution_gold_standard_masked`) and
-  which mask (`resolution_gold_standard_mask`).
-- `epochs/fsc_halfmap_<NNN>.png`: the half-map FSC recomputed after
-  *every* epoch, not once at the end. Whichever worker finishes an epoch
-  second finds its sibling's volume already on disk and computes the pair;
-  the one that finishes first has nothing to compare against yet and skips.
-- `epochs/fsc_<NNN>_A.png` / `epochs/fsc_<NNN>_B.png`: per-epoch
-  map-to-model FSC against `--fsc_ref`, if you passed one.
+## Worked example
 
 The run below reconstructs data whose answer is known.
 `docs-figures/cli_guides/reconstruction.py` writes a 1000-row `.cs` from the
 64-particle EMPIAR-11377 (Fromm et al. 2023) refinement in
 `docs-figures/data/`, with random poses, defoci between 1 and 2 µm and the
-rows assigned alternately to halves A and B. `specter simulate particles` images 8B0X at those poses, and the
-shipped config reconstructs both halves from the stack, with the rendered
-model as `--fsc_ref`:
+rows assigned alternately to halves A and B. `specter simulate particles`
+images 8B0X at those poses, and the shipped config reconstructs both halves
+from the stack, with the rendered model as `--fsc_ref`:
 
 ```bash
 --8<-- "docs-includes/cli-guides/reconstruction-simulate.txt"
@@ -327,108 +116,187 @@ Nyquist, so the `resolution_gold_standard` that `job.json` records is
 at 5.8 Å.
 ///
 
-Reconstruction records four resolution numbers per epoch in `job.json`:
-map-to-model and half-map, each masked and unmasked. Map-to-model needs
-`--fsc_ref` to exist at all; the masked entries additionally need
-`--fsc_mask`, and skip if a `--test_run`'s binning leaves the mask's shape
-mismatched against the volume. Each of the four degrades independently
-rather than failing the run: a config with no reference map has no
-map-to-model entries; it doesn't crash the run. The masked
-numbers come from a separate computation, not read off the figures: the
-plotting helpers always report the *unmasked* crossing even when the curve
-they draw is masked.
+The run above took 1 m 31 s on one GPU for 500 particles per half at a
+128-voxel box.
+
+## Outputs
+
+A gold-standard run writes, into its job directory:
+
+- `volume_A.mrc` / `volume_B.mrc`: the two half-map reconstructions. With
+  the converged solve these are the unfiltered half-maps.
+- `volume_A_filtered.mrc` / `volume_B_filtered.mrc`: the minimisers of the
+  regularised loss, which are Wiener-filtered.
+- `volume_A_adam.mrc` / `volume_B_adam.mrc`: the Adam stage's half-maps.
+- `fsc_gold_standard_adam.png`: the half-map FSC of the Adam stage.
+- `mask_auto.mrc`: the mask the SSNR was measured in, when `--fsc_mask` did
+  not supply one.
+- `epochs/<NNN>_A.mrc` / `epochs/<NNN>_B.mrc`: per-epoch snapshots of each
+  half.
+- `epochs/volume_<NNN>_A.png` / `epochs/volume_<NNN>_B.png`: a preview
+  figure of each half's volume at every epoch, for checking progress without
+  opening the `.mrc` files.
+- `fsc_gold_standard.png`: the final half-map FSC, written once both
+  halves finish, with the masked FSC drawn as well when there is a mask:
+  the one the prior used, or `--fsc_mask` on the reconstruction's grid when
+  `--solver adam`. `job.json` records both crossings
+  (`resolution_gold_standard` and `resolution_gold_standard_masked`), which
+  mask was used (`resolution_gold_standard_mask`), the masked crossing
+  corrected by noise substitution (`resolution_gold_standard_corrected`) and
+  the measurements of the mask's own correlation (`mask_check`). When the
+  mask correlates the halves by itself the run warns that the FSC mask is
+  too tight, and `fsc_gold_standard.png` draws the noise-substituted curve
+  beside the masked one.
+- `epochs/fsc_halfmap_<NNN>.png`: the half-map FSC after each epoch,
+  computed by whichever half finishes that epoch second.
+- `epochs/fsc_<NNN>_A.png` / `epochs/fsc_<NNN>_B.png`: per-epoch
+  map-to-model FSC against `--fsc_ref`, when one is given.
+- `fsc_A.png` / `fsc_B.png`: the map-to-model FSC of each final half-map,
+  when `--fsc_ref` is given. A `--halfset all` run writes `fsc.png`.
+
+`job.json` records four resolution numbers per epoch: map-to-model and
+half-map, each masked and unmasked. The map-to-model entries require
+`--fsc_ref`, and the masked entries require `--fsc_mask`; an entry whose
+input is absent is omitted. A masked entry is also omitted when the binning
+of a `--test_run` leaves the mask on a different grid from the volume. The
+masked numbers are computed separately from the figures, which always
+annotate the unmasked crossing.
+
+## Choosing settings
+
+| Setting | Default | When to change it |
+|---|---|---|
+| `--scattering_model` | `rytov` | `rytov` is the cheapest model that carries Ewald-sphere curvature, and the model runs once per particle per step. `multislice` adds multiple scattering at a higher cost per step. `ctf` is the linear weak-phase model on a flat Ewald sphere, which is a reconstruction without Ewald correction. `firstborn` and `projection` are also available. |
+| `--epochs` | 5 | Passes of the Adam stage over each half. The converged solve that follows needs only a starting map, so more epochs are rarely required. |
+| `--batchsize` | 3 | Particles per Adam step, over all devices. |
+| `--solver` | `converged` | `adam` keeps the Adam maps and skips the converged solve. |
+| `--symmetry` | none (C1) | The point group of the particle, for example `C3`, `D7` or `I1`. See [Symmetry](#symmetry). |
+| `--ews_curvature_sign` | `negative` | A property of the instrument. Reconstruct a new dataset with both signs. See [Ewald-sphere curvature sign](#ewald-sphere-curvature-sign). |
+| `--n_particles` | all | Reconstruct only the first N particles, for a quick trial. |
+| `--image_units` | `normalized` | `counts` for a stack already in electrons per pixel. See [Image units](#image-units). |
+
+The Adam stage is further controlled by `--lr` (0.1, the learning rate of the
+volume), `--scheduler` (`LambdaLR`) and `--lr_decay` (0.1). Three settings
+alter the forward model: `--alpha` overrides the amplitude contrast recorded
+in the `.cs` file, `--bfactor` applies an isotropic B-factor envelope in Å²,
+and `--klim` band-limits the simulated images to a fraction of Nyquist.
+
+## Image units
+
+The forward model predicts electron counts per pixel, so the stack is
+brought into those units before the fit. `--image_units` states what the
+stack holds. The default, `normalized`, is a CryoSPARC or RELION stack with
+zero mean and unit variance. Each image is first brought to the polarity the
+detector recorded, by its `blob/sign` (−1, inverted contrast, when the `.cs`
+file does not record one), and then mapped to counts as `sqrt(N) * x + N`,
+where `N` is `dose` times the pixel area. `counts` is a stack already in
+electrons per pixel, such as one written by `specter simulate particles`
+with `normalize_particles = false`, and is used unchanged. The units are
+never inferred from the image statistics, because the mean and variance of a
+stack do not identify its units reliably.
+
+## The gold-standard workflow
+
+`--halfset gold` is the default. The run splits the particle stack into the
+two halves labelled in the `.cs` file, reconstructs each independently, and
+computes the FSC (Harauz & van Heel 1986) between the two half-maps, which
+reports resolution without model bias (Henderson et al. 2012; Scheres & Chen
+2012). `--halfset all` reconstructs every particle into a single volume,
+and `--halfset A` or `--halfset B` reconstructs one half alone.
+
+The two halves run as separate worker processes. When `--device` names at
+least two devices, the halves run in parallel and divide the devices between
+them: half A takes every other device starting with the first, and half B
+the rest, so `--device 0,1` gives each half one GPU. An odd number of
+devices gives A one more than B. A half given several devices runs both
+stages data-parallel across them (see [Compute](#compute)). With one device
+the halves run sequentially.
+
+### The converged solve
+
+A gold-standard run has two stages. The first fits each half with Adam for
+`--epochs` passes over its particles. The second, selected by
+`--solver converged` (the default), minimises the same image loss plus a
+Wiener prior (Scheres 2012) by preconditioned conjugate gradients, starting
+from the Adam map. The prior is built from the FSC of the two Adam half-maps
+inside a mask, which is `--fsc_mask` when that map is on the reconstruction's
+grid and otherwise a mask derived from the half-maps and written to
+`mask_auto.mrc`. `--solver_iterations` (default 4) sets the number of
+iterations, each costing about one Adam epoch. `--solver_batchsize` (default
+`auto`) sets the number of particles per forward pass; it changes speed and
+device memory, and the solution does not depend on it.
+
+The written `volume_A.mrc` and `volume_B.mrc` are the unfiltered half-maps,
+which is what an FSC and later sharpening expect.
+[The converged solve](../concepts/reconstruction-solver.md) gives the
+objective, the construction of the mask and the batch-size prediction.
+
+### Sharing a reference between halves
+
+`--fsc_ref` logs a map-to-model FSC against a known reference on every
+epoch, for reporting only; the reconstruction never optimises against it.
+`--cryosparc_ref` plots CryoSPARC's own reconstruction beside it and has an
+effect only when `--fsc_ref` is given too. It accepts one path or a
+comma-separated `"<A>,<B>"` pair. A gold-standard run reconstructs both
+halves from one config, so the pair is required for each half to be plotted
+against its matching CryoSPARC half-map. A single path is sufficient for
+`--halfset A`, `B` or `all`.
 
 ### Reconstructing halves separately
 
-The two halves don't have to run in the same process invocation. Passing
-the same `--job_id` across two separate calls, `--halfset A` first, then
-`--halfset B`, reconstructs them independently into the same job
-directory. This is useful for running each half on a different machine or
-at a different time:
+The two halves can run as two separate commands. Passing the same `--job_id`
+to a `--halfset A` call and a `--halfset B` call reconstructs them
+independently into the same job directory, for example on different machines
+or at different times:
 
 ```bash
-specter reconstruct particles --config configs/reconstruct.toml \
+specter reconstruct particles --config reconstruct.toml \
     --halfset A --job_id J004
-specter reconstruct particles --config configs/reconstruct.toml \
+specter reconstruct particles --config reconstruct.toml \
     --halfset B --job_id J004
 ```
 
-The second call's `job.json` update folds in what the first call already
-recorded rather than overwriting it, so `results` ends up with the same
-shape (`{"A": ..., "B": ..., "epochs": [...]}`) it would have from a single
-`--halfset gold` run.
-
-## Job tracking
-
-`specter jobs` tracks every reconstruction run the same way it tracks
-every other `specter` pipeline. See [Manage jobs](jobs.md) for the
-directory layout, `job.json` contents, and the `specter jobs`
-list/show/diff CLI. `--project` and `--job_id` behave as documented there.
+The second call merges its entries into the `job.json` the first call
+wrote, so `results` has the shape (`{"A": ..., "B": ..., "epochs": [...]}`)
+of a single `--halfset gold` run. The converged solve runs only for
+`--halfset gold`; see [Limitations](#limitations).
 
 ## Compute
 
 `--device` accepts `cpu`, `cuda`, `cuda:N`, a bare GPU index, or a
-comma-separated list (`0,1`), which trains data-parallel across them, one
-process per GPU. For a gold-standard run the list is first divided between
-the two halves (see [The gold-standard workflow](#the-gold-standard-workflow)),
-and each half is data-parallel across its share.
+comma-separated list (`0,1`), which trains and solves data-parallel across
+the listed devices with one process per GPU. For a gold-standard run the
+list is first divided between the two halves (see
+[The gold-standard workflow](#the-gold-standard-workflow)), and each half is
+data-parallel across its share.
 
 `--batchsize` is the global batch: the particles in one optimisation step,
 whatever the number of devices. With `--batchsize 256` on four GPUs, each
-GPU takes 64 particles of every batch. The particle order is drawn once per
-epoch, as a single device draws it, and each batch is divided among the
-devices in contiguous shares that differ in size by at most one particle,
-so a short last batch can leave a device no particles. Each device weights
-its loss, a mean over its share, by the share's fraction of the batch, and
-the gradients are summed across the devices before the optimiser steps.
-The sum is the gradient of the whole batch's mean loss, so N devices take
-the same steps on the same particles as one device, up to floating-point
-rounding. Under `16-mixed`, the loss scaler's overflow check runs on the
-summed gradient, which is the same on every device, so all devices skip or
-take a step together. A device whose process dies (an out-of-memory kill,
-a failure while loading its share) stops the run within seconds, with an
-error naming the device and how its process ended; the other devices would
-otherwise wait for it until the group's 60-minute communication timeout.
-`--precision`
-sets the training precision (`16-mixed` by default, also `bf16-mixed` or
-`32`, forced to `32` on CPU); `--num_workers` sets dataloader worker processes. It defaults
-to `0`: the particle images are already resident in memory, so workers add
-process startup and interprocess transfers to each batch. You can still
-set it explicitly for a workload where workers help.
+GPU takes 64 particles of every batch. The gradients are summed across the
+devices before the optimiser steps, so N devices take the same steps on the
+same particles as one device, up to floating-point rounding. A device whose
+process ends early (an out-of-memory kill, or a failure while loading its
+share) stops the run with an error naming the device.
 
 `--micro_batchsize` bounds the device memory of one optimisation step
-without changing the step. Each batch is passed through the forward model
-and backpropagated that many particles at a time, every chunk's loss
-weighted by its share of the batch, and the optimisers step once on the
-accumulated gradient. The loss is a mean over particles, so the update
-equals that of the whole batch in one pass, to floating-point rounding;
-under several GPUs each device accumulates its share of the batch this way,
-each chunk weighted by its fraction of the global batch, and the gradients
-are summed across the devices once, after the last chunk. `auto` predicts
-the chunk on each device separately.
-A multislice gradient at a 300-pixel box needs about 2 GB of device memory
-per particle, so a batch of 256 does not fit in one pass on any current
-GPU. The default, `auto`, predicts the chunk on the first step from the
-measured peak device memory of small chunks, in the way `solver_batchsize`
-does, and halves it if PyTorch then runs out of memory, redoing that step.
-Over many steps PyTorch's cache of freed memory can grow to about 1.4 times
-the peak of a single step, which would leave no room for cuFINUFFT's own
-allocations. `auto` therefore takes the largest chunk whose peak, grown by
-that factor, still fits the free memory, and the cache is never emptied.
-This is faster than emptying the cache before every step with the largest
-chunk that fits once: at a 300-pixel box on an L40, a step took 1.10 to
-1.14 times less time under `multislice` (11 particles a chunk against 17)
-and 1.18 to 1.29 times less under trilinear `rytov` (74 against 113 or 86),
-with a peak 7 to 13 GiB lower. The cache is emptied before each step only
-when not even one particle leaves room for the growth. On the CPU the chunk
-is the whole batch. An integer fixes the chunk.
+without changing the step: each batch passes through the forward model and
+is backpropagated that many particles at a time, and the optimisers step
+once on the accumulated gradient. The default, `auto`, predicts the largest
+chunk that fits in device memory, so neither it nor `--solver_batchsize`
+needs tuning; an integer fixes the chunk.
+[The converged solve](../concepts/reconstruction-solver.md#memory-of-one-optimisation-step)
+describes the prediction.
+
+`--precision` sets the training precision (`16-mixed` by default, also
+`bf16-mixed` or `32`, forced to `32` on the CPU). `--num_workers` sets the
+number of dataloader worker processes and defaults to `0`, because the
+particle images are already resident in memory.
 
 Normalized particle stacks are converted to counts in bounded blocks,
-reusing their private storage. The conversion arithmetic and training
-precision are unchanged. See the [GPU comparison report](../assets/reconstruction-input-memory/report.md)
-for complete five-epoch timings, host/GPU memory measurements and Fourier/FSC
-comparisons at 256- and 512-pixel input sizes. The memory saving is on the host;
-whole-command speed gains depend on the workload.
+reusing their private storage. The
+[GPU comparison report](../assets/reconstruction-input-memory/report.md)
+gives five-epoch timings, host and GPU memory measurements and Fourier and
+FSC comparisons at 256- and 512-pixel input sizes.
 
 ## Pose application
 
@@ -436,8 +304,7 @@ The scattering model selects how each particle's pose is applied, and
 `--rotate_mode` is needed only to override it. For the `projection`,
 `firstborn`, `rytov` and `ctf` models the pose is applied as `surface`: the
 exit wave is computed from the unrotated volume's transform, sampled on the
-posed Ewald surface with a non-uniform FFT. For `multislice` and
-`kinematic` it is `exact`: the volume is rotated through its transform at
+posed Ewald surface with a non-uniform FFT. For `multislice` it is `exact`: the volume is rotated through its transform at
 the rotated frequencies. Neither interpolates, so the forward model carries
 no interpolation error, and `surface` is also faster per particle than
 rotating the volume. Both carry gradients to the rotations and shifts,
@@ -508,10 +375,95 @@ sign describes a dataset is a property of the instrument's image geometry,
 not of the software that produced the particle file, so a new dataset should
 be reconstructed with both. The wrong sign costs resolution wherever the
 curvature matters, which for a particle of diameter D at wavelength λ is
-below about √(2λD): on datasets measured during development the incorrect
-sign cost 0.17 to 0.43 Å, and fell behind a projection reconstruction that
-ignores curvature altogether. A simulated stack and its reconstruction must
+below about √(2λD). A simulated stack and its reconstruction must
 use the same sign.
+
+## Refining poses and defocus
+
+`--lr_R`, `--lr_T` and `--lr_D` set learning rates for the per-particle
+rotations, the per-particle shifts, and one defocus offset that every
+particle shares. All three are unset by default, which holds the values of
+the `.cs` file fixed. `--defocus_offset` adds a constant, in Å, to every
+particle's `dfu` and `dfv`, and is the starting point of `--lr_D`. A
+refinement normally starts from an existing map, given as `--init_volume`:
+
+```bash
+specter reconstruct particles --config reconstruct.toml \
+    --init_volume map.mrc --lr_R 1e-4 --lr_T 1e-2
+```
+
+A run that sets any of the three keeps the Adam result and skips the
+converged solve. [Limitations](#limitations) states what has been validated.
+
+## Pairing rows to images
+
+Row *i* of the `.cs` file is slice *i* of the stack. This pairing remains
+valid when a dataset is copied between machines, which a CryoSPARC project's
+own layout does not.
+
+CryoSPARC does not write its stacks in row order. It records the location of
+each row's image in two columns, `blob/path` and `blob/idx`, and a Restack
+Particles job writes its output in the order it reads its inputs, which
+leaves `blob/idx` a permutation of the rows. Reading such a stack by row
+pairs every pose with another particle's image. No diagnostic reveals the
+error: the loss falls and the per-image statistics are those of real
+particles, while the map is wrong.
+
+The pairing is therefore checked. When the `.cs` file carries `blob/idx`, or
+a sibling `.cs` of the same particle group does, and it reports that the
+stack is not in row order, the run is refused:
+
+```
+particles.cs says its images are not in row order: row 0 is slice 370 of
+batch_0_restacked.mrc, not slice 0.
+```
+
+A passthrough file separated from its siblings carries nothing to check
+against. Row order is then assumed and cannot be verified.
+
+A refused dataset can be put into row order once, with
+`specter.io.write_row_ordered_csfile`:
+
+```python
+from specter.io import write_row_ordered_csfile
+
+write_row_ordered_csfile("J398/J398_passthrough_particles.cs", "j398.cs")
+```
+
+This call reorders the rows and leaves the images in place: the stack stays
+where CryoSPARC wrote it, and `j398.cs` is sorted into its slice order, with
+each pose carried onto its own particle's row and `blob/idx` equal to the
+row number. On a 1000-particle set the result is a 628 KB file written in
+under a second, against 774 MB to rewrite the stack. The file also merges
+the poses and the image addresses, which a CryoSPARC particle group keeps
+separate.
+
+Reordering rows needs them to account for every slice of one stack, since row
+*i* can only be slice *i* if slice *i* belongs to the set at all. Passing
+`stack_out` writes a new stack in the metadata's row order instead, which
+handles a subset or several source stacks and produces a pair that reads on a
+machine the CryoSPARC project is not on:
+
+```python
+write_row_ordered_csfile(
+    "J398/J398_passthrough_particles.cs", "j398.cs", stack_out="j398.mrcs"
+)
+```
+
+Either form has to run where `blob/path` still resolves and every `.cs` of
+the particle group is present. Alternatively, the CryoSPARC stack can be
+read in place, unchanged:
+
+```bash
+specter reconstruct particles ... --address_by_blob_idx true
+```
+
+## Job tracking
+
+Every reconstruction is tracked by `specter jobs`. [Manage jobs](jobs.md)
+describes the directory layout, the contents of `job.json`, and the
+`specter jobs list`, `show` and `diff` commands. `--project` and `--job_id`
+behave as documented there.
 
 ## Limitations
 
@@ -536,9 +488,8 @@ noise they settle where refinement started from the truth also settles,
 the noise-limited optimum (0.14°, 0.07 Å and 3 Å for 16 particles of 6BDF
 [Campbell et al. 2015] at 4 Å and 50 e⁻/Å²). `--lr_D` refines one defocus
 offset that every particle shares. Refinement alongside the map, where a rotation or shift of
-the map can trade against the poses, is not validated: treat a run that
-sets `--lr` together with any of these as an experiment, not a validated
-result.
+the map can trade against the poses, is not validated, and a run that sets
+`--lr` together with any of these is experimental.
 
 ## References
 
@@ -551,12 +502,6 @@ result.
   (2015). 2.8 Å resolution reconstruction of the *Thermoplasma acidophilum*
   20S proteasome using cryo-electron microscopy. *eLife*, 4, e06380.
   [doi:10.7554/eLife.06380](https://doi.org/10.7554/eLife.06380)
-- Chen, S., McMullan, G., Faruqi, A. R., Murshudov, G. N., Short, J. M.,
-  Scheres, S. H. W., & Henderson, R. (2013). High-resolution noise
-  substitution to measure overfitting and validate resolution in 3D structure
-  determination by single particle electron cryomicroscopy.
-  *Ultramicroscopy*, 135, 24–35.
-  [doi:10.1016/j.ultramic.2013.06.004](https://doi.org/10.1016/j.ultramic.2013.06.004)
 - Fromm, S. A., O'Connor, K. M., Purdy, M., Bhatt, P. R., Loughran, G.,
   Atkins, J. F., Jomaa, A., & Mattei, S. (2023). The translating bacterial
   ribosome at 1.55 Å resolution generated by cryo-EM imaging services.

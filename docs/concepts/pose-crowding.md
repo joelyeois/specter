@@ -19,13 +19,16 @@ mimic local particle crowding.
 
 Each image gets its own rotation quaternion and in-plane translation,
 held by `Poses` as `(B, 4)` and `(B, 2)` tensors (`Poses.random` draws them
-uniformly, the rotations by the method of Shoemake 1992). Every other
+uniformly, the rotations by the method of Shoemake 1992).
+`Poses.resample` instead reproduces the preferred orientations of an
+existing set of poses: each draw takes the viewing direction of one source
+pose and a uniformly random in-plane angle. Every other
 pipeline in SPECTER uses the same representation, sign conventions, and
 real-space/Fourier-space application choice;
 [Conventions](conventions.md#poses) describes them once, and this page
 does not repeat them.
 
-The two kinds of particle `Specimen` differ in *where* the pose acts.
+The two kinds of particle `Specimen` differ in where the pose acts.
 A specimen with a pre-built volume rotates the volume itself. One built
 with `Specimen.from_atoms` instead rotates the atomic coordinates
 before voxelization, using the inverse rotation matrix
@@ -56,8 +59,9 @@ before the rest of the chain runs:
   default); `specter simulate particles` turns it on. It trades memory and
   compute for reduced edge artifacts at the field of view's boundary.
 
-`pad_volume` applies both after pose but before crowding, scaling, and
-ice, so every later stage in the chain sees the final, padded extent.
+`pad_volume` applies both after the pose and before crowding, radiation
+damage, ice and the objective aperture, so every later stage in the chain
+sees the final, padded extent.
 
 ## Crowding
 
@@ -76,23 +80,25 @@ sampling density; `max_distance_z` and `max_distance_xy` bound the region
 it fills, in Å. Left unset, `max_distance_xy` is the template's edge length
 plus `min_distance` (\(n\,\Delta x + d_\text{min}\)). In a TOML config the
 same fields carry a `crowd_` prefix (`crowd_min_distance`,
-`crowd_max_distance_z`, `crowd_max_distance_xy`). `n_points=inf` by default, so
-sampling continues until the box is full rather than stopping at a fixed
-count.
+`crowd_max_distance_z`, `crowd_max_distance_xy`). `n_points` is unset by
+default, so sampling continues until the box is full rather than stopping at
+a fixed count. `Crowding.seed` selects where the Poisson-disk sampling
+starts, at the origin (`"origin"`, the default) or at a random point
+(`"random"`). `Crowding.orientations` takes a set of source poses, and each
+duplicate then takes the viewing direction of one of them with a random
+in-plane angle, in place of a uniform orientation.
 
 Left unset, `max_distance_z` is the particle box's own depth, and
-it does not follow `ice_thickness`. The two are separate knobs on
-purpose: raising `ice_thickness` lowers contrast and deepens the solvent
-background, and letting it also deepen the neighbour slab would make a
-single field change both the imaging conditions and the specimen. In a
+it does not follow `ice_thickness`. Raising `ice_thickness` lowers contrast
+and deepens the solvent background; if it also deepened the neighbour slab,
+a single field would change both the imaging conditions and the specimen. In a
 thick-ice box the neighbours therefore occupy the middle of the column
-and the remainder is water. Set `max_distance_z` explicitly to crowd a
+and the remainder is water. An explicit `max_distance_z` crowds a
 deeper slab. `MicrographSpecimenGenerator` scales its own neighbour slab
 with the volume depth instead, since a micrograph is a specimen rather
 than a controlled single-particle experiment. `chunk_size` limits how many duplicate volumes
-`CrowdWithDuplicates` rotates per batch, trading GPU memory for speed;
-the default of 1 is the memory-safe choice, and `None` rotates every
-duplicate at once.
+`CrowdWithDuplicates` rotates per batch. It is an integer of at least 1;
+the default of 1 uses the least memory.
 
 Before rotating, `CrowdWithDuplicates` crops the template to the smallest
 centred cube that no rotation about its centre can move density out of
@@ -127,14 +133,15 @@ Cryo-EM specimens preferentially adsorb particles at the two ice–air
 interfaces rather than distributing them uniformly through the ice's
 thickness (Noble et al. 2018). `water_air_interface=True` reproduces this with a
 two-Gaussian probability profile along \(z\), peaked at the top and
-bottom surfaces and falling to a configurable `baseline` in the bulk;
+bottom surfaces, of width `sigma_frac` and height `peak_amplitude`, and
+falling to a configurable `baseline` in the bulk;
 placement keeps or rejects each candidate position by sampling against
 that profile rather than uniformly.
 
 Without an `IceProfile`, both surfaces are a single global pair at
 \(\pm z_\text{length}/2\) (`filter_by_z_density`). With one, ice
 thickness varies laterally (a wedge or an otherwise non-flat specimen),
-so a global pair of surfaces would place adsorbed particles at the *mean*
+so a global pair of surfaces would place adsorbed particles at the mean
 surface, which sits outside the ice in the thinnest regions.
 `filter_by_local_z_density` instead evaluates each candidate against the
 ice surfaces at its own \((x, y)\) column. The same `ice_profile` also

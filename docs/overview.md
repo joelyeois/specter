@@ -47,28 +47,15 @@ reaches both at once.
 
 ## Two ways to use it
 
-**From Python**, the `specter.imaging` objects expose every stage. A short
-particle stack:
+**From Python**, the `specter.imaging` objects expose every stage. Nine
+particles in 300 Å of ice, recorded on a K3 camera:
 
 ```python
-from specter.imaging import CTF, Exposure, Poses, Structure, simulate_particles
-
-specimen = Structure.from_pdb("6bdf").render(voxel_size=1.0, box=256, device="cuda")
-specimen = specimen.crowd(min_distance=190.0).solvate(model="gd", thickness=500.0)
-
-images = simulate_particles(
-    specimen,
-    Poses.random(16, shift=2.0),
-    CTF.sample(16, defocus=[5000.0, 15000.0]),
-    Exposure(dose=40.0),
-    voltage=300.0,
-    seed=0,
-)
-images.save("particles.mrcs")
+--8<-- "docs-figures/walkthrough/basic_examples.py:particles"
 ```
 
 **From the command line**, the `specter` command runs the same simulations
-from a TOML config, at scale and across GPUs, and writes RELION-compatible
+from flags or a TOML config, at scale and across GPUs, and writes RELION-compatible
 output:
 
 ```bash
@@ -81,6 +68,12 @@ a time and ends with [the command line](walkthrough/command-line.md).
 ## How these docs are organised
 
 <div class="grid cards" markdown>
+
+-   :material-rocket-launch:{ .lg .middle } **Quickstart**
+
+    Install SPECTER and simulate a first particle stack with one command.
+
+    [:octicons-arrow-right-24: Quickstart](quickstart.md)
 
 -   :material-lightning-bolt:{ .lg .middle } **Basic examples**
 
@@ -98,9 +91,9 @@ a time and ends with [the command line](walkthrough/command-line.md).
 
 -   :material-school:{ .lg .middle } **Tutorials**
 
-    Advanced topics once the walkthrough is done: real datasets, cellular
-    specimens, radiation damage, inelastic scattering, gradients, custom
-    forward models and ice libraries, and short recipes to copy and adapt.
+    Worked examples beyond the walkthrough: complete workflows, optional
+    physics, and extending the forward model, with short recipes to copy
+    and adapt.
 
     [:octicons-arrow-right-24: Tutorials](tutorials/index.md)
 

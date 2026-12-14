@@ -105,11 +105,13 @@ and rendered with `render_bilayer`
   `MembraneGenerator.field` holds the outer mid-surface, so the inner
   layers of a multilamellar vesicle and a mitochondrion's inner membrane
   and cristae carry no proteins.
-- **A surface cut open by the box encloses no lumen.** A composition
-  that leaves the grid, such as a `half_space`, is rendered where it
-  crosses the box, and the region classification finds no enclosed
-  space behind it. `TomogramSpecimenGenerator` skips an organelle whose
-  interior extends outside its own output box.
+- **An organelle must fit its own working grid.** A composition that
+  leaves the grid of its `MembraneGenerator`, such as a `half_space`, is
+  rendered where it crosses that grid, and `TomogramSpecimenGenerator`
+  skips an instance whose organelle was clipped in this way, with a
+  warning. An organelle cut by a face of the tomogram itself is kept, and
+  its lumen is still classified from its solid (see
+  [Regions & protein packing](../cryoet-specimen/packing.md#regions-from-each-membranes-solid)).
 - **The default size ranges are engineering choices.** The ranges in
   `ORGANELLE_DEFAULTS` were chosen to give recognisable organelles that
   fit a lamella-sized box. They are not measured distributions.

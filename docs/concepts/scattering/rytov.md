@@ -1,17 +1,19 @@
 # Rytov
 
 `scattering_model="rytov"` computes the exit wave as a single exponentiated
-sum over all Z-slices rather than a sequential slice-by-slice recursion.
-It is `Ghostbuster`'s default propagation model for single-particle
-reconstruction, while `TomogramReconstructor` and every generation
-pipeline default to [`multislice`](multislice.md).
+sum over all Z-slices in place of a sequential slice-by-slice recursion.
+It is the default propagation model of both reconstruction commands,
+`specter reconstruct particles` and `specter reconstruct tomogram`. The
+simulation commands default to [`multislice`](multislice.md) and do not
+offer `rytov`; in simulation it is available from Python through
+`Propagation(scattering_model="rytov")`.
 
 !!! example "In code"
     This page is the theory behind [Scattering](../../walkthrough/scattering.md#propagation-models) and [Reconstruction](../../walkthrough/reconstruction.md), which show it step by step with code and figures.
 
 !!! info "Source"
-    `Scattering.rytov` / `IterativeScattering.rytov` /
-    `IterativeScattering.parallel_rytov`.
+    `Scattering.rytov`, `IterativeScattering.rytov` and
+    `scattering.surface_slice_sum`.
     `docs-figures/scattering_accuracy.py` produces the figures.
 
 ## The exponentiated Born series
@@ -33,29 +35,21 @@ the exponential to first order recovers
 agree wherever the linearization is valid and diverge only once the
 per-slice phase \(\sigma\,\Delta z\,V_z\) is no longer small.
 
-## A sum, not a recursion
+## Independence of the slice contributions { #a-sum-not-a-recursion }
 
-Multislice's per-slice transmission depends on the *already-propagated*
-wave from every previous slice (`psi_{i} = t_i * psi_{i-1}`), which is
-why multislice must run sequentially. Rytov's sum over slices is
-independent of any other slice's contribution before the final
-exponentiation, so it parallelizes: `IterativeScattering.parallel_rytov`
-computes every slice's contribution as one batched FFT pair rather than
-`nz_new` sequential ones, with optional chunked gradient checkpointing to
-bound memory. A fully parallel forward pass is both faster and, via
-checkpointing, cheaper to hold gradients for than replaying a sequential
-recursion hundreds to a thousand slices deep, which is what would make
-Rytov attractive inside an iterative, tilt-aware reconstruction loop.
-`parallel_rytov` is not one of the `scattering_model` options: it is absent
-from `specter.options.ScatteringModel`, from every config and from the CLI.
-It is reached either by calling the method directly or by constructing
-`IterativeScattering(..., scattering_model="rytov_parallel")`, an
-undocumented string that `IterativeScattering.forward` dispatches on and
-that falls outside the type annotation. `Scattering` does not accept it.
-The method is correctness- and gradient-tested
-(`tests/test_scattering.py`), but no pipeline, config or reconstructor
-calls it, and `TomogramReconstructor` (the one class that uses
-`IterativeScattering`) defaults to `scattering_model="multislice"`.
+In multislice, the wave entering slice \(i\) is the propagated wave from
+every previous slice, \(\psi_i^{\,\mathrm{post}} = t_i\,\psi_{i-1}\), so the
+recursion runs sequentially. In the Rytov sum each slice's contribution is
+independent of every other until the final exponentiation. The sum can
+therefore be evaluated in one batched transform, and it depends on the volume
+only through its 3D Fourier transform sampled on the Ewald surface of the
+pose. Both reconstructors evaluate it that way, through `surface_slice_sum`
+([Implementations](index.md#scattering-vs-iterativescattering)), which
+applies each pose without rotating or interpolating the volume and carries
+gradients to the map, the rotation and the shift. The cost of a forward and
+backward pass is then independent of the number of slices traversed, where a
+differentiated multislice recursion stores or recomputes one activation per
+slice.
 
 ## Accuracy vs. thickness
 
@@ -73,16 +67,17 @@ Relative error in exit-wave intensity vs. multislice, as a function of ice thick
 ///
 
 Across this thickness range (up to 320 Å, spanning typical single-particle
-ice thickness), Rytov's error stays one to two orders of magnitude below
-`firstborn`, `kinematic`, and `projection`'s. The exponentiated form
-makes the difference: Rytov shares first Born's linear-in-slices
+ice thickness), Rytov's error is the smallest of the approximate models. At
+320 Å it is 0.1%, a factor of about 30 below `projection` and about 300
+below `firstborn` and `kinematic`, and the margin widens for thinner slabs.
+The exponentiated form accounts for the difference: Rytov shares first Born's linear-in-slices
 structure, but `firstborn` adds \(1\) to the accumulated phase \(\Theta\),
 so its intensity carries a spurious \(|\Theta|^2\) that grows with
 thickness, while Rytov exponentiates it, so \(|\psi|^2 = e^{-2\,\mathrm{Im}\,\Theta}\)
 stays close to 1.
 
-Close to 1 is not exactly 1. Propagating each slice to the exit plane gives
-its contribution an imaginary part, whose mean over the field is zero but
+The Rytov mean intensity is not exactly conserved. Propagating each slice to
+the exit plane gives its contribution an imaginary part, whose mean over the field is zero but
 whose fluctuation raises the mean of \(e^{-2\,\mathrm{Im}\,\Theta}\) above
 1, by an amount that grows with thickness. Over the 320 Å of the sweep
 above it is barely visible in the mean intensity
@@ -91,9 +86,9 @@ above it is barely visible in the mean intensity
 intensity stays at 1.000 and Rytov's intensity pattern still correlates
 with multislice's at 0.979 or better
 ([Propagation models](../../walkthrough/scattering.md#propagation-models)).
-`firstborn`/`kinematic` drift far more at large thickness. `projection`'s
-placement on this plot has a separate explanation; see [Other propagation
-modes](other-modes.md#accuracy-vs-thickness).
+The mean intensity of `firstborn` and `kinematic` drifts further at large
+thickness, and the position of `projection` on this plot is explained in
+[Other propagation modes](other-modes.md#accuracy-vs-thickness).
 
 ## References
 

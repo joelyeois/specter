@@ -1,13 +1,15 @@
 # Ice structure
 
 `GradientSKIcemaker` builds amorphous ice by optimising molecule
-*positions* so the resulting volume reproduces a measured structure
-factor and a physically motivated interatomic energy, rather than
-dropping water molecules at random to the right bulk density. `IceBank`
-then caches the result for near-instant reuse at simulation time. This
-page works through the physics behind that optimisation; for the
-practical cache/sampling side (choosing `ice_model`, building a
-replacement cache at a different pixel size), see
+positions so that the volume reproduces a reference structure factor and
+an interatomic energy. `IceBank` stores the resulting configurations, and
+a simulation with `ice_model="gd"` (`Ice(model="gd")`) draws and tiles
+crops of them; `Ice(relax_steps=...)` adds local ML-BOP relaxation steps
+at the seams between tiled crops. The alternative `ice_model="random"`
+(`RandomIcemaker`) places the same number of molecules uniformly at random,
+which gives the bulk density without the pair correlations. This
+page describes the physics of the optimisation. Choosing `ice_model` and
+building a replacement library are covered in
 [Using the ice cache](../user-guide/ice-cache.md).
 
 !!! example "In code"
@@ -21,7 +23,8 @@ replacement cache at a different pixel size), see
 ## The optimisation target: S(k)
 
 The structure factor \(S(k)\), the radially averaged Fourier amplitude of
-the oxygen density, characterises amorphous ice's structure.
+the oxygen density at spatial frequency \(k\), characterises the structure
+of amorphous ice.
 `GradientSKIcemaker` optimises a set of continuously-valued oxygen
 positions so that the radially averaged \(|\mathrm{FFT}(\text{voxelised
 positions})|\) matches a target \(S(k)\) curve, via mean-squared error on
@@ -37,15 +40,16 @@ library is built at that density, 527,178 molecules per 256 Å configuration.
 By default, each `GradientSKIcemaker` instance
 recomputes the target natively at its own grid spacing and box size
 (`compute_native_target`), rather than interpolating from a single
-fixed-resolution precomputation. Matching the voxel spacing between
-target and optimisation grid matters more than matching absolute box
-size: comparing against a target computed at a different, coarser
-spacing aliases only one side of the comparison, and got the optimiser
-stuck at an S(k) loss of \(O(1)\) to \(O(10^3)\); a natively computed
-target at the same spacing converges to \(O(10^{-5})\) to
-\(O(10^{-7})\) across voxel sizes from 0.5 to 2.0 Å and box sizes from
-16 Å up to 256 Å, beyond the roughly 127 Å extent of the underlying MD
-cell, via safe extrapolation in `compute_native_target`.
+fixed-resolution precomputation. The voxel spacing of the target must
+match that of the optimisation grid: voxelisation biases the radial
+profile by an amount that depends on the spacing, and a target computed at
+a different spacing leaves a mismatch of \(O(1)\) to \(O(10^3)\) in the
+\(S(k)\) loss that no arrangement of molecules removes. A target computed
+at the same spacing converges to \(O(10^{-5})\) to \(O(10^{-7})\) across
+voxel sizes from 0.5 to 2.0 Å and box sizes from 16 Å to 256 Å. The box
+size need not match. The native computation is capped at a 100 Å box, and
+a larger box resamples that curve (`interpolate_target_kernel`), since the
+box size of a bulk material changes only how densely \(k\) is sampled.
 
 ## The optimisation
 
@@ -53,7 +57,7 @@ Positions start out uniformly random. A short L-BFGS (Liu & Nocedal 1989)
 relaxation against the ML-BOP energy (Chan et al. 2019) alone
 (`prerelax_steps`, 30 by default) first removes the overlapping molecules of
 that start, since the full loss would otherwise spend its first several
-hundred evaluations on nothing else.
+hundred evaluations removing them.
 
 ### Annealing
 
@@ -61,7 +65,7 @@ The \(S(k)\) loss and the ML-BOP energy are both averages over the cell,
 so gradient descent alone can satisfy them with a mixture of three-, four-
 and five-coordinated molecules. From a random start, `optimize` leaves about
 40% of molecules with exactly four O neighbours within the first minimum of
-the reference \(g(r)\) (3.33 Å), against 94% in the LDA-80K MD frame.
+the reference pair distribution function \(g(r)\) (3.33 Å), against 94% in the LDA-80K MD frame.
 Changing a molecule's coordination means breaking one contact and forming
 another, which first raises the energy, and gradient descent does not take
 uphill steps.
@@ -84,12 +88,12 @@ eV/atom against the \(-0.413\) target and an \(S(k)\) loss of
 \(4 \times 10^{-8}\) to \(5 \times 10^{-8}\) over two seeds. The anneal has no voxel grid or FFT,
 so a step costs a small fraction of an `optimize` evaluation.
 
-The schedule was chosen on a 100 Å cell. A 10 fs step matched a 5 fs step
-on every measure. A friction of 0.001 fs⁻¹ let the network rearrange faster
-than 0.01 fs⁻¹ in the same simulated time, raising the four-coordinated
-fraction from 74% to 77%. Continuing the ramp from 130 K to 80 K added two
-points at 40% more time, and halving the ramp lost six. The MD reference
-itself was cooled at 5 K/ns.
+On a 100 Å cell the result is insensitive to the time step (10 fs and
+5 fs agree) and weakly sensitive to the rest of the schedule: a friction of
+0.01 fs⁻¹ gives a four-coordinated fraction of 74% against 77% at
+0.001 fs⁻¹, a ramp continued to 80 K adds two percentage points at 40% more
+time, and a ramp of half the length loses six. The cooling rate is compared
+with that of the MD reference under [Limitations](#limitations).
 
 ### Combined loss
 
@@ -120,8 +124,9 @@ Matching \(S(k)\) alone underconstrains the local structure: two
 configurations can share a radial Fourier profile while one has
 physically overlapping or badly angled molecules, since a radial average
 discards phase and angular information. `_sk_loss` therefore adds a
-second term to penalise that, chosen by `mlbop_strength`
-(`GradientSKIcemaker.optimize`)'s two options.
+second term, selected by two arguments of `GradientSKIcemaker.optimize`:
+`mlbop_strength` for the energy penalty and `rep_strength` for the
+pair-exclusion penalty.
 
 ### ML-BOP energy penalty (default)
 
@@ -132,30 +137,24 @@ three-body bond-order potential: an
 exponential repulsive/attractive pair term smoothly cut off at `R ± D`
 (`f_R`, `f_A`, `f_C`), combined with an angular term `g(cos θ)` that
 penalises O-O-O angles away from a preferred tetrahedral-like value.
-Unlike the geometric-only alternative below, this penalises both overlap
-and unrealistic local geometry; testing across voxel sizes from 0.5 to
-2.0 Å and box sizes up to 256 Å found it the better balance of
-energy-match quality against \(S(k)\) fidelity.
+Unlike the geometric alternative below, it penalises both overlap
+and unrealistic local geometry.
 
 `mlbop_target` (default \(-0.413\) eV/atom, the ML-BOP energy of the
 LDA-80K reference frame, stable to \(\pm 0.0001\) eV/atom across widely
 separated MD frames) matches the optimised configuration's per-atom
-energy to that value instead of minimising it without bound. Minimising
-energy without a target drifts toward a low-energy, more crystalline
-packing with no natural floor, rather than the disordered target phase;
-matching a measured reference value keeps the result in the right
-structural regime instead. Set `mlbop_target=None` to fall back to
-unbounded minimisation.
+energy to that value instead of minimising it without bound. Unbounded
+minimisation drifts toward a lower-energy, more crystalline packing than
+the disordered target phase. `mlbop_target=None` selects unbounded
+minimisation.
 
 ### Pair-exclusion penalty (geometric fallback)
 
-`rep_strength` (default `0.0`, disabled) is a cheaper, purely geometric
+`rep_strength` (default `0.0`, disabled) is a cheaper geometric
 alternative: an FFT-convolution count of other particles within
 `min_distance` of each voxel, penalised by a squared ReLU. It prevents
-outright overlap but has no notion of angle, so it is a weaker constraint
-on local structure than the ML-BOP penalty, and S(k) matching alone can
-still hide badly overlapping atoms behind a good Fourier-amplitude match
-when this is the only penalty active.
+overlap but carries no angular term, so it constrains local structure more
+weakly than the ML-BOP penalty.
 
 ## Rendering
 
@@ -193,9 +192,10 @@ The shell is applied as one Fourier-space multiply.
 The kernel uses the `bulk_scattering_factors` setting (`Ice(parameterization=...)`
 in Python), which defaults to `"kirkland"`. It is separate from
 `scattering_factors`, which governs biomolecules: the Shtyrov factors are
-fitted to bonded species of biomolecules over 0.011-0.62 Å⁻¹, and a mean
-inner potential is a \(k = 0\) quantity outside that range. The full
-Shtyrov kernel gives 3.63-3.67 V.
+fitted to bonded species of biomolecules, and a mean inner potential lies
+outside their fitted range (see
+[Atomic potentials](atomic-potentials.md#which-parameterization-applies-to-what)).
+The full Shtyrov kernel gives 3.63-3.67 V.
 
 Two grid conventions keep the rendered canvas uniform up to its faces. The
 kernel is odd-sized and centred on a voxel, so each molecule's potential is
@@ -241,14 +241,14 @@ mass, and a tomogram, which holds many species in one volume, use the fixed
 
 ## The solvent under exposure
 
-A movie is not a picture of one frozen solvent. Each inelastic event deposits
+The solvent rearranges during an exposure. Each inelastic event deposits
 tens of eV in the ice, and over a few e⁻/Å² every water molecule is hit many
-times; the network is locally disrupted and re-forms. Two consequences follow.
-Each frame still holds water with the equilibrium structure factor, which is
-why the 3.7 Å ring of raw movie fractions does not fade across 50 e⁻/Å². But
-successive frames hold different arrangements of it, so the ice's Fourier
-amplitudes lose coherence with dose. The solvent is therefore not damaged in
-the sense a protein is; it decorrelates.
+times; the network is locally disrupted and re-forms. Each frame therefore
+still holds water with the equilibrium structure factor, which is why the
+3.7 Å ring of raw movie fractions does not fade across 50 e⁻/Å². Successive
+frames hold different arrangements of it, so the Fourier amplitudes of the
+ice lose coherence with dose. The solvent decorrelates rather than losing
+structure as a damaged protein does.
 
 Write the ice's fluctuation at spatial frequency \(k\) and accumulated dose
 \(D\) as \(f_{\mathbf k}(D)\), with constant power \(P(k)\) and correlation
@@ -303,7 +303,7 @@ Under the Gaussian model a 141-frame summed spectrum of pure ice shows a bright
 low-frequency disc with Thon rings that McMullan et al.'s Fig. 1(a) does not;
 under the relaxed model it is flat there, as theirs is.
 
-In every generator this is ``Ice(motion_variance=...)``
+In every generator this is `Ice(motion_variance=...)`
 (`ice_motion_variance` in the particle, micrograph and tilt-series configs).
 The filter acts on the unweighted ice canvas before it is blended around the
 specimen, since the cavity a molecule cuts into the ice moves with the
@@ -319,7 +319,7 @@ tilt's ice is filtered at that tilt's dose, weighted by the free fraction of
 the specimen and padded for the tilt range. The filter is radial in 3D
 frequency, so a tilt costs one inverse transform. It needs the dose envelope,
 if one is applied, to act on the specimen
-(``Envelopes(dose_envelope_target="specimen")``, see
+(`Envelopes(dose_envelope_target="specimen")`, see
 [Aberrations](aberrations.md)): on the transfer function the envelope would
 fade the solvent that the exposure filter already decorrelates.
 
@@ -329,7 +329,7 @@ fade the solvent that the exposure filter already decorrelates.
   LDA-80K's structure factor and ML-BOP reference energy describe low-
   density amorphous ice at 80 K; matching a different phase (high-density
   amorphous, crystalline) needs a different MD reference frame, and
-  SPECTER does not currently bundle one.
+  SPECTER bundles none.
 - **`mlbop_target` assumes the reference energy is known.** The default
   value is specific to the bundled LDA-80K frame; passing a different
   target without a matching structural reference produces a configuration

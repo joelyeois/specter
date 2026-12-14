@@ -66,8 +66,7 @@ micro_batchsize = "auto" # particles per forward+backward within a batch; the sa
                          # update in less memory. "auto" predicts the largest that fits
 num_workers = 0       # images are already resident; worker processes add IPC overhead
 
-# Every run is numbered and tracked -- there is no untracked mode, the way
-# neither RELION nor CryoSPARC has one. The directory is
+# Every run is numbered and tracked; there is no untracked mode. The directory is
 # <output_dir>/[project/]reconstructions/J00N/, with a job.json recording every
 # parameter, the git commit and the run's status. Numbering is shared across job
 # types within a project. Pinning `job_id` resumes into an existing directory,
@@ -87,9 +86,9 @@ num_workers = 0       # images are already resident; worker processes add IPC ov
 # fsc_mask = "path/to/mask.mrc"
 # cryosparc_ref = "path/to/cryosparc_volume.mrc"
 
-# Rotation, translation and defocus refinement are wired in, but no test checks
-# the recovered values against ground truth. Treat a run with these set as an
-# experiment rather than a result.
+# Rotation, translation and defocus refinement are validated against ground
+# truth with the map held fixed (lr unset), not alongside map refinement. Treat
+# a run that sets lr together with any of these as an experiment.
 [refinement]
 # lr_R = 1e-4
 # lr_T = 1e-2
@@ -102,8 +101,8 @@ scattering_model = "rytov"        # defaults to rytov rather than the simulator'
                                   # cheapest one that still carries Ewald-sphere curvature
 ews_curvature_sign = "negative"   # matches CryoSPARC
 # rotate_mode = "real"            # unset pairs it with scattering_model: surface for rytov,
-                                  # firstborn, projection and ctf, exact for multislice; real
-                                  # when lr_R (or lr_T, for multislice) refines a pose
+                                  # firstborn, projection and ctf, exact for multislice; both
+                                  # carry pose gradients, so lr_R and lr_T keep the pairing
 # alpha = 0.1        # amplitude contrast; unset reads the .cs file's ctf/amp_contrast
 # bfactor = 100.0    # Angstrom^2 envelope damping high-resolution signal
-# klim = 0.2         # 1/Angstrom hard cutoff
+# klim = 0.8         # bandlimit of the simulated images, as a fraction of Nyquist in (0, 1]

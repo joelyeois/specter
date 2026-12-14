@@ -18,7 +18,7 @@ Every stage is a verb on the object the previous stage returned:
 from specter.imaging import CTF, Exposure, Poses, Structure
 
 specimen = Structure.from_pdb("6bdf").render(voxel_size=1.0, box=256)
-specimen = specimen.crowd(min_distance=190.0).solvate(model="gd", thickness=500.0)
+specimen = specimen.crowd(min_distance=192.0).solvate(model="gd", thickness=500.0)
 
 poses = Poses.random(16, shift=2.0)
 exposure = Exposure(dose=40.0)
@@ -38,7 +38,7 @@ images = waves.intensity(cc=2.7).detect(exposure, detector="k3_300kv", seed=0)
 | [Particle stacks](particle-stacks.md) | `simulate_particles` | A complete stack, per-image parameters, seeds and reproducibility |
 | [Micrographs](micrographs.md) | `Field`, `Sample` | A field of particles in a slab of ice, imaged as one exposure |
 | [Tilt series](tilt-series.md) | `TiltSeries` | Tilting a specimen volume through a dose-accumulating series |
-| [Reconstruction](reconstruction.md) | `Ghostbuster` | Recovering a map from images with the same forward model |
+| [Reconstruction](reconstruction.md) | `Reconstructor` | Recovering a map from images with the same forward model |
 | [From Python to the command line](command-line.md) | `specter` CLI | Running the same simulations at scale from a TOML config |
 
 ## Running the examples
@@ -52,9 +52,21 @@ Run a page yourself with
 uv run python docs-figures/walkthrough/potentials.py
 ```
 
-The scripts assume a CUDA GPU (`device="cuda"`); select one with
-`CUDA_VISIBLE_DEVICES`. Plotting code is kept out of the quoted sections and
-lives in the same scripts.
+Plotting code is kept out of the quoted sections and lives in the same
+scripts.
+
+!!! note "Requirements"
+
+    The examples assume a CUDA GPU: every script passes `device="cuda"`, and
+    `CUDA_VISIBLE_DEVICES` selects which one. The figures on these pages were
+    made on an NVIDIA L40. The code also runs on the CPU with
+    `device="cpu"` in place of `"cuda"`, but multislice through a few hundred
+    slices per image is slow there. The heaviest pages are
+    [Scattering](scattering.md) (a 2000 Å ice column at `oversample=4`),
+    [Micrographs](micrographs.md) (a 1536-pixel field, about a minute on the
+    GPU) and [Reconstruction](reconstruction.md) (1000 particles fitted for
+    50 epochs in total, about two minutes on the GPU). On a smaller GPU or
+    the CPU, reduce `box`, the ice `thickness` or the number of images.
 
 The pages explain enough physics to make each step legible. The derivations,
 conventions and validation behind them are in [Theory](../concepts/index.md),

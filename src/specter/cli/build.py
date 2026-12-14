@@ -177,11 +177,11 @@ def build_build_group() -> click.RichGroup:
                     type=int,
                     default=1,
                     show_default=True,
-                    help="Number of independent tomograms to generate. Beyond the "
-                    "first, each one is written into its own numbered subdirectory "
-                    "of --output_dir (0001/, 0002/, ...) and, if --seed is set, "
-                    "gets its own incrementing seed, so runs do not collide but "
-                    "stay reproducible.",
+                    help="Number of independent tomograms to generate. With more "
+                    "than one, each is written into its own numbered "
+                    "subdirectory of --output_dir (0001/, 0002/, ...), the first "
+                    "included, with its own seed derived from --seed and its "
+                    "index.",
                     panel="Config",
                 )
             ],
@@ -200,7 +200,7 @@ def build_build_group() -> click.RichGroup:
             "larger than the bundled cells (256 A at 1 A/voxel), or more "
             "independent configurations. Each one is a full optimisation "
             "against the S(k) and ML-BOP energy of real amorphous ice, costing "
-            "about 3-9 minutes on one GPU at the default cell size. Pass "
+            "about 2.5 minutes on one GPU at the default cell size. Pass "
             "several GPUs to --device to shard them, and re-run the same "
             "command to resume an interrupted run.\n\n"
             "Point a simulation's --ice_cache_dir at the output directory to "

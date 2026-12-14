@@ -6,13 +6,13 @@ forming the intensity and converting it to counts. A simulated image is
 therefore a differentiable function of everything that went into it, and
 `torch.autograd` returns its derivative with respect to any input you mark
 with `requires_grad`. This tutorial checks those derivatives against finite
-differences, uses them to recover a defocus and a potential scale from noisy
-images, and then recovers atomic coordinates themselves, which shows both
-what gradients can do and what images cannot determine.
+differences, uses them to fit a defocus and a potential scale to noisy
+images, and then recovers atomic coordinates, up to the exchanges of atoms
+that images cannot distinguish.
 
 Before you start: this tutorial assumes the walkthrough pages
 [Contrast transfer function](../walkthrough/ctf.md) and
-[Reconstruction](../walkthrough/reconstruction.md).
+[Reconstruction](../walkthrough/reconstruction.md). The script runs in about 4 minutes on one GPU.
 
 ## A differentiable image
 
@@ -38,8 +38,7 @@ deterministic: expected counts, with no focal spread and no Poisson draw.
 
 ## Checking the gradient
 
-A gradient is only useful if it is correct. Comparing it with a central
-finite difference of a scalar that depends on every pixel tests the whole
+Comparing the gradient with a central finite difference of a scalar that depends on every pixel tests the whole
 chain at once:
 
 ```python
@@ -58,12 +57,11 @@ rounding in the difference of two nearly equal images, large ones by the
 curvature of the function; in between, the two agree to below 10⁻³.
 ///
 
-The finite difference is the approximation here, not the gradient: its error
-has the classic V shape, rising at small steps from float32 rounding and at
+The difference is the error of the finite difference, which has a V shape, rising at small steps from float32 rounding and at
 large ones from truncation. The defocus side turns over sooner, because the
 transfer function oscillates with defocus, and a step of 100 Å is already a
 noticeable fraction of the defocus period of the highest frequencies.
-Autograd has neither error.
+Autograd differentiates the operations analytically and has neither error.
 
 ## Fitting imaging parameters
 
@@ -90,6 +88,10 @@ optimiser faces:
 --8<-- "docs-includes/tutorials/differentiable-landscape.txt"
 ```
 
+The scan is not monotonic. The transfer function oscillates with defocus, so
+the loss has side minima about 2000 Å either side of the true value, at
+13000 Å and 17000 Å, separated from it by ridges.
+
 Adam (Kingma & Ba 2015) then fits both parameters together, from three
 starting defoci up to 4000 Å away. The defocus is optimised in micrometres, so that one learning
 rate suits both parameters:
@@ -106,16 +108,18 @@ rate suits both parameters:
 ///caption
 Left: the loss against defocus at the true scale, with the three starting
 defoci marked. Centre and right: the defocus and the potential scale against
-optimisation step. Every start converges to the same answer.
+optimisation step. Only the start inside the central well converges to the
+true values.
 ///
 
-All three starts reach a defocus within 5 Å of the true value and a
-potential scale within 0.002 of it, the precision 16 noisy images allow.
-The landscape is not a simple bowl: the minimum is a narrow well, and on
-either side of it the loss flattens into a shoulder where it barely falls,
-so the gradient that leads a start into the well nearly vanishes there. All three starts crossed the shoulder here, and nothing
-guarantees that a start further out would. Scanning the loss first, as above,
-is the inexpensive way to choose a start inside the well's reach.
+The start at 14000 Å lies inside the central well and reaches a defocus
+within 2 Å of the true value and a potential scale within 0.001 of it. The
+start at 13000 Å sits in a side minimum and stays there, and the start at
+11000 Å settles in another at 11400 Å. In both, the optimiser lowers the
+potential scale instead, to 0.51 and 0.35, because fading a particle imaged at
+the wrong defocus reduces the mismatch with the data. A gradient finds the
+nearest minimum and no more, so the scan of the loss is what locates a start
+inside the central well.
 
 ## Fitting atomic coordinates
 
@@ -167,8 +171,6 @@ apart. The other 33 swapped with a neighbour of a different element 1.22 to
 2.38 Å away, 25 of them a carbon and an oxygen. Exchanging two such atoms
 changes the image only slightly, and leaves the optimiser in a shallow local
 minimum.
-Images determine the density; they determine atom identities only as far as
-the density does.
 
 ```python
 --8<-- "docs-figures/tutorials/differentiable.py:first-gradient"
@@ -193,9 +195,10 @@ those recovered: far enough to sit nearer a neighbour's site than their own.
 ## From the command line
 
 `specter reconstruct particles` runs the same machinery on a map rather than
-on coordinates, and its `--lr_R`, `--lr_T` and `--lr_D` flags refine each
-particle's rotation, shift and defocus alongside the map. That refinement is
-not yet validated against ground truth; see
+on coordinates. Its `--lr_R` and `--lr_T` flags refine each particle's
+rotation and shift, and `--lr_D` one defocus offset that every particle
+shares. The three are validated against ground truth with the map held
+fixed, and not when refined alongside the map; see
 [Limitations](../user-guide/reconstruction.md#limitations).
 
 ## See also

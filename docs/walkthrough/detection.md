@@ -1,8 +1,8 @@
 # Detection
 
-The intensity leaving the lens is a probability density: it says where
-electrons are likely to land, not where they did. The camera records a
-finite number of them. For a dose \(D\) in e⁻/Å² and a pixel of side \(p\),
+The intensity leaving the lens is the probability density of where each
+electron lands, and the camera records a finite number of electrons drawn
+from it. For a dose \(D\) in e⁻/Å² and a pixel of side \(p\),
 the expected number of electrons recorded in a pixel is
 
 \[
@@ -84,7 +84,7 @@ SNR rises in proportion to the dose, from 0.024 at 5 e⁻/Å² to 0.955 at
 The signal grows as \(D^2\) in variance and the Poisson noise as \(D\), so the
 SNR is proportional to the dose: four times the dose gives four times the
 SNR. A single particle at a typical 40 e⁻/Å² sits well below an SNR of 1,
-which is why particles are averaged by the thousand. The dose a specimen can
+so a reconstruction averages many thousands of particles. The dose a specimen can
 take is limited by radiation damage, which the
 [Specimens](specimens.md) page covers.
 
@@ -131,10 +131,8 @@ Two further `detect` arguments describe the camera geometry.
 Fourier-cropped after recording, so the MTF is read at the right frequencies
 ([Images resampled after recording](../concepts/detector.md#images-resampled-after-recording)).
 `anisomag` applies an anisotropic magnification, one 2 × 2 matrix per image
-(Zivanov et al. 2020). The image is resampled through its own trigonometric
-interpolant, evaluated at the distorted pixel positions by a non-uniform FFT,
-so the warp does not attenuate frequencies near Nyquist as an interpolation
-of the pixel grid does.
+(Zivanov et al. 2020), by an exact Fourier resampling that does not attenuate
+frequencies near Nyquist.
 
 ## Coincidence loss
 
@@ -168,7 +166,7 @@ Right: the noise power spectrum of the flat images, divided by the mean
 count, so that plain Poisson noise sits at 1.
 ///
 
-Coincidence loss does more than lower the count. An electron that has been
+Coincidence loss also changes the noise statistics. An electron that has been
 counted excludes its neighbourhood for the rest of the frame, which makes the
 counts more even than independent arrivals would be. The noise therefore
 falls below the Poisson level, and falls furthest at low spatial frequency:

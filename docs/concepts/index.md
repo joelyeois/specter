@@ -36,5 +36,9 @@ topic appears in code. For complete command-line workflows, see the
         - [Rytov](scattering/rytov.md)
         - [Other propagation modes](scattering/other-modes.md)
         - [Frozen-plasmon forward model](scattering/frozen-plasmon.md)
+    - [Specimen deformation](specimen-deformation.md)
     - [Aberrations](aberrations.md)
     - [Detector](detector.md)
+- Reconstruction
+    - [The converged solve](reconstruction-solver.md)
+    - [Validation of tomogram reconstruction](tomogram-reconstruction-validation.md)

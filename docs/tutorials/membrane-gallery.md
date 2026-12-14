@@ -44,6 +44,6 @@ bilayer, and every shape here clears the accepted minimum of 25 Å
 
 ## See also
 
-- [The four organelle kinds](membrane-organelles.md): the presets, which need
+- [Membrane organelles: the four kinds](membrane-organelles.md): the presets, which need
   no geometry.
 - [Membrane shape](../concepts/membrane-shape/index.md): the method.

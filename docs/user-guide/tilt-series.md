@@ -1,189 +1,46 @@
 # Generate a tilt series
 
-`specter simulate tiltseries` loads a pre-built specimen volume and
-simulates the tilted acquisition: multislice (or first-Born/projection/CTF)
-scattering through the volume at each tilt angle, CTF/aberrations, dose,
-amorphous ice, and detector effects. It saves the result as a `.mrcs` tilt
-stack plus a RELION-style (Scheres 2012) `.star` file. This is the **imaging half** of the
-cryo-ET pipeline; the volume itself comes from `specter build tomogram`.
-See [Build a tomogram specimen](build-tomogram.md) for that half.
+`specter simulate tiltseries` images a specimen volume as a tilt series. At
+each tilt angle it adds amorphous ice, scatters the beam through the volume
+(multislice by default), applies the CTF and the accumulated dose, and
+records the image on a detector model. It writes a `.mrcs` tilt stack and a
+RELION-style (Scheres 2012) `.star` file. The volume comes from
+[`specter build tomogram`](build-tomogram.md), which either runs first or is
+chained into this command.
 
 ## Basic usage
 
-Every run loads a TOML config first, then applies any flags given on the
-command line as overrides:
+One command builds a cellular specimen and images it. It needs the two
+example configs, which are in the repository under
+[`configs/`](https://github.com/joelyeois/specter/tree/main/configs) and are
+not installed with the package:
 
 ```bash
-specter simulate tiltseries --config configs/tiltseries.toml \
-    --volume_path tomograms/tomogram.mrc
-```
-
-```bash
+curl -O https://raw.githubusercontent.com/joelyeois/specter/main/configs/tiltseries.toml
+curl -O https://raw.githubusercontent.com/joelyeois/specter/main/configs/tomogram.toml
 specter simulate tiltseries \
-    --config configs/tiltseries.toml \
-    --volume_path tomograms/tomogram.mrc \
-    --device cuda:0 \
+    --config tiltseries.toml \
+    --tomogram_config tomogram.toml \
     --n_tilts 41 \
     --min_tilt_angle -60 --max_tilt_angle 60
 ```
 
-`configs/tiltseries.toml` is the canonical starting point. Copy it and
-edit for your own runs; the
-[command reference](../api/cli/simulate.md#specter-simulate-tiltseries) documents
-every field. `volume_path` has no default and is the one
-field you always need to supply, either in the TOML, via `--volume_path`
-(pointing at whatever `specter build tomogram` already wrote), or by
-passing `--tomogram_config` instead to build it as part of this same
-command. See [Chaining with `specter build
-tomogram`](#chaining-with-specter-build-tomogram) below.
+`--tomogram_config` builds the specimen exactly as
+`specter build tomogram --config tomogram.toml` does, writes it to
+`tomograms/`, and passes the volume to the tilt series, which is written to
+`tiltseries/tilt_series.mrcs` and `tiltseries/tilt_series.star`.
 
-## What you'll usually tune
+**Requirements.** The shipped specimen is 1500 × 6000 × 6000 Å at 5 Å/voxel
+(300 × 1200 × 1200 voxels). On one GPU the build takes 55 s and the 41 tilts
+12 min 49 s, and the tomogram with its label volumes occupies 4.3 GB on disk.
+A CUDA GPU is recommended; the default `device = "cuda"` falls back to the
+CPU with a warning, and the run is then slower. The build fetches 26
+structures from the PDB on first use and needs a Monomer Library for complete
+atom typing; see
+[Installation](../installation.md#monomer-library-for-shtyrov-scattering-factors).
+Fewer tilts (`--n_tilts`) shorten a first run in proportion.
 
-- **Specimen**: `volume_path` (the `.mrc`/`.mrcs`/`.pt` scattering-potential
-  volume to image, already in scattering-potential units, not a raw density
-  map) and `voxel_size` (Å/voxel, **must match** whatever produced the
-  volume, e.g. `TomogramConfig.voxel_size`; it is not auto-detected from
-  the file).
-- **Microscope**: `voltage` (kV), `dose_per_tilt` (e⁻/Å² per tilt angle,
-  not total dose), `n_frames` (movie frames per tilt, feeds the coincidence-
-  loss model), `cs` (mm), `alpha` (amplitude contrast ratio).
-- **Defocus**: `defocus` (Å, positive = underfocus), applied the same at
-  every tilt.
-- **Tilt geometry**: `min_tilt_angle`/`max_tilt_angle` (degrees) and
-  `n_tilts` span an evenly-spaced tilt series; `tilt_axis` (`x` or `y`)
-  picks which in-plane axis the specimen rotates about. For a tilt axis
-  that isn't exactly horizontal/vertical (typical of real acquisition
-  geometry), see [Beyond angles: real tilt geometry](#beyond-angles-real-tilt-geometry-quaternions-and-aretomo3)
-  below, which needs the Python API, not this CLI.
-- **Models**: `scattering_model` (`multislice` default, most accurate;
-  `firstborn`/`projection`/`ctf` are cheaper approximations; see
-  [Scattering](../concepts/scattering/index.md)), `noise_model` (`poisson`
-  or `none`), `detector_model` (`none`, `perfect`, `k3_300kv`, `k3_200kv`,
-  `k2_300kv`, `falcon4i_300kv`, `falcon4i_200kv`, `falcon3ec_300kv`).
-
-- **Specimen deformation**: `deformation_model` (`none` default, `dome`,
-  or `random`) bends the specimen as the beam exposes it, and
-  `deformation_height` (Å) sets the bend's scale: the dome's central
-  deflection, or the random deflection's RMS. `deformation_hole_radius` and
-  `deformation_hole_offset` place a dome's support hole relative to the
-  field of view, `deformation_correlation_length` sets a random
-  deflection's length scale, and `deformation_burst_dose` (e⁻/Å²) how fast
-  either develops. Objects labelled in the `_protein_labels.mrc` that
-  `specter build tomogram` writes beside the volume move as rigid bodies
-  instead of straining with the film; `deformation_labels` names another
-  label volume. See [Specimen deformation](../concepts/specimen-deformation.md).
-
-Everything else (envelopes, ice, output naming) lives under its own panel
-in the [command reference](../api/cli/simulate.md#specter-simulate-tiltseries).
-
-## Advanced: envelopes, ice, and edge handling
-
-- **Envelopes**: `convergence_angle` (mrad) is unset by default, which
-  disables the spatial-coherence envelope; set it to enable that envelope.
-  `cc` (mm, chromatic aberration coefficient) defaults to 2.7, and with
-  `energy_spread` (0.7 eV FWHM), `deltaV_V` and `deltaI_I` sets the focal
-  spread each tilt image is summed over (`temporal_coherence =
-  "integrated"`; `"envelope"` applies it as an envelope on the CTF
-  instead). `cc = 0` disables it. `dose_envelope` applies the
-  Grant & Grigorieff (2015) radiation-damage envelope per tilt: each tilt
-  is treated as a plain exposure of `dose_per_tilt` taken after the
-  summed dose of the tilts before it, in index order, so supply the tilt
-  geometry in acquisition order for a dose-symmetric scheme (Hagen et al.
-  2017). See
-  [Aberrations](../concepts/aberrations.md).
-- **Absorption**: `absorption_model = "inelastic_mfp"` replaces the
-  amplitude-contrast ratio with an imaginary potential derived from measured
-  inelastic mean free paths (`inelastic_mfp_solvent`,
-  `inelastic_mfp_specimen`) and, optionally, the elastic loss beyond an
-  `objective_aperture`; `alpha` is then set to 0, including in the `.star`
-  file. The field is a second volume of the padded size and follows the
-  specimen through every tilt. Multislice only. See
-  [Scattering](../concepts/scattering/index.md#mean-free-path-absorption-support).
-- **Radiation damage on the specimen**: `dose_envelope_target = "specimen"`
-  damages the specimen's contrast against its ice rather than the whole
-  image, so the ice keeps its structure. Each tilt is damaged by its own dose
-  after the pre-exposure of the tilts before it. That contrast is kept as its 3D
-  spectrum, which costs four resident volumes instead of one and an inverse
-  transform per tilt (0.03 s on a GPU at 200 × 576 × 576 voxels). See
-  [Aberrations](../concepts/aberrations.md).
-- **Solvent motion**: `ice_motion_variance` filters the ice to what survives
-  each tilt's own exposure. With one dose on every tilt, one filtered ice
-  volume serves the series; with per-tilt doses (Python API), the ice is
-  kept as its 3D spectrum and filtered per tilt, at one inverse transform
-  each. See [Ice structure](../concepts/ice.md).
-- **Ice**: `ice_model`: `"gd"` (default, `IceBank`'s cached
-  `GradientSKIcemaker` configs, realistic and near-free at this
-  cache size), `"random"` (cheap, low-fidelity `RandomIcemaker`), or `"none"`
-  (no ice). `ice_cache_dir` overrides the bundled `specter/ice_data/ice_cache`;
-  `ice_relax_steps` runs local MLBOP (Chan et al. 2019) seam relaxation
-  for `"gd"` (0 by default). See [Ice structure](../concepts/ice.md).
-- **`coincidence_radius`**: effective coincidence-loss exclusion radius in
-  pixels (exclusion area = πr²) for direct-detector modelling; matters most
-  once `detector_model` is one of the `k3_*` presets.
-- **`pad_fft`**: give the multislice canvas a 32 px zero-filled margin so
-  the FFT cannot join the frame's opposite edges, which under tilt cross
-  the slab at different depths. On by default. Turning it off saves 5-9%
-  per tilt and darkens the edges of the high tilts: a uniform slab at 60°
-  images 16% off flat there.
-- **`interpolation`**: how each tilt reads the volume between its voxels.
-  `"cubic"` (default) interpolates with a cubic B-spline, which keeps 0.90
-  of the power of exact sampling at a period of 2.5 voxels. `"linear"` is
-  trilinear interpolation, which keeps 0.52 there and takes about 0.6 of
-  the time per tilt. See
-  [Specimen deformation](../concepts/specimen-deformation.md#sampling-the-bent-specimen).
-- **`micrograph_size`**: output tilt-image size in pixels (square).
-  Defaults to the specimen volume's own XY extent; set explicitly to crop
-  or pad the field of view independent of the specimen box.
-
-## Output
-
-Alongside `{filename}.mrcs` (the `(n_tilts, H, W)` tilt stack) and
-`{filename}.star` (RELION-style, one row per tilt: voltage, pixel size, CTF
-params, dose, coincidence radius, tilt angle), `save_exitwaves` additionally
-writes the complex exit wave as two separate `.mrcs` files:
-`{filename}_exitwave_magnitude.mrcs`/`{filename}_exitwave_phase.mrcs` (or
-`clean_exitwave_*` when `ice_model="none"`). `normalize_tilt_series`
-zero-means and unit-normalizes each tilt image independently before saving.
-
-A deformed series also writes its ground truth: `{filename}_deflection.mrc`
-(the full midplane deflection in Å on the volume's xy grid) and
-`{filename}_deformation.json` (the parameters, the seed, the origin voxel,
-the number of rigid bodies, and per tilt the fraction of the bend it
-imaged). With
-`deformation_picks_dir` naming a directory of copick `.ndjson` picks, such
-as `specter build tomogram`'s output directory, each pick file is written
-again per tilt under `{filename}_picks/tilt_NNN/`, positions displaced and
-orientations turned by the bend.
-
-The CLI collects exit waves only when `save_exitwaves=true` and does not
-retain the additional noiseless image stack. In the Python API the three
-stacks are successive steps of one chain: `TiltSeries.scatter(i)` returns
-tilt `i`'s exit wave, `ExitWave.intensity` its noiseless image, and
-`Image.detect` the detected one, so a caller keeps only what it needs.
-`TiltSeries.scatter` propagates the padded volume itself rather than a copy
-of it.
-See the [production comparison](../assets/tiltseries-memory/README.md)
-for measured GPU memory, timings, and matching image/Fourier figures.
-
-## Chaining with `specter build tomogram`
-
-Two ways to run the specimen-building and imaging stages back to back:
-
-**One command**, via `--tomogram_config`: pass a `TomogramConfig` TOML
-instead of `--volume_path`/`volume_path`, and `specter simulate tiltseries`
-builds that specimen first (identical to `specter build tomogram --config
-...`, including writing its own `.mrc` + picks/segmentation to
-`configs/tomogram.toml`'s own `output_dir`/`filename`), then feeds the
-result straight in as this run's volume, with no path to copy by hand:
-
-```bash
-specter simulate tiltseries --config configs/tiltseries.toml \
-    --tomogram_config configs/tomogram.toml \
-    --device cuda:0
-```
-
-With the tilt range of [Basic usage](#basic-usage) and a fixed seed, the
-same command builds the shipped tomogram and images it:
+The same run from a checkout of the repository, with a fixed seed:
 
 ```bash
 --8<-- "docs-includes/cli-guides/tilt_series-command.txt"
@@ -209,57 +66,202 @@ than the volume holds; the volume is reflect-padded to cover it, so at
 ±60° the film's edge appears together with its mirror image.
 ///
 
-A tomogram built with `max_tilt_angle` holds that extent itself and is not
-reflect-padded; see
-[Building for a tilt series](build-tomogram.md#building-for-a-tilt-series).
-Without `--micrograph_size`, the series then images the field of view
-recorded in the volume's header rather than the whole volume.
+### Imaging an existing volume
 
-`--tomogram_config` and `--volume_path`/`config.volume_path` are mutually
-exclusive; passing both raises an error rather than silently picking one.
-Species/membrane/filament choices still come from the tomogram TOML (edit
-it directly, or see
-[`specter build tomogram`](../api/cli/build.md#specter-build-tomogram) for its own
-per-field flags, which aren't reachable through `simulate tiltseries`); imaging
-choices come from `--config`/its flags as usual.
-
-`--tomogram_config` always builds exactly **one** tomogram. `n_tomograms`
-is `specter build tomogram`'s own CLI-only flag (not a `TomogramConfig`
-field; `load_config` rejects a TOML with `n_tomograms` set outright) and
-isn't settable through this chained path. For several tomograms, use
-the two-command form below with `specter build tomogram --n_tomograms N`
-(writes `output_dir/0001/`, `0002/`, ...; see [Multiple
-tomograms](build-tomogram.md#multiple-tomograms)), then call `specter
-simulate tiltseries --volume_path ...` once per numbered subdirectory.
-
-**Two commands**, for full control over the intermediate volume's path,
-multiple tomograms, or building once and imaging it several ways:
+A volume that `specter build tomogram` has already written, or any
+scattering-potential volume, is imaged with `--volume_path`:
 
 ```bash
-specter build tomogram --config configs/tomogram.toml \
+specter simulate tiltseries \
+    --volume_path tomograms/tomogram.mrc \
+    --voxel_size 5.0 \
+    --n_tilts 41 \
+    --min_tilt_angle -60 --max_tilt_angle 60
+```
+
+`voxel_size` must equal the voxel size the volume was built at. It is not
+read from the file. One of `--volume_path` and `--tomogram_config` is
+required, and `--config` is optional: every other setting has a built-in
+default. See
+[Chaining with `specter build tomogram`](#chaining-with-specter-build-tomogram)
+for the two forms in detail.
+
+## Common options
+
+- **Specimen**: `volume_path`, a `.mrc`, `.mrcs` or `.pt` volume in
+  scattering-potential units (not a density map), and `voxel_size`
+  (Å/voxel).
+- **Microscope**: `voltage` (kV), `dose_per_tilt` (e⁻/Å² per tilt, not the
+  total dose), `n_frames` (movie frames per tilt, used by the
+  coincidence-loss model), `cs` (mm), and `alpha` (amplitude contrast
+  ratio).
+- **Defocus**: `defocus` (Å, positive is underfocus), the same at every
+  tilt.
+- **Tilt geometry**: `min_tilt_angle`, `max_tilt_angle` (degrees) and
+  `n_tilts` span an evenly spaced series, and `tilt_axis` (`x` or `y`) is the
+  in-plane axis the specimen rotates about. A tilt axis at an arbitrary
+  angle requires the Python API; see
+  [Beyond angles: real tilt geometry](#beyond-angles-real-tilt-geometry-quaternions-and-aretomo3).
+- **Models**: `scattering_model` (`multislice` is the default and the most
+  accurate; `firstborn`, `projection` and `ctf` are faster approximations,
+  see [Scattering](../concepts/scattering/index.md)), `noise_model`
+  (`poisson` or `none`), and `detector_model` (`none`, `perfect`,
+  `k3_300kv`, `k3_200kv`, `k2_300kv`, `falcon4i_300kv`, `falcon4i_200kv`,
+  `falcon3ec_300kv`).
+- **Field of view**: `micrograph_size`, the side of the square tilt image in
+  pixels. It defaults to the xy extent of the specimen volume, or to the
+  field of view recorded in the header of a volume built with
+  `max_tilt_angle`.
+- **Reproducibility**: `seed` fixes the ice and the noise, and seeds the
+  tomogram that `--tomogram_config` builds when that config sets no seed of
+  its own. An unset seed is drawn and printed.
+- **Specimen deformation**: `deformation_model` (`none` by default, `dome`
+  or `random`) bends the specimen as the beam exposes it, and
+  `deformation_height` (Å) sets the scale of the bend: the central
+  deflection of a dome, or the RMS of a random deflection.
+  `deformation_hole_radius` and `deformation_hole_offset` place a dome's
+  support hole relative to the field of view,
+  `deformation_correlation_length` sets the length scale of a random
+  deflection, and `deformation_burst_dose` (e⁻/Å²) sets how fast either
+  develops. Objects labelled in the `_protein_labels.mrc` that
+  `specter build tomogram` writes beside the volume move as rigid bodies and
+  do not strain with the film; `deformation_labels` names another label
+  volume. See [Specimen deformation](../concepts/specimen-deformation.md).
+- **Job tracking**: `--project` or `--job_id` records the run as a numbered
+  job, and passes the project to a chained tomogram build; see
+  [Manage jobs](jobs.md).
+
+The [command reference](../api/cli/simulate.md#specter-simulate-tiltseries)
+documents every field, including the phase plate.
+
+## Output
+
+The command writes `{filename}.mrcs`, the `(n_tilts, H, W)` tilt stack, and
+`{filename}.star`, with one row per tilt: voltage, pixel size, CTF
+parameters, dose, coincidence radius and tilt angle. `save_exitwaves` also
+writes the complex exit wave as `{filename}_exitwave_magnitude.mrcs` and
+`{filename}_exitwave_phase.mrcs` (`clean_exitwave_*` when
+`ice_model = "none"`). `normalize_tilt_series` normalizes each tilt image to
+zero mean and unit standard deviation before saving.
+
+A deformed series also writes its ground truth: `{filename}_deflection.mrc`,
+the full midplane deflection in Å on the xy grid of the volume, and
+`{filename}_deformation.json`, which holds the parameters, the seed, the
+origin voxel, the number of rigid bodies, and for each tilt the fraction of
+the bend it imaged. With `deformation_picks_dir` naming a directory of
+copick `.ndjson` picks, such as the output directory of
+`specter build tomogram`, each pick file is written again per tilt under
+`{filename}_picks/tilt_NNN/`, with positions displaced and orientations
+turned by the bend.
+
+## Chaining with `specter build tomogram`
+
+The specimen build and the imaging run together in one command or
+separately in two.
+
+**One command.** `--tomogram_config` names a `specter build tomogram` config.
+The specimen is built first, written with its picks and segmentation to that
+config's own `output_dir` and `filename`, and used as the volume of the
+run. The species, membrane and filament settings come from the tomogram
+config, whose per-field flags are not available through
+`specter simulate tiltseries`; the imaging settings come from `--config` and
+the flags of this command. `--tomogram_config` and `volume_path` are mutually
+exclusive, and giving both is an error.
+
+A tilted view spans more of the specimen than the volume holds across the
+tilt axis. The series reflect-pads the volume to cover the difference, so at
+±60° a feature near the edge, such as the edge of the carbon film in the
+figure above, appears together with its mirror image. A tomogram built with
+`max_tilt_angle` holds that extent itself and is not reflect-padded; see
+[Building for a tilt series](build-tomogram.md#building-for-a-tilt-series).
+Without `--micrograph_size`, the series then images the field of view
+recorded in the header of the volume.
+
+`--tomogram_config` builds exactly one tomogram. `n_tomograms` is a flag of
+`specter build tomogram` only and is rejected in a config.
+
+**Two commands.** Building first gives control over the path of the volume,
+allows several tomograms, and allows one volume to be imaged several ways:
+
+```bash
+specter build tomogram --config tomogram.toml \
     --output_dir tomograms --filename tomogram
 
-specter simulate tiltseries --config configs/tiltseries.toml \
-    --volume_path tomograms/tomogram.mrc \
-    --device cuda:0
+specter simulate tiltseries --config tiltseries.toml \
+    --volume_path tomograms/tomogram.mrc
 ```
+
+For several tomograms, `specter build tomogram --n_tomograms N` writes
+`output_dir/0001/`, `0002/` and so on (see
+[Multiple tomograms](build-tomogram.md#multiple-tomograms)), and
+`specter simulate tiltseries --volume_path ...` runs once per subdirectory.
+
+## Advanced options
+
+- **Envelopes**: `convergence_angle` (mrad) is unset by default, which
+  disables the spatial-coherence envelope. `cc` (mm, chromatic aberration
+  coefficient) defaults to 2.7 and, with `energy_spread` (0.7 eV FWHM),
+  `deltaV_V` and `deltaI_I`, sets the focal spread each tilt image is summed
+  over (`temporal_coherence = "integrated"`; `"envelope"` applies it as an
+  envelope on the CTF). `cc = 0` disables it. `dose_envelope` applies the
+  Grant & Grigorieff (2015) radiation-damage envelope per tilt: each tilt is
+  an exposure of `dose_per_tilt` taken after the summed dose of the tilts
+  before it, in index order, so a dose-symmetric scheme (Hagen et al. 2017)
+  requires the tilt geometry in acquisition order. See
+  [Aberrations](../concepts/aberrations.md).
+- **Radiation damage on the specimen**: `dose_envelope_target = "specimen"`
+  damages the specimen's contrast against its ice in place of the whole
+  image, so the ice keeps its structure. Each tilt is damaged by its own dose
+  after the pre-exposure of the tilts before it. See
+  [Aberrations](../concepts/aberrations.md).
+- **Absorption**: the Absorption panel (`[absorption]` in the TOML).
+  `absorption_model = "inelastic_mfp"` replaces the amplitude-contrast ratio
+  with an imaginary potential derived from measured inelastic mean free paths
+  (`inelastic_mfp_solvent`, `inelastic_mfp_specimen`) and, optionally, the
+  elastic loss beyond an `objective_aperture`. `alpha` is then set to 0,
+  including in the `.star` file. The field is a second volume of the padded
+  size and follows the specimen through every tilt. Multislice only. See
+  [Scattering](../concepts/scattering/index.md#mean-free-path-absorption-support).
+- **Solvent motion**: `ice_motion_variance` filters the ice to what survives
+  each tilt's own exposure. With one dose on every tilt, one filtered ice
+  volume serves the series; with per-tilt doses (Python API), the ice is kept
+  as its 3D spectrum and filtered per tilt. See
+  [Ice structure](../concepts/ice.md).
+- **Ice**: `ice_model` is `"gd"` (default; crops of the cached
+  `GradientSKIcemaker` configurations in `IceBank`), `"random"` (uniformly
+  random water positions from `RandomIcemaker`), or `"none"`.
+  `ice_cache_dir` replaces the bundled library, and `ice_relax_steps` runs
+  local ML-BOP (Chan et al. 2019) relaxation of the seams between crops for
+  `"gd"` (0 by default). See [Ice structure](../concepts/ice.md).
+- **`coincidence_radius`**: the exclusion radius of the coincidence-loss
+  model, in pixels (the exclusion area is πr²), for direct detectors.
+- **`pad_fft`**: gives the multislice canvas a 32 px zero-filled margin so
+  that the FFT does not join the opposite edges of the frame, which under
+  tilt cross the slab at different depths. On by default.
+- **`interpolation`**: how each tilt reads the volume between its voxels.
+  `"cubic"` (default) is a cubic B-spline and `"linear"` is trilinear. See
+  [Specimen deformation](../concepts/specimen-deformation.md#sampling-the-bent-specimen).
+
+The command runs on one device.
+[Performance and memory](performance.md#tilt-series) gives the cost of
+`pad_fft`, `interpolation` and specimen damage, and what the command holds in
+memory.
 
 ## Beyond angles: real tilt geometry (quaternions and AreTomo3)
 
-The CLI's `min_tilt_angle`/`max_tilt_angle`/`n_tilts`/`tilt_axis` fields
-only describe an idealized, evenly-spaced series about an exactly
-horizontal or vertical axis. Real acquisitions have a tilt axis at some
-arbitrary angle and (after alignment) per-tilt shifts. `specter.tilt`
-(`read_aretomo3_aln`/`read_aretomo3_xf`/`read_aretomo3_global_shifts`,
-`tilt_to_quaternions`) parses the `.aln`/`.xf`/global-shifts output of
+The `min_tilt_angle`, `max_tilt_angle`, `n_tilts` and `tilt_axis` fields
+describe an evenly spaced series about a horizontal or vertical axis. An
+experimental acquisition has a tilt axis at an arbitrary angle and, after
+alignment, a shift per tilt. `specter.tilt` (`read_aretomo3_aln`,
+`read_aretomo3_xf`, `read_aretomo3_global_shifts`, `tilt_to_quaternions`)
+parses the `.aln`, `.xf` and global-shift output of
 [AreTomo3](https://github.com/czimaginginstitute/AreTomo3) (Peck et al.
-2026), which runs AreTomo's tomographic alignment (Zheng et al. 2022),
-into quaternions/translations for exactly this case. This is a Python-API
-feature only: `Poses` takes arbitrary quaternions and shifts, as an
-alternative to `Poses.tilt_series(angles)`, but `TiltSeriesConfig`/the CLI
-does not currently expose them, so matching a real tilt series' geometry
-means calling `Sample.tilt_series` directly rather than
-`specter simulate tiltseries`:
+2026), which runs AreTomo's tomographic alignment (Zheng et al. 2022), into
+quaternions and translations. This geometry is available from Python only:
+`Poses` takes arbitrary quaternions and shifts, as an alternative to
+`Poses.tilt_series(angles)`, and the command does not expose them. Matching
+the geometry of an experimental tilt series therefore uses
+`Sample.tilt_series` directly:
 
 ```python
 import torch
@@ -283,25 +285,25 @@ corresponds to `tilt_axis = "y"`. `TX`/`TY` are the shifts AreTomo3
 applies to align a raw image, so the raw image holds its content displaced
 by `+(TX, TY)`, and the returned translations are `-(TX, TY)` in Å.
 
-## Using it from Python instead of the CLI
+## Using it from Python
 
-`run_tilt_series(config)` (`specter.pipelines`) is the same function the
-CLI calls. Build a `TiltSeriesConfig` directly in Python (or load one with
-`specter.config.load_config`) instead of going through the command line.
-For anything the config/CLI doesn't expose (quaternion-based tilt geometry,
-per-tilt CTF variation, etc.), use `Sample.tilt_series` and `TiltSeries`
-(`specter.imaging`) directly instead; `run_tilt_series` is a thin wrapper
+`run_tilt_series(config)` (`specter.pipelines`) is the function the command
+calls. It takes a `TiltSeriesConfig`, built directly or loaded with
+`specter.config.load_config`. Quaternion-based tilt geometry and per-tilt CTF
+variation, which the config does not expose, use `Sample.tilt_series` and
+`TiltSeries` (`specter.imaging`) directly; `run_tilt_series` is a wrapper
 around them. [Tilt series](../walkthrough/tilt-series.md) steps through the
 same calls, and
-[A tilt series from the engines](../tutorials/tilt-series-engines.md) through
+[Composing a tilt series by hand](../tutorials/tilt-series-engines.md) through
 the engines beneath them.
 
 ## See also
 
 - [`configs/tiltseries.toml`](https://github.com/joelyeois/specter/tree/main/configs):
-  the canonical, commented example config.
-- [Build a tomogram specimen](build-tomogram.md): builds the
-  `volume_path` this page images.
+  the commented example config.
+- [Build a tomogram specimen](build-tomogram.md): builds the volume this
+  page images.
+- [Performance and memory](performance.md): timing and memory.
 - [Forward simulation](../concepts/forward-simulation.md),
   [Scattering](../concepts/scattering/index.md),
   [Aberrations](../concepts/aberrations.md),

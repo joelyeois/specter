@@ -19,6 +19,8 @@ transcript = Transcript("reconstruction")
 
 transcript.start("setup")
 # --8<-- [start:setup]
+import torch
+
 import specter
 from specter.imaging import CTF, Exposure, Poses, Structure, simulate_particles
 

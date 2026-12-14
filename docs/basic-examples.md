@@ -35,7 +35,10 @@ these templates take.
 </div>
 
 The Python templates assume a CUDA GPU and write their output to the working
-directory. The command-line versions need a config file only where noted;
+directory. The particle stack takes seconds and the micrograph about a
+minute on one GPU; the tilt series and the cellular specimen take minutes
+and write several gigabytes, as noted below. The command-line versions need
+a config file only where noted;
 [From Python to the command line](walkthrough/command-line.md) explains how
 configs, flags and output directories fit together.
 
@@ -89,7 +92,8 @@ drawn once and imaged as it lies.
     specter simulate micrograph \
         --pdb_source 6bdf \
         --micrograph_size 1024 \
-        --ice_thickness 500
+        --ice_thickness 500 \
+        --defocus 15000
     ```
 
 The thumbnail is low-pass filtered to 12 Å for display. Learn more:
@@ -99,8 +103,9 @@ The thumbnail is low-pass filtered to 12 Å for display. Learn more:
 ## Tilt series
 
 A 600 Å slab of 6BDF particles at 4 Å voxels, tilted from −60° to +60° in 5°
-steps in dose-symmetric order, at 3 e⁻/Å² per tilt. Ice is added to each tilt
-as it is imaged, and the exposure accumulates from tilt to tilt.
+steps in dose-symmetric order, at 3 e⁻/Å² per tilt. The ice is blended into
+the specimen once, before tilting, and the exposure accumulates from tilt to
+tilt.
 
 === "Python"
 
@@ -126,6 +131,10 @@ as it is imaged, and the exposure accumulates from tilt to tilt.
         --n_tilts 25
     ```
 
+    This is the heaviest example on the page. With 41 tilts the same
+    command took about 14 minutes on one NVIDIA L40, one minute of it
+    building the specimen.
+
 The thumbnail shows the noiseless tilts at −60°, −20°, +20° and +60°,
 low-pass filtered to 12 Å. Learn more: [Tilt series](walkthrough/tilt-series.md),
 [Generate a tilt series](user-guide/tilt-series.md).
@@ -133,8 +142,9 @@ low-pass filtered to 12 Å. Learn more: [Tilt series](walkthrough/tilt-series.md
 ## Cellular specimen
 
 A crowded cytoplasm-like specimen for cryo-ET: membranes, filaments,
-microtubules, densely packed proteins, gold fiducials and a carbon support
-film, with segmentation labels and particle picks as ground truth.
+microtubules, densely packed proteins and a carbon support film, with
+segmentation labels and particle picks as ground truth. Gold fiducials are
+available and commented out in the example config.
 
 === "Command line"
 
@@ -143,7 +153,9 @@ film, with segmentation labels and particle picks as ground truth.
     specter build tomogram --config tomogram.toml
     ```
 
-    The config lists every component; edit it to change the scene.
+    The config lists every component; edit it to change the scene. The
+    build takes about a minute on one GPU and fetches its structures from
+    the PDB on the first run.
 
 Learn more: [Build a tomogram specimen](user-guide/build-tomogram.md), and the
 [cryo-ET specimen](concepts/cryoet-specimen/index.md) Theory pages.
@@ -166,8 +178,9 @@ shows the Python route.
         --dose 40
     ```
 
-    The run reconstructs half-sets A and B and writes their FSC, under a
-    numbered job directory.
+    The file names are placeholders for a CryoSPARC refinement's particle
+    `.cs` file and its image stack. The run reconstructs half-sets A and B
+    and writes their FSC, under a numbered job directory.
 
 Learn more: [Reconstruct a volume](user-guide/reconstruction.md).
 
@@ -190,7 +203,10 @@ EMPIAR-11377 particles (Fromm et al. 2023) sorting into the same CryoSPARC
         --dose 40 --dose_rate 4.1 --energy_filter true
     ```
 
-    The run writes `matched.toml`, which `specter simulate particles` runs as
+    The file names are placeholders. A 64-particle EMPIAR-11377 subset for
+    trying the command is in the repository's `docs-figures/data/`
+    directory, and the guide linked below runs it. The
+    run writes `matched.toml`, which `specter simulate particles` runs as
     it is, and a report of how close the match is.
 
 Learn more: [Match an experimental dataset](user-guide/dataset-twin.md).

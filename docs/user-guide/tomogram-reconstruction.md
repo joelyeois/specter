@@ -4,12 +4,24 @@
 `TomogramGhostbuster`, reconstruct a 3D scattering potential from a cryo-ET
 tilt series with the forward model `specter simulate tiltseries` uses. They
 take the tilt images, their poses and their defocus as given, and solve for
-the volume.
+the volume. The command is also available as `specter ghostbuster tomogram`.
+
+## Prerequisites
+
+- A tilt series (`.mrc`/`.st`) of square images in electron counts, as a
+  motion-corrected stack holds them. A stack normalized to zero mean and
+  unit variance is read with `--image_units normalized`, which requires
+  `--dose_per_tilt`.
+- The AreTomo3 (Zheng et al. 2022) alignment of that series: the `.aln` file
+  with the tilt angles, the tilt-axis angle and the shifts, and the per-tilt
+  CTF file (`*_CTF.txt`), with one row per section of the stack.
+- The pixel size of the stack and the thickness of the slab to reconstruct,
+  both in Å.
+- A CUDA GPU. One device holds a single solve of about 250 million voxels on
+  a 46 GB card; larger volumes are solved in strips
+  ([Solving in strips](#solving-in-strips)).
 
 ## Command line
-
-The command reads a tilt series aligned by AreTomo3 (Zheng et al. 2022): the
-stack, its `.aln` alignment and its per-tilt CTF file.
 
 ```bash
 specter reconstruct tomogram \
@@ -17,8 +29,10 @@ specter reconstruct tomogram \
     --pixel_size 1.54 --voxel_size 10 --thickness 1840 --smoothness 3
 ```
 
-or, with every setting in a file, `specter reconstruct tomogram --config
-configs/reconstruct_tomogram.toml`. The command
+The same settings can be kept in a file and run as
+`specter reconstruct tomogram --config reconstruct_tomogram.toml`. The
+`[data]` paths of `configs/reconstruct_tomogram.toml` in the repository are
+placeholders and must be replaced. The command
 
 1. keeps the sections the `.aln` file aligns, with their rows of the CTF file,
    and scales the `.aln` shifts from the pixel of its `RawSize` images to that
@@ -32,57 +46,49 @@ configs/reconstruct_tomogram.toml`. The command
    (`turn_to_tilt_axis`), and solves.
 
 The run is numbered and tracked under
-`[<project>/]tomogram_reconstructions/J00N/`. It holds `volume.mrc`, the part
-of the volume under the images in the turned frame, `metrics.json`, the
-solver's log, and `job.json`, which records the configuration, the voxel size
-reached, the hand used and the turn as `tilt_axis_turn_deg`. `--test_run true`
-fits images binned by `bin_factor` for a few iterations and writes only
-`job.json`. On TS_69_2 of CZII dataset 10440 the full 630 nm field at 10 Å
-per voxel took one minute on an NVIDIA L40. The volume agreed with a
-reconstruction of the same series from independently prepared inputs to a
-correlation of 0.97 to 0.99 between 150 and 20 Å.
+`[<project>/]tomogram_reconstructions/J00N/`. The directory holds
+`volume.mrc`, the part of the volume under the images in the turned frame;
+`metrics.json`, the solver's log; `params.json`, the settings of the solve;
+and `job.json`, which records the configuration, the voxel size reached, the
+hand used and the turn as `tilt_axis_turn_deg`. On TS_69_2 of CZII dataset
+10440 (Peck et al. 2025) the full 630 nm field at 10 Å per voxel took one
+minute on an NVIDIA L40. The volume agreed with a reconstruction of the same
+series from independently prepared inputs to a correlation of 0.97 to 0.99
+between 150 and 20 Å.
 
-The command uses the full-batch solver with the Rytov model by default and
-no oversampling. The Python API below also offers multislice, the Adam solver
-and a starting volume.
+`--test_run true` fits images binned by `--bin_factor` (default 4) for a few
+iterations and writes only `job.json`. It checks the inputs and the geometry
+before a full run.
 
-## Python API
+### Options
 
-```python
-import torch
-from specter.ghostbuster import TomogramGhostbuster
-from specter.settings import Propagation
-from specter.tilt import read_aretomo3_aln, read_aretomo3_ctf, turn_to_tilt_axis
+The command uses the full-batch conjugate-gradient solver with the Rytov
+model and no oversampling.
 
-quaternions, translations = read_aretomo3_aln("TS_01.aln", pixel_size=1.54)
-quaternions, turn = turn_to_tilt_axis(quaternions)   # tilt axis along volume x
-ctf_params, defocus_hand = read_aretomo3_ctf("TS_01_CTF.txt")
-ctf_params["cs"] = torch.full_like(ctf_params["dfu"], 2.7e7)   # Å
+| Flag | Default | Meaning |
+|---|---|---|
+| `--voxel_size` | the pixel size | Voxel size of the reconstruction in Å. The tilt series is Fourier-binned to it. |
+| `--thickness` | required | Depth of the reconstructed slab in Å: the specimen's thickness plus a margin. |
+| `--smoothness` | 1.0 | Weight of the quadratic gradient prior ([Priors](#priors)). A weight of 3 suited CZII 10440 at 10 Å per voxel, and 0.3 the lower-dose EMPIAR-10988 at 5 Å. |
+| `--tv_weight` | 0.0 | Weight of the total-variation prior; 0 disables it. |
+| `--iterations` | 100 | Maximum number of conjugate-gradient iterations. About 20 suffice with the quadratic prior alone; the total-variation prior needs 150 to 200. |
+| `--defocus_hand` | `auto` | `auto` reads the hand from the CTF file; `negative` or `positive` sets it ([Defocus hand](#defocus-hand)). |
+| `--dose_per_tilt` | unset | Dose per tilt in e⁻/Å². Unset, each tilt's dose is read from its own mean counts ([The volume](#the-volume)). |
+| `--image_units` | `counts` | `normalized` for a stack with zero mean and unit variance per image. |
+| `--flat_field` | 600 | Width in Å of the Gaussian each tilt is divided by, to remove uneven illumination. 0 disables it. It applies to `counts` only. |
+| `--extend` | true | Reconstruct a volume wide enough to hold every ray that reaches the detector ([The volume](#the-volume)). |
+| `--strips`, `--max_voxels` | 1, unset | Solve the volume in strips along the tilt axis ([Solving in strips](#solving-in-strips)). `--max_voxels` chooses the number of strips and overrides `--strips`. |
+| `--device` | `cuda` | `cuda`, `cuda:<i>`, `cpu`, or a comma-separated list of GPU indices. Several devices take one strip each; without strips only the first device is used. |
+| `--tilt_batch` | 8 | Tilts predicted per forward pass. Device memory grows with it and the result does not depend on it. |
+| `--scattering_model` | `rytov` | `firstborn`, `projection` and `ctf` are the alternatives ([Forward model](#forward-model)). |
+| `--voltage`, `--cs`, `--alpha` | 300 kV, 2.7 mm, 0.07 | Accelerating voltage, spherical aberration and amplitude contrast. |
 
-pipeline = TomogramGhostbuster(
-    "TS_01_bin6.mrc",              # tilt images in electron counts, (N, H, W)
-    voxel_size=9.24,               # Å, of the images as loaded
-    voltage=300.0,
-    ctf_params=ctf_params,         # one entry per tilt
-    quaternions=quaternions,
-    translations=translations,
-    nz=200,                        # slab thickness in voxels
-    propagation=Propagation(scattering_model="rytov", alpha=0.07),
-    defocus_hand=defocus_hand,
-    tv_weight=0.25,
-    iterations=200,
-    run_dir="tomogram_run",
-)
-model = pipeline.run(device=0)
-volume = model.field_volume()      # (nz, H, W), also written to volume.mrc
-```
-
-`quaternions` and `translations` are the poses `specter.imaging.Poses`
-takes; `angles` with `TiltGeometry(tilt_axis=...)` replaces them for a series
-whose tilt axis lies along an image axis. `ctf_params` follows the
-single-particle convention: lengths in Å, `dfang` in degrees.
-`turn_to_tilt_axis` and `defocus_hand` are described under
-[The volume](#the-volume) and [Defocus hand](#defocus-hand).
+The weight of a prior depends on the voxel size and the dose and is chosen
+per dataset; see
+[Choosing the weight](#choosing-the-weight-and-validating-the-result). The
+[command reference](../api/cli/reconstruct.md) documents every field. The
+[Python API](#python-api) also offers multislice, the Adam solver and a
+starting volume.
 
 ## Forward model
 
@@ -123,16 +129,13 @@ a Fourier shell correlation of 0.29 against 0.22 at 10 to 7 Å and 0.21 against
 both were below 0.08 there.
 
 On experimental data the models separate through the defocus each voxel's
-position implies, and only at 20 Å and finer
-([Depth-dependent defocus](#depth-dependent-defocus)). The defocus gradient
-across a tilted field is also what patch-wise CTF correction approximates,
-and a patch-wise model recovers the same gain. What Rytov adds beyond it is
-the defocus through the specimen's depth: 2.1% to 3.3% of the
-cross-validated correlation at 14 to 10 Å on cryo-FIB lamellae 230 to 307 nm
-thick, and nothing measurable on a specimen about 100 nm thick. An average of
-the 96 annotated ribosomes of one series of the phantom dataset of Peck et
-al. (2025), formed directly from the tilt images with the deposited poses,
-reached about 20 Å with either model.
+position implies, and only at 20 Å and finer. The defocus gradient across a
+tilted field is also what patch-wise CTF correction approximates, and a
+patch-wise model recovers the same gain. Rytov adds the defocus through the
+specimen's depth: 2.1% to 3.3% of the cross-validated correlation at 14 to
+10 Å on cryo-FIB lamellae 230 to 307 nm thick, and nothing measurable on a
+specimen about 100 nm thick. The measurements are given under
+[Depth-dependent defocus](../concepts/tomogram-reconstruction-validation.md#depth-dependent-defocus).
 
 ## Defocus hand
 
@@ -158,7 +161,7 @@ mirror image and has not been measured on a dataset.
 
 The wrong hand is worse than no depth correction: over the full field of
 TS_69_2 at 5 Å per voxel it scored below the flat model in every band
-([Depth-dependent defocus](#depth-dependent-defocus)).
+([Depth-dependent defocus](../concepts/tomogram-reconstruction-validation.md#depth-dependent-defocus)).
 
 ## The volume
 
@@ -181,8 +184,8 @@ frame at `M r`.
 
 The reconstructed potential is relative to the specimen's mean. A uniform
 slab shifts the phase of the whole wave and leaves no contrast, so the mean
-is not determined. With `dose_per_tilt` unset (the default) each tilt's
-dose is read off its own mean counts, which needs no dose calibration and
+is not determined. With `--dose_per_tilt` unset (the default; `dose_per_angstrom` in the Python
+API) each tilt's dose is read off its own mean counts, which needs no dose calibration and
 makes the empty space around the volume stand for more of the same specimen
 rather than for vacuum. Experimental images whose illumination is uneven
 should be flat-fielded first, each divided by a heavily smoothed copy of
@@ -226,192 +229,22 @@ tomogram's high-resolution content matters.
 
 ## Choosing the weight and validating the result
 
-A tomogram has no independent half-set of particles, so the tests below
-replace the single-particle half-map comparison. All were run on an
-experimental series, TS_69_2 of the phantom dataset of Peck et al. (2025):
-31 tilts over ±45°, reconstructed at 10 Å per voxel with its deposited
-alignment and defocus values. The same tests were applied to AreTomo3
-(Zheng et al. 2022; Peck et al. 2026), run on the same binned images with
-the same alignment and without its denoiser.
+A tomogram has no independent half-set of particles, so the weight of a
+prior is chosen by half-dose cross-validation:
 
-**Half-dose cross-validation.** Sum the odd and the even movie frames of
-every tilt into two series with the same signal and independent noise. Fit
-one, predict the other (`predict_tilt_series`), and score the prediction by
-the Fourier ring correlation with the images it did not see. This selects
-the prior's weight: on TS_69_2 the correlation at 400 to 150 Å peaked at
-0.48 for `tv_weight` between 0.2 and 0.3, against 0.44 for the best
-`smoothness`, and fell on either side. The chi-squared of the same
-prediction rejects a weight that is too small but is nearly flat near the
-optimum.
+1. Sum the odd and the even movie frames of every tilt into two series with
+   the same signal and independent noise.
+2. Fit one series at each candidate weight.
+3. Predict the other series from each fit (`predict_tilt_series`) and score
+   the prediction by its Fourier ring correlation with the images it did
+   not see.
+4. Keep the weight with the highest correlation.
 
-**Withheld tilts.** Fit all but the highest tilts and predict those. The
-withheld images sample frequencies the fitted ones do not, so this tests
-what the reconstruction holds in the missing wedge, which cross-validation
-at the fitted tilts cannot see. On TS_69_2, fitting ±39° and predicting ±42°
-and ±45°:
-
-| Reconstruction | FRC 400–150 Å | FRC 150–80 Å | FRC 80–50 Å |
-| --- | --- | --- | --- |
-| AreTomo3, weighted backprojection | 0.36 | 0.08 | 0.04 |
-| AreTomo3, SART | 0.36 | 0.12 | 0.07 |
-| `smoothness` | 0.39 | 0.12 | 0.09 |
-| AreTomo3 weighted backprojection, total-variation denoised afterwards | 0.48 | 0.22 | 0.12 |
-| `tv_weight` | 0.54 | 0.24 | 0.15 |
-
-The fourth row is the AreTomo3 volume reweighted radially to the amplitude
-spectrum of the `smoothness` reconstruction and then denoised with the same
-total-variation penalty, at the best of four weights.
-
-**Known particles.** Where a tomogram holds annotated particles, their mean
-subvolume, taken without rotating them, is elongated along the beam by the
-missing wedge, and its peak height over the background measures how well
-the particles stand out. For the 33 annotated ribosomes of TS_69_2:
-
-| Reconstruction | Peak z-score | Height along the beam |
-| --- | --- | --- |
-| AreTomo3 weighted backprojection, reweighted | 6.1 | 300 Å |
-| AreTomo3, SART | 6.2 | 300 Å |
-| `smoothness` | 5.2 | not measured |
-| AreTomo3 weighted backprojection, total-variation denoised afterwards | 6.4 | 300 Å |
-| `tv_weight` | 10.6 | 260 Å |
-
-The ratio of the mean subvolume's width along the beam to its width across
-it was 1.51 in the deposited weighted backprojection, 1.43 with `smoothness`
-and 1.27 with `tv_weight`.
-
-These tests place the two priors differently against the conventional
-reconstructions. The `smoothness` reconstruction is equivalent to a weighted
-backprojection with a different radial amplitude filter. Its amplitude
-spectrum is 8.4, 2.6, 1.4, 1.0 and 0.7 times that of the AreTomo3 weighted
-backprojection at 400 to 150 Å, 150 to 80 Å, 80 to 50 Å, 50 to 30 Å and 30 to
-20 Å, because the fit undoes the suppression of low frequencies by the ramp
-filter and the transfer function, and a backprojection reweighted to that
-spectrum looks the same and separates the particles at least as well. On
-withheld
-tilts it is level with AreTomo3's SART. Its higher visual contrast is
-therefore a filter and not a gain in information. The `tv_weight`
-reconstruction differs in substance: total-variation denoising applied to a
-finished backprojection recovers most of its gain on withheld tilts, but
-neither its particle contrast nor its reduced elongation.
-
-The Fourier shell correlation between reconstructions of the two half-dose
-series is also available, and on TS_69_2 it was 0.41 against 0.33 at 400 to
-150 Å for the two priors. It measures reproducibility, and a prior raises it
-by suppressing noise whether or not what remains is right, so it does not
-rank priors on its own. See Limitations for what cross-validation at the
-fitted tilts does not test.
-
-### Depth-dependent defocus
-
-A model sampled on the surface gives every voxel the defocus of its own
-position, across a tilted field as well as through the depth, from one
-defocus per tilt and the defocus hand. Patch-wise CTF correction, as AreTomo3
-applies it, divides each tilt image into tiles and gives each the defocus of
-its distance from the tilt axis; it corrects the gradient across the field
-and not the one through the depth. The two were compared on the same solver,
-prior and data, with three models besides Rytov:
-
-- the flat CTF model with one defocus per image;
-- a patch-wise flat model, whose defocus is constant over strips parallel to
-  the tilt axis as wide as AreTomo3's tiles (256 pixels of the raw tilt
-  series), each strip at the defocus of the specimen's mid-plane at its
-  centre, joined by cosine cross-fades;
-- the same with strips one pixel wide, which follows the gradient across the
-  field continuously and has no depth.
-
-The patch-wise model reproduced the flat model exactly with one strip, and
-strips of half and twice AreTomo3's width changed its score by at most 0.6%
-of the correlation.
-
-**Full field of TS_69_2, about 100 nm thick.** A covering volume of
-368 × 2360 × 1416 voxels at 5 Å per voxel, solved in seven strips
-([Solving in strips](#solving-in-strips)) with `smoothness=3` for 20
-iterations. Each half-dose series was fitted and scored against the other,
-here also under Rytov with the wrong defocus hand and under the projection
-model, which is nonlinear in the phase and has no depth. The first table gives the cross-validated Fourier ring correlation over the
-whole field and over the third of the field farthest from the tilt axis (210
-to 315 nm from it).
-
-| Field | Model | 150–80 Å | 80–50 Å | 50–30 Å | 30–20 Å | 20–14 Å | 14–10 Å |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Whole | Rytov, correct hand | 0.1907 | 0.1686 | 0.1515 | 0.0693 | 0.0287 | 0.0208 |
-| Whole | Flat CTF | 0.1910 | 0.1688 | 0.1518 | 0.0695 | 0.0285 | 0.0205 |
-| Whole | Projection | 0.1906 | 0.1684 | 0.1515 | 0.0693 | 0.0284 | 0.0205 |
-| Whole | Rytov, wrong hand | 0.1903 | 0.1680 | 0.1513 | 0.0692 | 0.0277 | 0.0193 |
-| Farthest third | Rytov, correct hand | 0.1845 | 0.1631 | 0.1415 | 0.0645 | 0.0284 | 0.0201 |
-| Farthest third | Flat CTF | 0.1845 | 0.1629 | 0.1411 | 0.0640 | 0.0269 | 0.0164 |
-| Farthest third | Projection | 0.1841 | 0.1627 | 0.1409 | 0.0639 | 0.0268 | 0.0164 |
-| Farthest third | Rytov, wrong hand | 0.1828 | 0.1607 | 0.1400 | 0.0624 | 0.0231 | 0.0140 |
-
-The differences from the flat model, as a percentage of its correlation,
-with 95% intervals from a bootstrap over the 31 tilts:
-
-| Field | Model | 150–80 Å | 30–20 Å | 20–14 Å | 14–10 Å |
-| --- | --- | --- | --- | --- | --- |
-| Whole | Rytov, correct hand | −0.2 (−0.2, −0.1) | −0.3 (−0.4, −0.2) | +0.7 (+0.2, +1.4) | +1.4 (+0.3, +2.5) |
-| Whole | Rytov, wrong hand | −0.4 (−0.4, −0.3) | −0.4 (−0.6, −0.3) | −3.0 (−4.0, −2.0) | −5.8 (−7.8, −4.1) |
-| Farthest third | Rytov, correct hand | −0.0 (−0.4, +0.4) | +0.8 (+0.1, +1.6) | +5.7 (+2.2, +9.8) | +22.2 (+12.5, +34.3) |
-| Farthest third | Rytov, wrong hand | −0.9 (−1.5, −0.5) | −2.5 (−3.7, −1.5) | −14.2 (−19.9, −9.1) | −14.7 (−22.2, −7.4) |
-
-With the correct hand the position-dependent defocus is measurable at 5 Å
-per voxel. It raises the correlation at 14 to 10 Å by 22% in the third of
-the field farthest from the tilt axis and by 9.5% in the middle third
-(+4.8% to +15.2%), and changes nothing in the third nearest the axis
-(−0.7%, with an interval of −1.6% to +0.1%). Over the whole field the gain
-is 1.4%. With the wrong hand Rytov is below the flat model in every band.
-The projection model stays within 0.4% of the flat model in every band and
-region, so the gain does not come from the nonlinearity of the phase.
-The patch-wise model recovers all of this gain: it scores +22.7% above the
-flat model in the farthest third (+12.4% to +35.3%), and Rytov scores 1.0%
-below it over the whole field (−1.5% to −0.5%). On a specimen this thin the
-gain is the gradient across the field, which patch-wise correction captures.
-
-**EMPIAR-10988, cryo-FIB lamellae 230 to 307 nm thick.** Three tilt series
-of *Schizosaccharomyces pombe* lamellae imaged with defocus only, from the
-dataset of de Teresa-Trueba et al. (2023), with the alignment deposited
-there and the defocus of each tilt fitted with IMOD's ctfplotter (Xiong et
-al. 2009). The
-thickness of each lamella was measured normal to its plane in the deposited
-reconstruction. A covering volume of a 1.3 µm field at 5 Å per voxel holds
-about 10¹⁰ voxels, so each series was fitted as 256 nm sub-fields spaced
-across the width of the field, each with the defocus of its own centre, at
-`smoothness=0.3`; the dose per pixel is about a ninth of TS_69_2's. The data
-choose the same hand as TS_69_2. The table gives Rytov's difference from the
-patch-wise model at 14 to 10 Å, as a percentage of the patch-wise model's
-correlation, with 95% bootstrap intervals over the tilts.
-
-| Series | Thickness | Whole field | Third nearest the axis | Farthest third |
-| --- | --- | --- | --- | --- |
-| TS_034 | 230 nm | +2.1 (+1.6, +2.7) | +2.3 (+1.4, +3.1) | +1.1 (+0.1, +2.2) |
-| TS_028 | 256 nm | +3.1 (+2.7, +3.6) | +3.3 (+2.1, +4.5) | +4.3 (+2.0, +6.6) |
-| TS_045 | 307 nm | +3.3 (+2.6, +4.1) | +3.5 (+1.7, +5.5) | +2.3 (+0.0, +4.6) |
-| TS_69_2 of 10440 | about 100 nm | −1.0 (−1.5, −0.5) | −0.5 (−1.3, +0.3) | −0.4 (−1.2, +0.5) |
-
-On the lamellae Rytov scores above the patch-wise model by a similar amount
-in every region, including the third nearest the tilt axis, where the
-patch-wise model is no better than one defocus per image. This is the
-defocus through the specimen's depth. It depends on the hand: on TS_028,
-near the axis, Rytov with the wrong hand scores +0.5% above the flat model
-(−0.8% to +1.7%), against +3.4% with the correct hand. At 20 to 14 Å the
-difference from the patch-wise model is +0.3% to +1.4%, and at 30 Å and
-coarser all models agree within 0.4%. The pixel-wide-strip model scores
-within 0.3% of the patch-wise model everywhere, so the result does not
-depend on the width of the patches. Rytov's difference from the patch-wise
-model also contains Rytov's own departures from the linear model, which on TS_69_2 net
-to about −1% at 14 to 10 Å, so the depth term alone may be up to 1% larger.
-
-AreTomo3's weighted backprojection of the same half-dose series, with its
-tilt-strip CTF correction, was scored by the same judge: registered to the
-SPECTER volume, re-projected through the flat forward model, and compared
-with the other half's images. It reached 0.165, 0.140 and 0.128 at 150 to
-80 Å, 80 to 50 Å and 50 to 30 Å over the whole field, against 0.190, 0.169
-and 0.152 for the flat SPECTER fit. Below 30 Å the comparison is not valid.
-The re-projected AreTomo3 volume correlates with the very images it was
-built from at only 0.53, 0.11 and 0.02 at 30 to 20 Å, 20 to 14 Å and 14 to
-10 Å, where the SPECTER prediction correlates with its own input at 0.72 to
-0.75. The two volumes are therefore not on a common footing there, and the
-position-dependent CTF handling of the two programs cannot be ranked by
-this test.
+On TS_69_2 at 10 Å per voxel the correlation at 400 to 150 Å peaked at 0.48
+for `tv_weight` between 0.2 and 0.3, against 0.44 for the best `smoothness`.
+[Validation of tomogram reconstruction](../concepts/tomogram-reconstruction-validation.md)
+gives this test in full, together with tests on withheld tilts and on
+annotated particles, and the comparison with AreTomo3.
 
 ## Compute
 
@@ -458,42 +291,57 @@ since the data do not determine a strip's mean potential.
 `predict_tilt_series` predicts images from a volume in the same strips, for
 cross-validation.
 
-Agreement with a single solve was measured on TS_69_2 at 10 Å, a volume
-small enough to solve whole, in three strips. With `tv_weight=0.25` (200
-iterations), where two runs of the single solve agree to 0.1%, the stitched
-volume differed from the single solve by 1% to 3% of its root-mean-square
-value in the strips' interiors and by 1% to 7% inside the cross-fades,
-depending on the resolution band; the images predicted from the two volumes
-differed by at most 0.5% of their contrast away from the seams and by at
-most 1.7% on them. With `smoothness=3` (20 iterations), where two runs
-agree to 0.3% of the volume and 0.03% of the predicted contrast, the
-stitched volume differed from the single solve by 5% to 10% in the
-interiors and by 2% to 11% inside the cross-fades, and the predicted images
-by 1.5% to 2.3% away from the seams and by 0.6% to 3.3% on them, the largest
-value at 400 to 150 Å. The cross-validated correlations of the stitched and
-the single solve agreed to four decimal places in every band. A stronger
-prior couples the strips over a longer distance: with `smoothness=30` the
-predicted images differed by 22% on the seams at 400 to 150 Å and by at most
-4% elsewhere.
-
 Three strips cost about three times one solve on one device, since each
 strip is predicted on a grid that holds the whole image: 125 s against 45 s
 for 20 `smoothness` iterations at 10 Å, and 45 s on three devices. The full
 field of TS_69_2 at 5 Å, a covering volume of 368 × 2360 × 1416 voxels
 (1.23 × 10⁹), is solved in seven strips of 270 voxels. Twenty `smoothness`
 iterations take 174 s per strip on an L40, 22 minutes for the volume on one
-device, with 43 to 45 GB of the device in use.
+device, with 43 to 45 GB of the device in use. The agreement of a strip-wise
+solve with a single solve is measured under
+[Strips against a single solve](../concepts/tomogram-reconstruction-validation.md#strips-against-a-single-solve).
+
+## Python API
+
+```python
+import torch
+from specter.ghostbuster import TomogramGhostbuster
+from specter.settings import Propagation
+from specter.tilt import read_aretomo3_aln, read_aretomo3_ctf, turn_to_tilt_axis
+
+quaternions, translations = read_aretomo3_aln("TS_01.aln", pixel_size=1.54)
+quaternions, turn = turn_to_tilt_axis(quaternions)   # tilt axis along volume x
+ctf_params, defocus_hand = read_aretomo3_ctf("TS_01_CTF.txt")
+ctf_params["cs"] = torch.full_like(ctf_params["dfu"], 2.7e7)   # Å
+
+pipeline = TomogramGhostbuster(
+    "TS_01_bin6.mrc",              # tilt images in electron counts, (N, H, W)
+    voxel_size=9.24,               # Å, of the images as loaded
+    voltage=300.0,
+    ctf_params=ctf_params,         # one entry per tilt
+    quaternions=quaternions,
+    translations=translations,
+    nz=200,                        # slab thickness in voxels
+    propagation=Propagation(scattering_model="rytov", alpha=0.07),
+    defocus_hand=defocus_hand,
+    tv_weight=0.25,
+    iterations=200,
+    run_dir="tomogram_run",
+)
+model = pipeline.run(device=0)
+volume = model.field_volume()      # (nz, H, W), also written to volume.mrc
+```
+
+`quaternions` and `translations` are the poses `specter.imaging.Poses`
+takes; `angles` with `TiltGeometry(tilt_axis=...)` replaces them for a series
+whose tilt axis lies along an image axis. `ctf_params` follows the
+single-particle convention: lengths in Å, `dfang` in degrees.
+`turn_to_tilt_axis` and `defocus_hand` are described under
+[The volume](#the-volume) and [Defocus hand](#defocus-hand).
 
 ## Limitations
 
 The poses, shifts and defocus are held fixed; nothing refines them.
-
-The patch-wise model that stands in for AreTomo3's correction uses strips
-parallel to the tilt axis on a grid anchored at the axis, where AreTomo3 uses
-square tiles, and it runs inside SPECTER's solver rather than as a
-deconvolution before backprojection. The gain from the depth term was
-measured on three lamellae, each as sub-fields of its field rather than one
-volume.
 
 The defocus hand is not determined by the reconstruction and has to be
 supplied per dataset ([Defocus hand](#defocus-hand)).
@@ -530,12 +378,6 @@ crowded cellular specimen is not established. Both priors leave the lowest
 spatial frequencies, where the transfer function is weak, poorly
 constrained.
 
-The comparisons with AreTomo3 were made on one series, at 10 Å and 5 Å per
-voxel. AreTomo3's own half-set correlation could not serve as a judge of
-its CTF-corrected reconstruction below 20 Å: its two half-dose volumes
-correlated more strongly at 14 to 10 Å (0.13) than at 30 to 20 Å (0.10),
-which a specimen signal does not do.
-
 The weight of a prior depends on the voxel size and the dose, so it has to
 be chosen per dataset, by the cross-validation above. The values quoted here
 are for the series described.
@@ -555,11 +397,6 @@ it, are predicted as zero.
   electron microscopy. *Proceedings of the Royal Society of London. A.
   Mathematical and Physical Sciences*, 317(1530), 319–340.
   [doi:10.1098/rspa.1970.0119](https://doi.org/10.1098/rspa.1970.0119)
-- de Teresa-Trueba, I., Goetz, S. K., Mattausch, A., Stojanovska, F.,
-  Zimmerli, C. E., Toro-Nahuelpan, M., et al. (2023). Convolutional networks
-  for supervised mining of molecular patterns within cellular context.
-  *Nature Methods*, 20(2), 284–294.
-  [doi:10.1038/s41592-022-01746-2](https://doi.org/10.1038/s41592-022-01746-2)
 - Peck, A., Yu, Y., Paraan, M., Kimanius, D., Ermel, U. H., Hutchings, J.,
   et al. (2026). AreTomoLive: automated reconstruction of comprehensively
   corrected and denoised cryo-electron tomograms in real time and at high
@@ -574,10 +411,6 @@ it, are predicted as zero.
   based noise removal algorithms. *Physica D: Nonlinear Phenomena*, 60(1–4),
   259–268.
   [doi:10.1016/0167-2789(92)90242-F](https://doi.org/10.1016/0167-2789(92)90242-F)
-- Xiong, Q., Morphew, M. K., Schwartz, C. L., Hoenger, A. H., & Mastronarde,
-  D. N. (2009). CTF determination and correction for low dose tomographic
-  tilt series. *Journal of Structural Biology*, 168(3), 378–387.
-  [doi:10.1016/j.jsb.2009.08.016](https://doi.org/10.1016/j.jsb.2009.08.016)
 - Zheng, S., Wolff, G., Greenan, G., Chen, Z., Faas, F. G. A., Bárcena, M.,
   Koster, A. J., Cheng, Y., & Agard, D. A. (2022). AreTomo: An integrated
   software package for automated marker-free, motion-corrected

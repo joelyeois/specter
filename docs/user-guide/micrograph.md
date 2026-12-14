@@ -1,36 +1,49 @@
 # Generate a micrograph
 
-`specter simulate micrograph` builds a physics-based cryo-EM micrograph:
-one or several particles (and, optionally, crowding neighbours) embedded in
-amorphous ice, propagated through the forward model and detector at full
-micrograph scale, rather than the single-particle boxes `specter simulate
-particles` writes. It shares the same forward model as particle-stack
-generation; the difference is the field of view and what fills it.
+`specter simulate micrograph` simulates a cryo-EM micrograph: many copies of
+one structure placed through a slab of amorphous ice and imaged as a single
+exposure. It uses the forward model of
+[`specter simulate particles`](particle-stack.md); the difference is the
+field of view and what fills it.
 
 ## Basic usage
 
-Every run loads a TOML config first, then applies any flags given on the
-command line as overrides:
+The structure is the only required setting:
 
 ```bash
-specter simulate micrograph --config configs/micrograph.toml
+specter simulate micrograph --pdb_source 6bdf --micrograph_size 1536
 ```
+
+The command writes `micrographs/micrographs.mrcs` and
+`micrographs/micrographs.star` under the working directory: one 1536 × 1536
+pixel micrograph at 1 Å/pixel of 6BDF copies in 500 Å of ice, at a defocus
+drawn from 0.5–1.5 µm and 20 e⁻/Å².
+
+**Requirements.** A CUDA GPU is recommended; the default `device = "cuda"`
+falls back to the CPU with a warning. The 1536-pixel field above takes 20 s
+on one GPU. The default field is 4096 pixels, which propagates about seven
+times as many pixels per slice and takes correspondingly more time and
+memory, so a first run is better made at a smaller `micrograph_size`. The
+default `shtyrov` scattering factors need a Monomer Library to type every
+atom; see
+[Installation](../installation.md#monomer-library-for-shtyrov-scattering-factors).
+
+### Running from a config
+
+`--config` is optional, and any flag given with it overrides the
+corresponding field. The example configs are in the repository under
+[`configs/`](https://github.com/joelyeois/specter/tree/main/configs) and are
+not installed with the package:
 
 ```bash
-specter simulate micrograph \
-    --config configs/micrograph.toml \
-    --pdb_source 6bdf \
-    --n_micrographs 5 \
-    --device cuda:0 \
-    --output_dir micrographs
+curl -O https://raw.githubusercontent.com/joelyeois/specter/main/configs/micrograph.toml
+specter simulate micrograph --config micrograph.toml --n_micrographs 5
 ```
 
-`configs/micrograph.toml` is the canonical starting point. Copy it and edit
-for your own runs. See [Configure a run](configuration.md) for the full
-TOML/CLI field reference.
-
-The shipped config at a 1536 px field, rather than its 4096 px default,
-writes the micrograph below:
+`configs/micrograph.toml` lists every field with its default and is the file
+to copy and edit; see [Configure a run](configuration.md). The run below,
+from a checkout of the repository with a fixed seed, wrote the micrograph
+shown:
 
 ```bash
 --8<-- "docs-includes/cli-guides/micrograph-command.txt"
@@ -58,216 +71,179 @@ config's 2 mm \(C_s\) (dotted). The minima fall on the predicted zeros,
 and the broad maximum near 0.27 Å⁻¹ is the ice.
 ///
 
-## What you'll usually tune
+## Common options
 
-- **Specimen**: `pdb_source`, `assembly`, `n_pixels` (the 3D particle
-  potential box), `pixel_size`, `ice_thickness`, and `micrograph_size`
-  below.
-- **Field of view**: `micrograph_size`, the output image size in pixels
-  (square), independent of `n_pixels`. A single particle's potential is
-  built at `n_pixels`, then many copies are placed across a
-  `micrograph_size` field via crowding.
-- **Microscope**: `voltage`, `dose` (total dose for the whole micrograph,
-  not per particle), `defocus`, `cs`, `alpha`.
-- **Dataset**: `n_micrographs`, how many independent micrographs to
-  generate in one run.
-- **Models**: `scattering_model`, `noise_model`, `detector_model`, same
-  choices as [particle generation](particle-stack.md#what-youll-usually-tune).
+- **Specimen**: `pdb_source`, `assembly`, `n_pixels` (the box of the 3D
+  particle potential), `pixel_size` and `ice_thickness`.
+- **Field of view**: `micrograph_size`, the side of the square output image
+  in pixels, independent of `n_pixels`. One particle's potential is rendered
+  at `n_pixels`, and copies of it are placed across the field.
+- **Microscope**: `voltage`, `dose` (the total dose of the micrograph),
+  `defocus`, `cs`, `alpha`.
+- **Dataset**: `n_micrographs`, the number of independent micrographs in one
+  run. Each has its own specimen, ice, defocus and noise.
+- **Models**: `scattering_model`, `noise_model` and `detector_model`, with the
+  choices of [particle generation](particle-stack.md#common-options).
+- **Crowding**: `crowd_min_distance` is the minimum distance between copies.
+  It defaults to the structure's largest diameter, and 0 disables crowding.
+  `water_air_interface` (on by default) concentrates the copies at the two
+  ice surfaces. `packing_backend = "shape"` collides the molecular footprints
+  in place of bounding spheres and reaches a higher density.
+- **Reproducibility**: `seed` fixes the specimen, the sampled imaging
+  parameters and the noise. An unset seed is drawn and printed.
+- **Post-processing**: `normalize_micrographs` (off by default).
+- **Job tracking**: `--project` or `--job_id` records the run as a numbered
+  job; see [Manage jobs](jobs.md).
 
-Everything else lives under `[advanced]` in the TOML and the
+The remaining settings, including the phase plate and the absorption fields,
+are in the [command reference](../api/cli/simulate.md#specter-simulate-micrograph);
+those under `[advanced]` in the TOML are in its
 ["Advanced: ..."](../api/cli/simulate.md#specter-simulate-micrograph-advanced-structure-and-potential)
-panels of the command reference.
+panels.
+
+## Output
+
+The results are written to `output_dir` as `<filename>.mrcs`, an
+`(n_micrographs, H, W)` stack, and `<filename>.star`, with one row per
+micrograph: voltage, pixel size, CTF parameters, dose and coincidence radius.
+`save_exitwaves` and `save_clean_exitwaves` also write the exit wave before
+the detector, as for
+[particle stacks](particle-stack.md#inspecting-the-forward-model-exit-waves).
 
 ## Ice thickness profiles
 
-Unlike particle-stack generation, where each box is small enough that a
-uniform ice slab is a reasonable approximation, a micrograph spans a large
-enough field that real ice geometry becomes visible across it. Real
-vitrified ice is a meniscus pinned to a foil hole's rim, not a flat slab
-(Noble et al. 2018), and a micrograph taken off-centre in that hole sees a
-thickness ramp across its field. `ice_profile` selects among three shapes:
+A micrograph spans a field large enough for the geometry of the ice film to
+be visible across it. Vitrified ice is a meniscus pinned to the rim of a foil
+hole, not a flat slab (Noble et al. 2018), and a micrograph taken off-centre
+in the hole sees a thickness ramp across its field. `ice_profile` selects one
+of three shapes:
 
-- **`flat`** (default): a uniform slab, the same behaviour as setting a
-  bare `ice_thickness` with no profile.
-- **`wedge`**: thickness ramps linearly across the field, from
-  `ice_thickness_range`'s low value to its high value, along the direction
-  set by `ice_profile_angle`.
-- **`meniscus`**: the radial thickness profile of a real foil hole; place
-  the field of view anywhere in it via `ice_hole_offset`. Near the
-  hole's centre the film is nearly flat; near the rim it thickens sharply.
-  A micrograph is a small patch of a much larger hole, so `ice_hole_offset`
-  decides whether a given field looks flat, wedged, or strongly curved.
+- **`flat`** (default): a uniform slab of `ice_thickness`.
+- **`wedge`**: the thickness ramps linearly across the field, from the low
+  value of `ice_thickness_range` to its high value, along the direction set
+  by `ice_profile_angle`.
+- **`meniscus`**: the radial thickness profile of a foil hole of
+  `ice_hole_radius`, as thick as `ice_rim_thickness` at the rim, with the
+  field of view placed by `ice_hole_offset`. The film is nearly flat near the
+  hole's centre and thickens sharply near the rim. A micrograph is a small
+  patch of the hole, so `ice_hole_offset` decides whether a field is flat,
+  wedged or strongly curved.
 
 ![Ice thickness profiles for the three ice_profile modes over the same field of view: a uniform 500 Å slab (flat), a 250-900 Å ramp (wedge), and the radial thickness of a 1.2 µm foil hole sampled 4500 Å off-centre (meniscus).](../assets/images/micrograph-ice-profiles.png){ width="700" style="display:block;margin:1.2em auto;" }
 ///caption
 Ice thickness profiles for the three `ice_profile` modes over the same field of view: a uniform 500 Å slab (`flat`), a 250-900 Å ramp (`wedge`), and the radial thickness of a 1.2 µm foil hole sampled 4500 Å off-centre (`meniscus`).
 ///
 
-`ice_tilt` is independent of all three modes: it slopes the ice slab's
-mid-plane while leaving thickness unchanged. That's what a tilted specimen
-looks like, distinct from a wedge, which only changes thickness on one
-side. `ice_tilt` and `ice_profile` compose, so you can express a tilted
-meniscus.
+`ice_tilt` is independent of the three modes. It slopes the mid-plane of the
+ice slab and leaves the thickness unchanged, which is a tilted specimen as
+distinct from a wedge. `ice_tilt` and `ice_profile` compose, so a tilted
+meniscus is expressible.
 
-Enabling a profile costs you three things:
+A profile has three consequences:
 
-- **The thickest column sets the box size, everywhere.** `nz` has to
-  hold the deepest part of the film, and multislice runs one full-plane FFT
-  per slice regardless of what that slice contains, so a 250-900 Å wedge
-  costs the same as a uniform 900 Å slab over the whole field, not the
-  250-900 Å average.
-- **The nominal defocus refers to the ice's scattering centroid.** That
+- **The thickest column sets the depth of the box.** `nz` holds the deepest
+  part of the film over the whole field, so a 250–900 Å wedge costs as much
+  to propagate as a uniform 900 Å slab (see
+  [Performance and memory](performance.md#cost-of-an-ice-profile)).
+- **The nominal defocus refers to the scattering centroid of the ice.** That
   is the thickness-weighted mean height of the film, the plane a CTF fit of
   the micrograph reports. The vacuum a profile leaves in the box does not
-  move it: for a level film it is the box's midplane, as for a flat slab.
-  Only a film that is tilted (`ice_tilt`) and thicker on one side moves it,
-  and `IceProfile.centroid` accounts for that automatically.
-- **A `wedge` needs `pad_fft = true`.** `specter simulate micrograph`
-  warns when a wedge or a nonzero `ice_tilt` runs without it, and from
-  Python a `Sample` with such a profile pads unless told otherwise.
-  Multislice propagates by FFT, so
-  the field is implicitly periodic and the wave leaving one edge re-enters
-  at the opposite one. A flat slab tiles seamlessly, because ice at one
-  edge is statistically identical to ice at the other. A wedge does not:
-  its periodic extension has a thickness step equal to the full span of
+  move it: for a level film it is the midplane of the box, as for a flat
+  slab. Only a film that is tilted (`ice_tilt`) and thicker on one side moves
+  it, and `IceProfile.centroid` accounts for that.
+- **A `wedge` needs `pad_fft = true`.** Multislice propagates by FFT, so the
+  field is implicitly periodic and the wave leaving one edge re-enters at the
+  opposite one. A flat slab tiles without a seam, because the ice at one edge
+  is statistically identical to the ice at the other. The periodic extension
+  of a wedge has a thickness step equal to the full span of
   `ice_thickness_range`, and signal crossing that step carries thick-ice
-  contrast into the thin edge and vice versa.
+  contrast into the thin edge and the reverse. The command warns when a wedge
+  or a nonzero `ice_tilt` runs without padding, and from Python a `Sample`
+  with such a profile pads by default.
 
-In a 250-900 Å wedge at 8000 Å defocus, the outer eighth of the field on each
-side reaches 1.6 times the contrast of the interior. Padding removes that and
-leaves the interior unchanged. The reach of the effect is the defocus
-delocalization \(\lambda\,\Delta f\,k_\mathrm{max}\), which is why it grows
-with defocus: roughly 10 px at 1000 Å, 79 px at 8000 Å and 148 px at 15000 Å
-for 1 Å pixels. Padding quadruples the propagation memory, so enable it for a
-wedge rather than leaving it on by default.
+In a 250–900 Å wedge at 8000 Å defocus without padding, the outer eighth of
+the field on each side reaches 1.6 times the contrast of the interior.
+Padding removes the excess and leaves the interior unchanged. The reach of
+the effect is the defocus delocalization
+\(\lambda\,\Delta f\,k_\mathrm{max}\), which grows with defocus: about 10 px
+at 1000 Å, 79 px at 8000 Å and 148 px at 15000 Å for 1 Å pixels. Padding
+quadruples the propagation memory, so it is off by default for a flat slab.
 
-A `meniscus` usually does not need it. The artifact scales with the thickness
-difference between *opposite edges* of the field, not with how much the
-thickness varies inside it. A hole centred on the field is symmetric and steps
-by nothing, and even the 4500 Å offset used above steps by only 128 Å, which is
-not measurable. Lateral variation on its own is harmless.
+A `meniscus` usually does not need padding. The artifact scales with the
+thickness difference between opposite edges of the field, not with the
+variation inside it. A hole centred on the field is symmetric and has no
+step, and the 4500 Å offset of the figure above has a step of 128 Å, whose
+effect is not measurable.
 
 ## Preferred orientations
 
-`orientation_distribution_path` points at a viewing-direction distribution:
-a histogram table, a CryoSPARC viewing direction distribution `.bild` file,
-or a CryoSPARC `.cs` or RELION `.star` file from a 3D refinement. Every particle in the field then draws its viewing direction
-from that distribution and a uniformly random in-plane angle, in place of a
-uniform orientation. The field is untilted, so the
-beam direction is the ice normal and the file's distribution is the
-distribution of particle faces presented to the ice surfaces. The
-file formats and the limitations are those of the particle-stack
-command, see
+`orientation_distribution_path` names a viewing-direction distribution: a
+histogram table, a CryoSPARC viewing direction distribution `.bild` file, or
+a CryoSPARC `.cs` or RELION `.star` file from a 3D refinement. Every particle
+in the field draws its viewing direction from that distribution and a
+uniformly random in-plane angle. The field is untilted, so the beam direction
+is the ice normal, and the distribution is that of the particle faces
+presented to the ice surfaces. The file formats and the limitations are those
+of the particle-stack command; see
 [Preferred orientations](particle-stack.md#preferred-orientations).
 
-The orientation of a particle does not depend on its depth. Combined with
-`water_air_interface`, particles concentrate at the two surfaces and all of
-them, at either surface or in the bulk, draw from the one distribution.
+The orientation of a particle does not depend on its depth. With
+`water_air_interface`, particles concentrate at the two surfaces, and all of
+them, at a surface or in the bulk, draw from the one distribution. With
+`packing_backend = "shape"`, each particle takes one of `n_orientations`
+cached draws.
 
 ## Absorption, radiation damage and solvent motion
 
-The micrograph command models the same absorption and exposure physics as
+The command models the absorption and exposure physics of
 [particle generation](particle-stack.md#absorption-radiation-damage-and-solvent-motion),
 with the same fields.
 
 - **Absorption**: `absorption_model = "inelastic_mfp"` replaces the
   amplitude-contrast ratio with an imaginary potential derived from measured
-  inelastic mean free paths (`inelastic_mfp_solvent`, `inelastic_mfp_specimen`)
-  and, optionally, the elastic loss beyond an `objective_aperture`. `alpha` is
-  then set to 0, including in the `.star` file. The field is read off the
-  specimen before its ice is added, with the occupancy that weights the ice.
-  Without `inelastic_mfp_specimen` and with a flat slab of ice, the
-  absorption is a uniform attenuation of the exit wave and costs nothing; a
-  specimen mean free path or an `ice_profile` other than a flat untilted slab
-  needs a second canvas the size of the specimen. Multislice only. See
+  inelastic mean free paths (`inelastic_mfp_solvent`,
+  `inelastic_mfp_specimen`) and, optionally, the elastic loss beyond an
+  `objective_aperture`. `alpha` is then set to 0, including in the `.star`
+  file. The field is read off the specimen before its ice is added, with the
+  occupancy that weights the ice. Multislice only. See
   [Scattering](../concepts/scattering/index.md#mean-free-path-absorption-support).
-- **Radiation damage**: `dose_envelope_target = "specimen"` (with
-  `dose_envelope = true`) damages the specimen's contrast against its ice and
-  leaves the ice undamaged, rather than filtering the whole image. Each
-  micrograph's specimen is built for its own dose. The ice is blended into a
-  copy of the undamaged specimen, so assembly holds a second canvas and the
-  specimen's occupancy at half precision while it runs. See
+- **Radiation damage**: `dose_envelope_target = "specimen"`, with
+  `dose_envelope = true`, damages the specimen's contrast against its ice and
+  leaves the ice undamaged, in place of filtering the whole image. Each
+  micrograph's specimen is built for its own dose. See
   [Aberrations](../concepts/aberrations.md).
 - **Solvent motion**: `ice_motion_variance` filters the ice to what survives
   the summed exposure. It requires `dose_envelope_target = "specimen"` when
-  `dose_envelope` is on. With the host-resident canvas of a large micrograph
-  the ice is then built into a second host canvas and filtered there before
-  it is blended. See [Ice structure](../concepts/ice.md).
+  `dose_envelope` is on. See [Ice structure](../concepts/ice.md).
 
-## Chunking and memory
+Each of these adds host memory at micrograph scale; see
+[Performance and memory](performance.md#slab-wise-assembly).
 
-`crowd_chunk_size` is how many crowding duplicate volumes are rotated in one
-batch. It is not a count of Z-slices: each duplicate is a full copy of the
-particle template, rotated into its own orientation before being stamped into
-the canvas, and rotating one needs a sampling grid three times its size. A
-micrograph places hundreds, so rotating them together is what exhausts a
-device.
+## Compute
 
-The default of 1 is also the fastest setting available. Wall time is flat in
-this parameter at micrograph scale while peak memory grows linearly with it,
-so raising it trades memory for nothing. It also changes the order duplicates
-are summed into the canvas, which perturbs the result at float-rounding level.
+The command runs on one device (`cpu`, `cuda` or `cuda:0`). Several
+micrographs are generated faster by running one invocation per device. The
+specimen is built and propagated one z-slab at a time, so device memory does
+not grow with the depth of the ice, and `crowd_chunk_size` is best left at
+its default of 1. [Performance and memory](performance.md#micrographs)
+describes the assembly, the settings that hold the whole volume in host
+memory, and the chunking.
 
-This affects specimen construction only. `Scattering`'s own multislice
-chunking, which is unrelated and is not a `MicrographConfig` field, bounds
-memory during wave propagation.
+## Using it from Python
 
-The specimen is not assembled whole. The copies' positions and orientations
-and the ice's tiles are drawn first; the volume is then built a z-slab at a
-time on the device, where each slab's copies are stamped, its ice is
-splatted, convolved and weighted by the occupancy of the copies, and the
-slab is propagated as soon as it is complete (`Field.scatter`). Peak device
-memory is therefore a few slab canvases and the propagating wave, and the
-host holds the ice tiles within reach of the current slab rather than the
-volume, which at 500 × 4096 × 4096 voxels would be 33.5 GB in float32. The
-exit wave is the one the assembled volume gives.
-
-Saving the clean exit waves, the dose envelope on the specimen
-(`dose_envelope` with `dose_envelope_target = "specimen"`), solvent motion
-(`ice_motion_variance`), a spatially varying mean-free-path absorption field
-(`inelastic_mfp_specimen`, or `inelastic_mfp` under an ice profile), an
-objective aperture, a padded FFT canvas and `ice_model = "random"` each act
-on the whole volume. With any of them the volume is assembled in host
-memory, with every voxel operation still on the device a slab at a time, and
-the multislice streams it to the device a slice at a time; the result is the
-same, at a host-memory cost of the volume.
-
-## Single-device only
-
-`specter simulate micrograph` does not accept a comma-separated device list
-the way `specter simulate particles` does; `specter simulate tiltseries` is
-single-device for the same reason.
-Each micrograph needs its own freshly regenerated ice and crowding
-specimen between forward passes
-(`Field.draw`), and a single micrograph at
-`micrograph_size` resolution is already the GPU-memory-bound unit of work,
-so there is no batch to shard across multiple devices the way many small
-particle boxes can be. Generating several micrographs faster means running
-separate `specter simulate micrograph` invocations, one per device, by
-hand.
-
-## Output
-
-Results land in `output_dir` as `<filename>.mrcs` (an `(n_micrographs, H,
-W)` stack) and `<filename>.star` (one row per micrograph: voltage, pixel
-size, CTF parameters, dose, coincidence radius). `save_exitwaves` /
-`save_clean_exitwaves` additionally write the pre-detector exit wave, the
-same as [particle-stack
-generation](particle-stack.md#inspecting-the-forward-model-exit-waves).
-
-## Using it from Python instead of the CLI
-
-`run_micrograph(config)` (`specter.pipelines`) is the same function the CLI
-calls. Build a `MicrographConfig` directly in Python (or load one with
-`specter.config.load_config`) instead of going through the command line.
+`run_micrograph(config)` (`specter.pipelines`) is the function the command
+calls. It takes a `MicrographConfig`, built directly or loaded with
+`specter.config.load_config`. For the same workflow with the
+`specter.imaging` objects, see [Micrographs](../walkthrough/micrographs.md).
 
 ## See also
 
-- [Generate a particle stack](particle-stack.md): the single-particle-box
-  counterpart to this page, sharing the same forward model.
-- [Ice structure](../concepts/ice.md): the physics behind `ice_model` and
-  the amorphous ice generator.
-- [Configure a run](configuration.md): complete TOML/CLI field reference.
+- [Generate a particle stack](particle-stack.md): the single-particle
+  counterpart of this page.
+- [Ice structure](../concepts/ice.md): the physics behind `ice_model` and the
+  amorphous ice generator.
+- [Performance and memory](performance.md): assembly, chunking and memory.
+- [Configure a run](configuration.md): how configs and flags combine.
 - [Manage jobs](jobs.md): recording runs under a project name.
 
 ## References

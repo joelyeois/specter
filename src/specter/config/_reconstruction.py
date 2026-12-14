@@ -326,10 +326,7 @@ class ReconstructionConfig:
         ),
     )
     job_id: str | None = job_id_setting(
-        "This is how two halfset runs share one job. Mandatory with a multi-GPU "
-        "device string unless halfset is 'gold' -- auto-numbering needs one "
-        "process to decide, but multi-GPU dispatch re-runs this pipeline once "
-        "per rank.",
+        "This is how two halfset runs share one job.",
     )
     # Defaults to the project root discovered by walking up from cwd looking
     # for an existing .specter marker (find_specter_project_root()), the
@@ -480,7 +477,7 @@ class ReconstructionConfig:
         help=(
             "How each particle's pose is applied. Unset (the default) pairs it "
             "with scattering_model: surface for projection, firstborn, rytov and "
-            "ctf, exact for multislice and kinematic; both refine rotations and "
+            "ctf, exact for multislice; both refine rotations and "
             "shifts. surface: sample the unrotated volume's transform on the "
             "posed Ewald surface (single-scatter models only). exact: rotate it "
             "through its transform at rotated frequencies. real/fourier: "

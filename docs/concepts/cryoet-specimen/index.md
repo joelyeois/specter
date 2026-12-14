@@ -7,9 +7,8 @@ A simulated cryo-ET specimen, summed along Z: crowded cytosolic protein, three v
 
 `TomogramSpecimenGenerator` is the single specimen generator behind
 [`specter build tomogram`](../../user-guide/build-tomogram.md). It
-composites a cryo-ET-scale potential volume out of six independent
-components, then hands back a density volume plus the ground-truth labels
-that describe it.
+composites a cryo-ET-scale potential volume from the seven components
+below and returns it with the ground-truth labels that describe it.
 
 Every component is optional. A run needs at least one of them; any
 combination is valid.
@@ -35,9 +34,8 @@ combination is valid.
 | [Gold fiducial beads](beads.md) | Real fcc gold at real bulk density | `specimen._grid` |
 | [Regions & protein packing](packing.md) | Cytosol/lumen classification from each membrane's solid, shape- and sphere-based RSA placement, crowding tables | `specimen.packing`, `specimen.tomogram._regions`, `specimen` (the crowding tables) |
 
-Amorphous ice is **not** one of them. A `specter build tomogram` volume is
-the specimen alone; you add ice downstream, when you image the volume.
-See [Ice structure](../ice.md) and
+Amorphous ice is not among them. A `specter build tomogram` volume is the
+specimen alone, and ice is added when the volume is imaged. See [Ice structure](../ice.md) and
 [Generate a tilt series](../../user-guide/tilt-series.md).
 
 ## Assembly order
@@ -49,10 +47,9 @@ stages before it:
 carbon film → membranes → filaments/microtubules → gold beads → targets → filler
 ```
 
-The generator never re-places anything once accepted. If a candidate
-position doesn't work, it rejects the position and moves on rather than
-backtracking. That's why order matters: each stage runs with less
-placement freedom than the one before it.
+An accepted placement is never moved. A candidate position that fails is
+rejected without backtracking, so each stage has less placement freedom
+than the one before it.
 
 Each stage checks a different set of obstacles, and skips the rest:
 
@@ -66,18 +63,21 @@ Each stage checks a different set of obstacles, and skips the rest:
 | Targets | Membrane shell, carbon, filaments/microtubules, beads; restricted to their `location` region | — |
 | Filler | All of the above, plus already-placed targets | — |
 
-Two consequences matter when you read a rendered volume:
+Two consequences are visible in a rendered volume:
 
-- **The carbon film has no placement-awareness in reverse.** The
-  generator paints it first, and everything else works around it.
-  Membrane collision-avoidance against it is a bounding-sphere
-  approximation, so an irregular organelle's true rendered shape can
-  still graze it. The generator zeroes whatever density would land on
-  carbon just before compositing, so the volume and that instance's own
-  shell label stay consistent with each other.
-- **Filaments have no obstacle-avoiding random walk.** A walk that runs
-  into the film loses the monomers that land inside it, leaving a gap in
-  that filament rather than steering around the obstacle.
+- **Membranes avoid the film by bounding sphere.** The rendered shape of
+  an irregular organelle can still reach it, so the generator zeroes the
+  density that would fall on carbon before compositing, and the volume and
+  that instance's shell label agree.
+- **Filaments do not steer around obstacles.** A walk that enters the
+  film loses the monomers that fall inside it, which leaves a gap in that
+  filament.
+
+With `max_tilt_angle` set, `target_shape` is the field of view and the
+volume is built wider across the tilt axis, so that every tilt up to that
+angle images specimen. Each `n_copies` is scaled by the added area, the
+carbon film's `edge_fraction` refers to the field of view, and the picks
+and label volumes cover the whole volume.
 
 ## Regions
 
@@ -93,38 +93,41 @@ an organelle cut open by the box), and `cytosol` (everything else). Protein spec
 declare which of the latter two they belong to; the packer places them
 only there.
 
-This is topology, not geometry: it works for one vesicle, several disjoint
-ones, or none at all without special-casing. The carbon film lands in
-`shell` too, since it is dense material that nothing should be packed
-into, which is what `shell` means to the packing stage. See
+The classification applies unchanged to one vesicle, several disjoint
+ones, or none. The carbon film is also classified as `shell`, the region
+into which nothing is packed. See
 [Regions & protein packing](packing.md).
 
 ## Ground truth
 
-A run writes more than a density volume. The generator records every
-placement, and the label volumes below are what make a generated
-tomogram usable as training data:
+The generator records every placement, and a run writes the following
+ground truth beside the density volume:
 
 ![Region map, per-instance membrane labels, and per-instance protein/filament/bead labels, all from the same mid-Z slice.](../../assets/images/cryoet-tomogram-ground-truth.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
 Region map, per-instance membrane labels, and per-instance protein/filament/bead labels, all from the same mid-Z slice.
 ///
 
-- `regions`: `0` cytosol, `1` shell, `2` lumen, `3` carbon film.
-- `membrane_labels`: which membrane instance a shell voxel belongs to.
-  The first write wins where two instances overlap.
-- `instance_labels`: one id per filament, microtubule, bead, target,
-  filler and transmembrane protein instance. A filament or microtubule is
-  labelled as one object, not as its individual monomers or dimers.
+- `regions` (`{filename}_regions.mrc`): `0` cytosol, `1` shell, `2` lumen.
+  The written file adds `3` for the carbon film.
+- `membrane_labels` (`{filename}_membrane_labels.mrc`): the membrane
+  instance a shell voxel belongs to. The first write wins where two
+  instances overlap.
+- `instance_labels` (`{filename}_protein_labels.mrc`): one id per
+  filament, microtubule, bead, target, filler and transmembrane protein
+  instance. A filament or microtubule is labelled as one object.
 - Picks: copick-style (Ermel et al. 2026) `.ndjson` per species, positions
   and orientations.
   The generator exports targets and filler by default. A species placed both
   as a target and as filler in the same region keeps its filler instances in
   a separate `-filler`-suffixed file.
 
-Membranes deliberately have no picks entry: a surface has no single
-natural "position" the way a protein does, so `membrane_labels` and
-`regions` are its ground truth instead. A membrane instance is merged into
+The names are the generator's attributes, followed by the files
+`specter build tomogram` writes. The region and membrane files are written
+only when the run has membranes.
+
+Membranes have no picks entry, since a surface has no single position;
+`membrane_labels` and `regions` are their ground truth. A membrane instance is merged into
 the volume a whole voxel at a time, so its position is snapped to the
 nearest voxel before anything uses it; each transmembrane protein's pick is
 its surface site offset by that position, and its density is centred on the
@@ -133,25 +136,21 @@ pick.
 ## Limitations
 
 - **Collision is voxel-quantized.** Protein placement tests each
-  molecule's real rotated footprint against an occupancy grid, so the
-  grid resolves a molecule's position only to the packing voxel size.
-  The generator still places gold fiducials and membrane instances as
-  bounding spheres, exact for a bead and approximate for a membrane.
-- **Instances contact but never overlap.** Real surface loops and
-  hydration shells interdigitate slightly; the generator deliberately
-  doesn't model that, since it would make instance labels ambiguous at
-  contacts.
-- **RSA jams well below close packing.** `filler_occupancy_fraction` is a
-  budget, not a promise; see [the packing page](packing.md) for where the
-  ceiling sits.
+  molecule's rotated footprint against an occupancy grid, which resolves
+  a position only to the packing voxel size. Gold fiducials and membrane
+  instances are placed as bounding spheres, exact for a bead and
+  approximate for a membrane.
+- **Instances touch but do not overlap**, and **RSA jams well below close
+  packing**, so `filler_occupancy_fraction` is an upper budget. Both are
+  described under
+  [Regions & protein packing](packing.md#limitations).
 
 ## Provenance
 
 Both [CryoTomoSim](https://github.com/carsonpurnell/cryotomosim_CTS)
 (CTS; Purnell et al. 2023) and [Polnet](https://github.com/anmartinezs/polnet)
-(Martinez-Sanchez et al. 2024) inspired `TomogramSpecimenGenerator`. Two components descend directly from CTS,
-both generic bulk-material simulations with no placement logic of their
-own: the [gold beads](beads.md) (`gen_beads.m`) and the
+(Martinez-Sanchez et al. 2024) informed `TomogramSpecimenGenerator`. Two
+components follow CTS directly: the [gold beads](beads.md) (`gen_beads.m`) and the
 [carbon film](carbon-film.md) (`gen_carbon.m`/`carbonshape`). SPECTER
 adapts the [transmembrane placement](bilayer.md) construction from
 Polnet.

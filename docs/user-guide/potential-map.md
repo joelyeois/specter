@@ -36,9 +36,18 @@ specter build potential \
     --output_dir maps
 ```
 
-`configs/potential.toml` is the canonical starting point, and the
+[`configs/potential.toml`](https://github.com/joelyeois/specter/tree/main/configs)
+is the commented example; the example configs are in the repository and are
+not installed with the package. The
 [command reference](../api/cli/build.md#specter-build-potential) documents
 every field.
+
+The render runs on the GPU by default (`--device cuda`), where it is about an
+order of magnitude faster, and falls back to the CPU when no GPU is
+available. `--assembly` (on by default) renders the biological assembly of an
+accession code, and `--readd_hydrogens` controls whether hydrogens are added
+from the Monomer Library (see
+[Hydrogen coordinates](../concepts/atomic-potentials.md#hydrogen-coordinates)).
 
 ## The output
 

@@ -4,6 +4,11 @@
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) (recommended) or conda/pip
+- A CUDA GPU is recommended. Every simulation and reconstruction component
+  also runs on the CPU, and a `cuda` device setting falls back to the CPU
+  when no GPU is available, at a large cost in speed.
+- On macOS the CUDA-only dependencies (CuPy, cuFINUFFT, NVML) are not
+  installed and their CPU equivalents are used.
 
 ## Install
 
@@ -26,22 +31,23 @@ mode, so no separate `uv pip install -e .` step is needed.
     You should see output similar to the following:
 
          Usage: specter [OPTIONS] COMMAND [ARGS]...
-        
+
          SPECTER command-line interface.
-        
+
         ╭─ Options ────────────────────────────────────────────────────────────────────╮
-        │ --help  -h  Show this message and exit.                                      │
+        │ --version  -V  Show the version and exit.                                    │
+        │ --help     -h  Show this message and exit.                                   │
         ╰──────────────────────────────────────────────────────────────────────────────╯
         ╭─ Commands ───────────────────────────────────────────────────────────────────╮
         │ align        Align a map to its symmetry axes, or to another map.            │
-        │ build        Build specimen volumes and reusable assets                      │
+        │ build        Build specimen volumes and reusable assets.                     │
         │ cache        Inspect and clear the cache of downloaded PDB/mmCIF structures. │
         │ convert      Convert particle metadata between CryoSPARC and RELION.         │
-        │ ghostbuster  Reconstruct 3D volumes from experimental images                 │
+        │ ghostbuster  Reconstruct 3D volumes from experimental images.                │
         │ jobs         Inspect and compare tracked SPECTER jobs.                       │
-        │ match        Derive simulation settings that match an experimental dataset   │
-        │ reconstruct  Reconstruct 3D volumes from experimental images                 │
-        │ simulate     Simulate cryo-EM/cryo-ET data                                   │
+        │ match        Derive simulation settings that match an experimental dataset.  │
+        │ reconstruct  Reconstruct 3D volumes from experimental images.                │
+        │ simulate     Simulate cryo-EM and cryo-ET data.                              │
         ╰──────────────────────────────────────────────────────────────────────────────╯
 
 ## Choosing a CUDA version
@@ -181,8 +187,8 @@ specter build tomogram --config configs/tomogram.toml --monomer_library_path ~/m
 ```
 
 `monomer_library_path` is available on `specter simulate particles`,
-`specter simulate micrograph`, `specter build tomogram` and
-`specter match particles`. It takes
+`specter simulate micrograph`, `specter build tomogram`,
+`specter build potential` and `specter match particles`. It takes
 precedence over `$CLIBD_MON`; left unset, the variable still applies, so
 nothing that already relies on it needs changing.
 
@@ -232,8 +238,10 @@ pip install -e ".[docs]"      # build docs locally
 
 ## Next steps
 
-See [Basic examples](basic-examples.md) for complete templates, or start the
-[walkthrough](walkthrough/index.md).
+The [Quickstart](quickstart.md) simulates a first particle stack with one
+command. [Basic examples](basic-examples.md) has complete templates, and the
+[walkthrough](walkthrough/index.md) introduces the Python objects one stage
+at a time.
 
 ## References
 

@@ -780,9 +780,10 @@ class Ice:
         weights included (:func:`~specter.ice.apply_solvent_exposure`, relaxed
         coherence model); its mean is kept. Requires the dose envelope, if
         on, to act on the specimen, or the solvent would lose its structure
-        twice. A tilt series filters its one ice volume at the dose of one
-        tilt, which must then be the same on every tilt. Default None:
-        frozen ice.
+        twice. A tilt series filters its ice at each tilt's own dose: one
+        filtered volume serves the series when every tilt has the same dose,
+        and otherwise the ice is kept as its spectrum and filtered per tilt.
+        Default None: frozen ice.
     """
 
     model: IceModel | None = None

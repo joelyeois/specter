@@ -61,11 +61,12 @@ filler_from_pei2016 = true
 # Omit every table for a membrane-free volume; the whole box is then one
 # cytosol region.
 # Sizes below are set against the THINNEST box axis, 300 x 5 = 1500 A, not
-# the 6000 A width: an organelle wider than the slab is cut open by the z
-# walls, and an open shape encloses no lumen, so nothing declared with
-# `location = "lumen"` above would have anywhere to go. A size left unset
-# is held to what the box can hold, but with every axis clippable that is
-# measured against the widest axis, since clipping is allowed.
+# the 6000 A width, so each organelle fits inside the slab. An organelle
+# wider than the slab is cut by the z walls; it keeps its lumen, but only
+# the part inside the box is there for `location = "lumen"` species. A
+# size left unset is held to what the box can hold, but with every axis
+# clippable that is measured against the widest axis, since clipping is
+# allowed.
 [[membrane]]
 kind = "vesicle"
 radius = [150.0, 350.0]

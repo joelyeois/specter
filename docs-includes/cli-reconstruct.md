@@ -90,7 +90,7 @@ specter reconstruct particles [OPTIONS]
 | --- | --- | --- | --- |
 | `--output_dir` | `TEXT` | _none_ | The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered job tree ([&lt;project&gt;/]reconstructions/J00N/), never the leaf the files land in directly. Defaults to the project root found by walking up from cwd looking for an existing .specter marker, the same way git finds the nearest .git -- so running from a subdirectory of an already-initialised project lands in the same project. |
 | `--project` | `TEXT` | _none_ | Name for a group of jobs, e.g. one structure's worth of runs. Optional: omitting it doesn't mean untracked -- every run is numbered and gets a job.json regardless -- it just drops the project-name segment, using output_dir's implicit default project instead of a named one. Pass this to split one output_dir into several, e.g. one shared scratch directory used across structures. |
-| `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. This is how two halfset runs share one job. Mandatory with a multi-GPU device string unless halfset is 'gold' -- auto-numbering needs one process to decide, but multi-GPU dispatch re-runs this pipeline once per rank. |
+| `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. This is how two halfset runs share one job. |
 
 **Reference maps**{ #specter-reconstruct-particles-reference-maps }
 
@@ -118,7 +118,7 @@ specter reconstruct particles [OPTIONS]
 | `--alpha` | `FLOAT` | _none_ | Amplitude contrast ratio for the forward model, overriding the .cs file's ctf/amp_contrast. Unset uses the .cs file's value. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2 damping high-resolution signal in the forward model. |
 | `--klim` | `FLOAT` | _none_ | Bandlimit applied to the simulated images, as a fraction of Nyquist in (0, 1]. Unset keeps the full band. |
-| `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice and kinematic; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
+| `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
 
 ## `specter reconstruct tomogram` { #specter-reconstruct-tomogram }
 
@@ -182,7 +182,7 @@ specter reconstruct tomogram [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--test_run` | `True` \| `False` | `False` | Run a short fit on images binned by bin_factor, to check the inputs and geometry before the full run. Writes nothing. |
+| `--test_run` | `True` \| `False` | `False` | Run a short fit on images binned by bin_factor, to check the inputs and geometry before the full run. Writes only job.json. |
 | `--bin_factor` | `INTEGER` | `4` | Binning of the test run. |
 
 **Compute**{ #specter-reconstruct-tomogram-compute }

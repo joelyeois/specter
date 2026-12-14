@@ -27,16 +27,22 @@ count per pixel, with a model-dependent formula:
 
 where \(D\) is dose (e⁻/Å²), \(p\) is pixel size, and \(d_0\) is
 `dqe0` (below). The nonlinear model takes the squared magnitude of a
-complex exit wave; the linear model instead adds the real-valued
-projected-potential transfer function to a unit background, matching the
-weak-phase-object convention `Scattering.ctf` and
-`aberration_model="linear"` share.
+complex exit wave. The linear model adds the real-valued, CTF-filtered
+projected potential to a unit background, the weak-phase-object convention
+of `Scattering.ctf` and `aberration_model="linear"`.
 
-## MTF: a pure blur
+An image may be resampled under anisotropic magnification before the MTF is
+applied. `Image.detect(anisomag=...)` takes one 2×2 matrix per image, and
+`Detector.anisomagnify` evaluates the image at the warped positions from its
+Fourier coefficients with a non-uniform FFT, which is exact for a
+band-limited image and involves no real-space interpolation.
 
-Every bundled detector MTF (`specter.detectors`) is normalized so
-\(\mathrm{MTF}(0) = 1\): `Detector.add_mtf`'s Fourier-space multiply
-can only redistribute signal between pixels, never destroy it.
+## Modulation transfer function { #mtf-a-pure-blur }
+
+Every bundled detector MTF (`specter.detectors`) is normalized so that
+\(\mathrm{MTF}(0) = 1\). The Fourier-space multiplication in
+`Detector.add_mtf` therefore redistributes signal between pixels and
+conserves the mean count.
 
 ![MTF vs. spatial frequency for every bundled detector model.](../assets/images/detector-mtf-overlay.png){ width="600" }
 ///caption
@@ -53,10 +59,9 @@ data binned back to physical pixels. It falls to 0.86 at half Nyquist and
 are derived instead from three published DQE points (0,
 0.5, and 1x Nyquist; Thermo Fisher Scientific 2022) under the white-noise
 approximation \(\mathrm{DQE}(k) \approx \mathrm{MTF}(k)^2\) (McMullan et
-al. 2009), so SPECTER recovers the
-*shape* as \(\mathrm{MTF}(k) = \sqrt{\mathrm{DQE}(k)/\mathrm{DQE}(0)}\),
-normalized by the zero-frequency value so it comes out as a proper MTF,
-with quadratic interpolation between the three points. The Falcon 3EC
+al. 2009). The shape is recovered as
+\(\mathrm{MTF}(k) = \sqrt{\mathrm{DQE}(k)/\mathrm{DQE}(0)}\), which is one
+at zero frequency, with quadratic interpolation between the three points. The Falcon 3EC
 (`falcon3ec_300kv`, High Quality electron-counting mode at 300 kV) uses the same
 conversion on a full DQE curve rather than three points: the curve measured by
 McMullan and Henderson and published in Thermo Fisher's Falcon 3EC datasheet
@@ -82,15 +87,14 @@ particle metadata (`location/micrograph_psize_A` in a CryoSPARC `.cs` file,
 differs from the particles'. Left unset, the image pixel is taken as the
 physical pixel.
 
-## DQE(0): a separate counting efficiency
+## Counting efficiency DQE(0) { #dqe0-a-separate-counting-efficiency }
 
-\(\mathrm{DQE}(0)\), the fraction of incident electrons a detector
-registers *at all*, is a distinct physical effect from the MTF's blur,
-and stays separate: `Detector.image` applies it by scaling the expected
-electron count (`dqe0`, above) rather than folding it into the MTF.
-Thinning a Poisson arrival process by a fixed probability leaves a
-Poisson process with the scaled mean, so this reproduces both the
-reduced signal *and* the correct (reduced) shot noise; folding
+\(\mathrm{DQE}(0)\), the fraction of incident electrons that a detector
+registers, is a physical effect distinct from the blur of the MTF and is
+modelled separately: `Detector.image` scales the expected electron count by
+`dqe0` and leaves the MTF unchanged. Thinning a Poisson arrival process by a
+fixed probability leaves a Poisson process with the scaled mean, so the
+scaling reproduces both the reduced signal and the reduced shot noise; folding
 \(\mathrm{DQE}(0)\) into the MTF instead would scale counts by
 \(\sqrt{\mathrm{DQE}(0)}\) and give the wrong noise statistics.
 
@@ -99,17 +103,15 @@ reduced signal *and* the correct (reduced) shot noise; folding
 DQE(0) per detector model.
 ///
 
-Falcon 4i, Falcon 3EC and K2 have traceable low-dose-rate published values
+Falcon 4i, Falcon 3EC and K2 have published low-dose-rate values
 (0.92, 0.95 and 0.80 at 300 kV; Thermo Fisher Scientific 2022, 2018;
 McMullan et al. 2014). K3's datasheet (Gatan, Inc. 2021) gives only lower bounds on its DQE
 (above 0.90 at its peak at 300 kV) at no stated dose rate, which is not a
-low-dose-rate DQE(0), so K3 defaults to 1.0 (an ideal counter) rather than
-guessing. These values
-must be *low-dose-rate* DQE(0): published DQE falls with dose rate
-largely because of coincidence loss (Li, Zheng et al. 2013; McMullan et al. 2014),
-which SPECTER already models
-separately (below). Using a high-flux figure here would count that
-loss twice.
+low-dose-rate DQE(0), so the K3 defaults to 1.0, an ideal counter. `dqe0`
+must be a low-dose-rate value: published DQE falls with dose rate largely
+because of coincidence loss (Li, Zheng et al. 2013; McMullan et al. 2014),
+which is modelled separately (below), and a high-flux figure would count
+that loss twice.
 
 ## Coincidence loss
 
@@ -121,9 +123,9 @@ it Poisson-samples electrons per pixel from the (already MTF-blurred,
 dose-scaled) intensity map, jitters them to continuous sub-pixel
 positions, assigns them to grid cells sized so cell area equals the
 exclusion disc area \(\pi r^2\), and keeps only the first electron
-landing in each cell per frame. This is a simplified, *locally bounded*
-model (exclusion cannot chain by transitivity across a frame the way a
-connected-component pairwise model would); its fitted effective
+landing in each cell per frame. The model is locally bounded: exclusion
+does not chain by transitivity across a frame as it would in a
+connected-component pairwise model. Its fitted effective
 exclusion area matches an exact pairwise disc calculation to within
 0.4%.
 
@@ -132,9 +134,9 @@ exclusion area matches an exact pairwise disc calculation to within
 Left: detected/incident electron ratio vs. incident dose, at the Falcon 4i-calibrated coincidence radius. Right: radially averaged noise power spectrum with and without coincidence loss, at a fixed dose, both normalized to their own high-frequency plateau.
 ///
 
-Two consequences of the same mechanism. On the left, detected efficiency
-drops fast with incident dose rate: more electrons arriving in the same
-frame means more of them land in an already-occupied cell. The exclusion
+The figure shows two consequences of the mechanism. On the left, the
+detected fraction falls with incident dose rate, because more electrons
+arriving in one frame leave more of them in an occupied cell. The exclusion
 radius of the Falcon 4i at 300 kV is calibrated at 2.0 physical pixels
 against beam-only micrographs spanning 0.15-31.29 e⁻/px/s. The value is
 obtained from the noise power spectrum alone: for flat illumination the
@@ -147,26 +149,24 @@ pixels is obtained by inverting the same model against Campbell et al.
 (2015)'s measurement of a 25% loss at ~12 e⁻/px/s and 400 frames per second
 (Li, Mooney et al. 2013).
 Both values are listed in `detectors.EXCLUSION_RADIUS_PX`; a radius belongs
-to the camera unit and its counting configuration, so it is a prior for
-other cameras of the same model, not a constant. On the right, the exclusion
-mechanism itself imprints a low-spatial-frequency dip in the noise power
-spectrum relative to plain Poisson: an electron's presence excludes its
-own neighborhood for an instant, which suppresses variance at scales
-larger than the exclusion radius while leaving the high-frequency
-(per-pixel) noise floor nearly untouched. That matches the signature
-reported for real DED coincidence loss (Li, Zheng et al. 2013; McMullan et al.
-2014). Zambon (2024) gives a closed-form treatment of the same phenomenon
-(Roach's statistical-overlap model), which `Detector.apply_coincidence`'s
-spatial simulation does not itself implement. It is useful for the DQE/SNR
-consequences of coincidence loss at the per-pixel statistics level, though
-closed-form per-pixel statistics alone do not reproduce the spatially
-correlated low-frequency power-spectrum dip shown above.
+to the camera unit and its counting configuration, and serves as a prior
+for other cameras of the same model. On the right, exclusion lowers the
+noise power at low spatial frequency relative to Poisson noise: each
+detected electron excludes its neighbourhood for one frame, which suppresses
+variance at scales larger than the exclusion radius and leaves the
+per-pixel noise floor at high frequency nearly unchanged. Measurements on
+direct electron detectors show the same feature (Li, Zheng et al. 2013;
+McMullan et al. 2014). Zambon (2024) gives a closed-form treatment of
+coincidence loss at the level of per-pixel statistics (Roach's
+statistical-overlap model), which describes its effect on DQE but not the
+spatially correlated low-frequency dip shown above;
+`Detector.apply_coincidence` does not use it.
 
 ### From a detector radius to a simulation radius
 
 The calibrated radius and the `coincidence_radius` setting are in different
 units. `EXCLUSION_RADIUS_PX` is in physical detector pixels and applies per
-*hardware* frame, the rate at which the camera counts.
+hardware frame, the interval over which the camera counts.
 `detectors.HARDWARE_FRAME_RATE_HZ` holds 320 Hz for the Falcon 4i (Thermo
 Fisher Scientific 2022), 400 Hz for the K2 (Li, Mooney et al. 2013) and
 1500 Hz for the K3 (Gatan, Inc. 2021; Sheng et al. 2022).
@@ -177,21 +177,22 @@ number of electrons per exclusion cell per frame, on which the mean loss
 depends alone:
 
 \[
-\lambda = \frac{\dot D_\text{px}}{f_\text{hw}}\,\pi r_\text{det}^2,
+\nu = \frac{\dot D_\text{px}}{f_\text{hw}}\,\pi r_\text{det}^2,
 \qquad
-r_\text{sim} = \sqrt{\frac{\lambda}{\pi\, D\, p^2 / n_\text{frames}}},
+r_\text{sim} = \sqrt{\frac{\nu}{\pi\, D\, p^2 / n_\text{frames}}},
 \]
 
-with \(\dot D_\text{px}\) the dose rate in e⁻ per physical pixel per second,
+with \(\nu\) the occupancy, \(r_\text{det}\) the calibrated radius in
+physical pixels, \(\dot D_\text{px}\) the dose rate in e⁻ per physical pixel per second,
 \(f_\text{hw}\) the hardware frame rate, \(D\) the image dose in e⁻/Å² and
 \(p\) the simulated pixel size (`detectors.coincidence_occupancy` and
 `detectors.coincidence_radius_for_simulation`). A Falcon 4i at 4 e⁻/px/s gives
-\(\lambda = 4/320 \cdot \pi \cdot 2.0^2 = 0.157\); simulated at 1 Å,
+\(\nu = 4/320 \cdot \pi \cdot 2.0^2 = 0.157\); simulated at 1 Å,
 40 e⁻/Å² and 40 frames, that is 1 e⁻ per pixel per frame and
 \(r_\text{sim} = 0.22\) px. A K3 recording in correlated double sampling (CDS)
 mode reads each frame twice and counts at 750 Hz rather than 1500 Hz (Sheng et
 al. 2022). For such data \(f_\text{hw}\) is 750 Hz, which at the same dose
-rate doubles \(\lambda\) and raises \(r_\text{sim}\) by \(\sqrt{2}\).
+rate doubles \(\nu\) and raises \(r_\text{sim}\) by \(\sqrt{2}\).
 The conversion preserves the mean loss and its
 dependence on contrast, but not the spatial extent of the exclusion, which
 only a detector stage run at the physical pixel and frame rate would

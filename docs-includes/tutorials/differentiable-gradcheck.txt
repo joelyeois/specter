@@ -1,8 +1,8 @@
-autograd   df/dscale   = 2893.03
-autograd   df/ddefocus = 0.850222 per Å
-central difference, h = 0.1    df/dscale   = 2892.76
-central difference, h = 0.01   df/dscale   = 2893.65
-central difference, h = 0.001  df/dscale   = 2871.09
-central difference, h = 100    df/ddefocus = 0.807637
-central difference, h = 10     df/ddefocus = 0.849414
-central difference, h = 1      df/ddefocus = 0.848633
+autograd   df/dscale   = 2722.66
+autograd   df/ddefocus = -3.49664 per Å
+central difference, h = 0.1    df/dscale   = 2722.45
+central difference, h = 0.01   df/dscale   = 2727.73
+central difference, h = 0.001  df/dscale   = 2710.94
+central difference, h = 100    df/ddefocus = -3.42049
+central difference, h = 10     df/ddefocus = -3.496
+central difference, h = 1      df/ddefocus = -3.49316

@@ -1,10 +1,10 @@
 # Conventions
 
 This page collects the sign, unit, axis, and pose conventions that
-`specter` follows. Use it in two situations: importing experimental
+`specter` follows. It serves two tasks: importing experimental
 metadata into a simulation, and comparing `specter`'s output against
-another package. Both fail silently if you mismatch a convention: a
-wrong sign or a wrong axis produces a plausible image, not an error.
+another package. A mismatched convention raises no error in either task:
+a wrong sign or a wrong axis still produces a plausible image.
 
 This page does not repeat definitions that belong to the file formats
 themselves, such as the meaning of the Euler angles of RELION (Scheres
@@ -39,9 +39,8 @@ without conversion at the boundary.
 | Electrostatic potential | V |
 | Tilt angles | degrees |
 
-The mixed degrees/radians row is the one to watch: within a single
-`ctf_params` dict, `dfang` is in degrees while `phaseshift`, `tiltx`, and
-`tilty` are in radians. This matches [CryoSPARC](https://cryosparc.com/)
+Angles are not uniform within a single `ctf_params` dict: `dfang` is in
+degrees, while `phaseshift`, `tiltx`, and `tilty` are in radians. This matches [CryoSPARC](https://cryosparc.com/)
 (Punjani et al. 2017):
 its `.cs` files store `ctf/df_angle_rad` in radians, and `io/_cryosparc.py`
 converts it to degrees on the way in.
@@ -97,8 +96,8 @@ frame and renders at that position:
 
 **FFTs are unshifted by default.** `specter.fft`'s `fft2`/`ifft2`/`fft3`
 and their inverses return native PyTorch ordering, with the zero
-frequency at index 0, unless you pass `shift=True`. Build any mask,
-envelope, or propagator you construct yourself in the same ordering. A
+frequency at index 0, unless `shift=True` is passed. A mask, envelope,
+or propagator built by the caller must use the same ordering. A
 disk centred at index \(N/2\), the `fftshift` convention, multiplied into
 an unshifted spectrum removes the zero frequency and retains the Nyquist
 corners.
@@ -117,8 +116,8 @@ corners.
 Rotations are unit quaternions in the scalar-last \((x, y, z, w)\)
 ordering of `roma` (Bregier 2021). Translations are in Å.
 
-**A quaternion \(Q\) rotates the density by \(R(Q)^{-1}\).** Rotate a
-feature at \(+x\) by \(+90^\circ\) about \(z\) and it lands at \(-y\).
+**A quaternion \(Q\) rotates the density by \(R(Q)^{-1}\).** A
+feature at \(+x\), rotated by \(+90^\circ\) about \(z\), lands at \(-y\).
 The volume path (`Specimen.scatter`'s `VolumeRotator`, which passes \(R\)
 to `grid_sample`) and the coordinate path (`Specimen.from_atoms`, which
 applies \(R^{\mathsf{T}}\) to atom positions) look like opposites in
@@ -157,12 +156,25 @@ Conversion into `specter`'s representation:
 |---|---|---|
 | CryoSPARC `.cs` | `alignments3D/pose` (rotation vector) | `roma.rotvec_to_unitquat` |
 | CryoSPARC `.cs` | `alignments3D/shift` (px) | scaled to Å, `ctf/shift_A` subtracted |
+| CryoSPARC `.cs` | `ctf/cs_mm` (mm) | × 10⁷ to Å |
+| CryoSPARC `.cs` | `ctf/df_angle_rad` (radians) | to degrees |
+| CryoSPARC `.cs` | `ctf/phase_shift_rad` (radians) | used as-is |
+| CryoSPARC `.cs` | `ctf/tilt_A` (Å) | \(\arcsin(\text{tilt}/C_s)\), in radians |
+| CryoSPARC `.cs` | `ctf/trefoil_A`, `ctf/tetra_A` (Å) | scaled by \(\lambda^2\) and \(\lambda^3\) to the phase coefficients `trefoil1`–`2`, `tetrafoil1`–`4` |
+| CryoSPARC `.cs` | `ctf/anisomag` | read as the 2×2 magnification matrix and applied to the shifts |
 | RELION `.star` | `rlnAngleRot/Tilt/Psi` (degrees) | `roma.euler_to_unitquat("ZYZ", degrees=True)` |
 | RELION `.star` | `rlnOriginX/YAngst` | used as-is |
+| RELION `.star` | `rlnOriginX/Y` (px), when the Å columns are absent | × pixel size |
+| RELION `.star` | `rlnSphericalAberration` (mm) | × 10⁷ to Å |
+| RELION `.star` | `rlnDefocusAngle` (degrees) | used as-is |
+| RELION `.star` | `rlnPhaseShift` (degrees) | to radians |
+| RELION `.star` | `rlnBeamTiltX/Y` (mrad) | × 10⁻³ to radians |
+
+Anisotropic magnification is not read from a STAR file.
 
 ## Applying a pose: real space or Fourier space
 
-You apply a pose to a volume by one of four methods, selected by the
+A pose is applied to a volume by one of four methods, selected by the
 `rotate_mode` field of the `Propagation` settings group, passed as
 `Specimen.scatter(..., rotate_mode=...)`, or as
 `propagation=Propagation(rotate_mode=...)` to `Reconstructor` or
@@ -194,14 +206,15 @@ transforms the volume, rotates the spectrum's real and imaginary parts, and
 applies the translation as a phase ramp \(\exp(-2\pi i\,\mathbf{f}\cdot
 \mathbf{d})\) before transforming back.
 
-Two consequences follow from that split. The translation is **exact** under
-`"fourier"`, since a phase ramp is not an interpolation, and it is exact for
-sub-voxel shifts as well. It is also **circular**: density leaving one face
-reappears at the opposite one, where `"real"` pads according to
-`padding_mode`.
+The translation is **exact** under `"fourier"`, sub-voxel shifts included,
+since a phase ramp is not an interpolation. It is also **periodic**, as is
+every Fourier-space method on this page (`"fourier"`, `"exact"`, `"surface"`
+and the exact point-group average): density that a rotation or a shift
+carries across a face of the box re-enters on the opposite face, where
+`"real"` pads according to `padding_mode`.
 
-Rotation accuracy runs the other way from what the name suggests. The
-Fourier path interpolates the *spectrum* trilinearly, and an object far
+The rotation is less accurate under `"fourier"` than under `"real"` away
+from the box centre. The Fourier path interpolates the *spectrum* trilinearly, and an object far
 from the box centre has a rapidly oscillating phase that linear
 interpolation cannot follow, so its error grows with distance from the
 centre while the real-space error stays flat. Measured against an
@@ -221,9 +234,14 @@ FFTs and two resampling passes rather than one.
 
 Rotation origin follows the same `"relion"` / `"center"` choice described
 above. In Fourier space, the rotation necessarily centres on the
-spectrum's DC term, which `fft3(..., shift=True)` places at `n // 2`. You
-reach `"center"` by folding the half-voxel offset into the same phase
-ramp; it works for cubic volumes only.
+spectrum's DC term, which `fft3(..., shift=True)` places at `n // 2`.
+`"center"` is reached by folding the half-voxel offset into the same phase
+ramp, for cubic volumes only. `"exact"` rotates about the RELION origin
+only and raises for `origin="center"`.
+
+The rotation of a tilt series is a separate setting: `TiltSeries` resamples
+its volume with a cubic B-spline by default (`interpolation="cubic"`), with
+`"linear"` as the alternative.
 
 ### Rotating through the transform
 
@@ -246,7 +264,10 @@ resamples the grid. The spectrum is kept inside the Nyquist sphere,
 in full; the corners of the cube beyond it are set to zero. The backward pass
 is the adjoint, a type-1 transform of the incoming gradient, so the posed
 volume is differentiable in the template. It is differentiable in the pose
-too. With \(\mathbf{w} = R\mathbf{q}\), the spectrum \(\hat V(\mathbf{w})\,
+too. Let \(\mathbf{w} = R\mathbf{q}\) and let \(\boldsymbol{\tau} =
+R\,\mathbf{t}\) be the shift in the template's frame, so that
+\(\mathbf{w}\cdot\boldsymbol{\tau} = \mathbf{q}\cdot\mathbf{t}\). The
+spectrum \(\hat V(\mathbf{w})\,
 e^{2\pi i\,\mathbf{w}\cdot\boldsymbol{\tau}}\) changes with \(\mathbf{w}\) by
 \(\nabla\hat V(\mathbf{w}) + 2\pi i\,\boldsymbol{\tau}\,\hat V(\mathbf{w})\) times the
 phase, and with the shift \(\boldsymbol{\tau}\) by \(2\pi i\,\mathbf{w}\) times the
@@ -281,9 +302,7 @@ pattern (`"real"` 0.43 at Nyquist, `"exact"` 1.00). The same holds in images
 formed by multislice and Rytov propagation, bare and in 500 Å of ice, at 100
 and 300 kV.
 
-The transform is periodic. Density that a rotation, or a rotation followed by
-a shift, carries across a face of the box re-enters on the opposite face,
-where `"real"` clips it. A template whose density stays inside the box's
+The transform is periodic (see above). A template whose density stays inside the box's
 inscribed sphere loses nothing. `rotate_volume_exact` bounds the fraction
 that can cross (`specter.rotations.wrapped_fraction`) and warns when it
 exceeds 1%; below that bound the exactly rotated template was measured closer
@@ -349,7 +368,7 @@ sample of the transform and are refused. Crowding, ice, dose damage,
 per-image atom rendering and an objective aperture act on the posed volume,
 which this method never forms, so `Specimen.scatter` refuses them as well;
 it serves the bare template that `Reconstructor` scatters. Content shifted
-across the box edge wraps periodically, where `"real"` clips it.
+across the box edge wraps periodically.
 
 The rotation and the shift are both differentiable. The spectrum at
 frequency \(\mathbf{q}\) is \(\hat V(R\mathbf{q})\), so its change with the
@@ -386,8 +405,7 @@ The remainder in the last `"exact"` row is aliasing in the test map itself.
 The `"fourier"` loss is flat because the capsid fills most of the box, the
 regime in which the table above shows that path to be least accurate. The
 exact average holds for a map that is band-limited and lies inside the box's
-inscribed sphere; density reaching the box faces wraps, as in any
-Fourier-space rotation.
+inscribed sphere.
 
 ## Optical sign conventions
 
@@ -396,7 +414,7 @@ The four signs that define the forward model:
 \[
 t(\mathbf{r}) = \exp\!\big(+i\sigma\,\Delta z\, V(\mathbf{r})\big),
 \qquad
-F(k) = \exp\!\big(+i\pi\lambda\,\Delta z\, k^2\big)
+F(k) = \exp\!\big(-i\pi\lambda\,\Delta z\, k^2\big)
 \]
 
 \[
@@ -420,13 +438,12 @@ positive potential appears dark, its first CTF zero falling at
 predicted by the formula above. At \(\Delta f = -1\) µm the same feature
 appears bright.
 
-The **overall sign of \(\chi\) is not universal**, and this is the usual
-source of confusion when porting an equation. `specter` follows
+The **overall sign of \(\chi\) is not universal**. `specter` follows
 the form of Kirkland (2010), with \(\chi\) as written above and a transfer function
 \(\exp(-i\chi)\). The 3DEM convention of Heymann et al. (2005), which
 Gctf follows, uses \(\gamma = -\chi\). The two describe identical physics with
-mirrored bookkeeping, so check an imported expression as a whole rather
-than term by term.
+mirrored bookkeeping, so an imported expression must be checked as a whole
+rather than term by term.
 
 Two further conventions belong to the propagation stage and appear where
 they act: the Ewald sphere curvature sign (`ews_curvature_sign`) and
@@ -453,8 +470,8 @@ automatically (every `ExitWave` carries the shift as a `defocus_shift` of
 propagating scattering model: `multislice`, `rytov`, `firstborn`, and
 `kinematic`. The nominal defocus is then the midplane's, and is written to
 a STAR or `.cs` file unchanged. The `projection` and `ctf` models have no
-\(Z\) extent to offset from, so `specter` excludes them. If you drive
-`Scattering` and `Aberration` directly, apply the shift yourself via
+\(Z\) extent to offset from, so `specter` excludes them. A caller driving
+`Scattering` and `Aberration` directly applies the shift with
 `aberrations.defocus_midplane_shift`.
 
 A scatterer at the midplane images exactly as the same scatterer with no
@@ -477,14 +494,9 @@ where the true reference plane sits at the scattering centroid instead.
 
 Potential volumes are in **volts**. A box of water at the density of
 amorphous ice, rendered with the default `bulk_scattering_factors =
-"kirkland"`, returns a mean potential of 4.55-4.58 V at 0.5-1.5 Å voxels.
-That is within 1% of the 4.59 V an isolated-atom superposition of one
-oxygen and two hydrogens per molecule predicts at the same density,
-0.94 g/cm³. The
-measured mean inner potential of liquid water, 4.48 ± 0.19 V (Yesibolati
-et al. 2020), scales to about 4.21 V at the density of amorphous ice. An
-isolated-atom superposition cannot represent bonding and is expected to
-sit above such a measurement. The scattering factors returned
+"kirkland"`, returns a mean potential of 4.55-4.58 V at 0.5-1.5 Å voxels;
+[Ice structure](ice.md) compares that value with the measured mean inner
+potential of water. The scattering factors returned
 by the `*_fourier` functions in `atom/_atomic_potentials.py` are in Å;
 multiplying by \(c_1 = 2\pi a_0 e = 47.9\) V·Å² converts them to the
 V·Å³ Fourier-space potential (Kirkland 2010); `PotentialBuilder` applies this factor.
@@ -508,8 +520,9 @@ The raw simulated intensity has **protein dark** at underfocus, as in an
 experimental micrograph.
 
 `specter` inverts saved particle stacks. With `normalize_particles`
-enabled, the default for `specter simulate particles`, `specter`
-standardises each particle to zero mean and unit variance and then
+enabled, the default for `specter simulate particles`, `specter` shifts
+and scales each particle by the mean and standard deviation of its
+background, the pixels outside the circle inscribed in the image, and then
 negates it, so protein appears bright in the output `.mrcs`. This matches
 the contrast-inverted particle stacks that RELION extraction and
 CryoSPARC produce.
@@ -529,7 +542,7 @@ normalisations the values are no longer electron counts.
 
 `specter` writes results into per-artifact directories at the top of the
 working directory (`particles`, `micrographs`, `tiltseries`, `tomograms`,
-`ice`, `reconstructions`), resolved relative to the current working
+`ice`, `potentials`, `reconstructions`), resolved relative to the current working
 directory. A run that opts into job tracking instead writes into a
 numbered job directory, `[<project>/]<artifact>/J00N/`. The one
 `output_dir` field controls both. See [Configure a run](../user-guide/configuration.md).
@@ -540,13 +553,13 @@ current directory the way `git` locates the nearest `.git`. Running from
 a subdirectory continues that project's job numbering rather than
 starting a second, disconnected sequence.
 
-`specter` caches structures you fetch by accession code outside the
+`specter` caches structures fetched by accession code outside the
 project, at `$SPECTER_PDB_CACHE`, else `$XDG_CACHE_HOME/specter/pdb`,
 else `~/.cache/specter/pdb`, following the convention `torch.hub` and
 HuggingFace use for the same purpose. Every project therefore shares one
-download. `specter` reads a structure you supply by path where it lies
+download. `specter` reads a structure supplied by path where it lies
 and never copies it into the cache, which is what makes `specter cache
-clean` safe: the cache holds only files you can fetch again.
+clean` safe: the cache holds only files that can be fetched again.
 
 `specter` writes particle stacks, micrographs, and tilt series as float32
 `.mrcs` paired with a `.star` file, and records the pixel size in both: in
@@ -599,12 +612,30 @@ nondeterminism remain.
   about 29% of voxels, by about \(6 \times 10^{-6}\) V on a volume
   peaking near 24 V.
 
-What a seed does guarantee is the specimen: which species are placed, how
-many, and where are identical from run to run, and the labels, picks and
-region volumes `specter build tomogram` writes are byte-identical. When
-comparing two versions of the code at a fixed seed, run the same version
-twice as a control, since the differences above appear in that comparison
-as well.
+What a seed does guarantee is the specimen. On the CPU, which species are
+placed, how many, and where are identical from run to run, and the labels,
+picks and region volumes `specter build tomogram` writes are byte-identical.
+On the GPU that holds for the cytosol but not for a membrane's contents:
+membrane generation varies at about \(10^{-5}\) Å in the transmembrane
+positions, which moves the lumen region by a few voxels, and the lumen
+packing is sensitive to that change. Two GPU runs at one seed therefore
+differ in their lumen and transmembrane picks and in a small fraction of
+their protein and membrane label voxels.
+
+A seeded particle stack is a function of the seed and the particle index,
+not of how the stack was batched. `Specimen.scatter(seed=...)` and
+`Image.detect(seed=...)` draw each particle's crowding, ice and detector
+noise from a generator derived from the seed, the particle's index
+(`Poses.ids`) and the stage (`random_seed.derive_seed`), so one batch of six
+particles, two batches of three and several worker processes draw the same
+stack. Under multislice the resulting images agree to float rounding. A
+micrograph is seeded per index in the same way, and each tilt's noise per
+seed, index and tilt. Without a `seed` argument every draw comes from the
+global stream, and the batching decides which draw reaches which particle.
+
+A comparison of two versions of the code at a fixed seed needs the same
+version run twice as a control, since the differences above appear in that
+comparison as well.
 
 ## References
 

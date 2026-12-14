@@ -1,7 +1,8 @@
 # Tilt series
 
-Cryo-electron tomography records one specimen at many tilt angles and
-reconstructs a 3D volume from the series. Each tilt is a full image of the
+This page tilts one specimen volume through a dose-accumulating series and
+images each tilt. Cryo-electron tomography records one specimen at many tilt
+angles and reconstructs a 3D volume from the series. Each tilt is a full image of the
 tilted specimen, so SPECTER propagates the beam through the whole volume at
 every angle rather than projecting it. The specimen is the same across the
 series while its dose accumulates: every tilt is taken after the exposure of
@@ -96,10 +97,8 @@ Two settings are specific to this page.
 from the image, as an energy filter does, at the measured mean free path of
 amorphous ice ([Mean-free-path absorption support](../concepts/scattering/index.md#mean-free-path-absorption-support)).
 A tilt series also propagates on a canvas with a 32 px margin (`pad_fft`, on
-by default for tilts), keeps it through the transfer function, and crops the
-image to the field at the detector. The FFT treats the frame as periodic,
-and under tilt its two edges cross the slab at different depths; without the
-margin the edges of the high tilts darken, by 16% at 60° for a uniform slab
+by default for tilts) and crops the image to the field at the detector, which
+keeps the periodic FFT frame from darkening the edges of the high tilts
 ([`IterativeScattering` and tilted volumes](../concepts/scattering/multislice.md#iterativescattering-and-tilted-volumes)).
 
 ## Imaging each tilt
@@ -123,7 +122,7 @@ crops the image back to the field.
 Each wave carries the offset from its own tilted column's exit face to the
 specimen's midplane, so the defocus in the `CTF` stays the nominal,
 midplane value at every tilt
-([The defocus reference plane](../concepts/conventions.md#the-defocus-reference-plane)).
+([The defocus reference plane](ctf.md#the-defocus-reference-plane)).
 The noise of tilt \(i\) is drawn from the run seed, the series and \(i\), so
 any one tilt can be regenerated alone.
 

@@ -4,17 +4,16 @@ A refined particle set records, for every image, the pose the particle was
 seen in and the transfer function it was imaged through. Simulating the same
 particles at those poses and transfer functions gives a stack that pairs with
 the experimental one image by image: the same view of the same molecule at
-the same defocus. That pairing is what makes a simulation comparable with
-data, whether you want training data that looks like a given dataset, a
-matched control for an analysis, or a test of how close the forward model
-comes to a real microscope. This tutorial reads a CryoSPARC (Punjani et al.
+the same defocus. That pairing makes a simulation comparable with data, as
+training data, as a matched control, or as a test of the forward model. This
+tutorial reads a CryoSPARC (Punjani et al.
 2017) particle set, simulates its particles, checks that the poses really
 describe the atomic model's views, compares the two stacks, and writes the
 simulated stack back out as a RELION (Scheres 2012) file.
 
 Before you start: this tutorial uses the objects introduced in
 [Particle stacks](../walkthrough/particle-stacks.md) and
-[Detection](../walkthrough/detection.md).
+[Detection](../walkthrough/detection.md). The script runs in about 30 s on one GPU.
 
 ## The data
 
@@ -23,7 +22,10 @@ The example is 64 particles of [EMPIAR-11377](https://www.ebi.ac.uk/empiar/EMPIA
 ([PDB 8B0X](https://www.rcsb.org/structure/8B0X); Berman et al. 2000),
 recorded on a Falcon 4i at 0.731 Å/px and refined in CryoSPARC. The images
 and two versions of the particle metadata are in
-[`docs-figures/data/`](https://github.com/joelyeois/specter/tree/main/docs-figures/data).
+[`docs-figures/data/`](https://github.com/joelyeois/specter/tree/main/docs-figures/data)
+in the repository, which a clone holds and an installed package does not. The
+code below names them by file name alone, so run it from that directory, as
+the script does.
 To keep them small, the images were Fourier-cropped from 512 px to 128 px,
 and the metadata rescaled to match with `specter.match.rescale_metadata`,
 which scales the pixel size and every pixel-unit shift so the file describes
@@ -111,7 +113,7 @@ with its distribution over 1000 random pairings of the two stacks, a
 permutation test that accounts for the spread of the random pairings as well
 as of the matched pairs. The two metadata files
 hold the same particles with two pose sets: one from a refinement aligned to
-the deposited map, and one from a refinement that never was:
+the deposited map, and one from a refinement that was never aligned to it:
 
 ```python
 --8<-- "docs-figures/tutorials/real_dataset.py:pose-check"
@@ -132,7 +134,7 @@ from random ones.
 
 The check renders the particles noiselessly, without ice or neighbours,
 because only the view is under test. Aligned poses score 0.328 against 0.082
-for a random pairing, 55.6 standard deviations of the random pairings above
+for a random pairing, 55.7 standard deviations of the random pairings above
 them, and a matched pair beats a mismatched one in every comparison. The
 unaligned set scores 0.080 against 0.077 (z = 1.7), the level of a random
 pairing, although its poses are
@@ -146,8 +148,8 @@ Align 3D) and re-export the particles from the aligned job.
 Three experimental particles (left) beside the model rendered at their
 aligned poses (centre) and at their unaligned poses (right), all low-pass
 filtered to 25 Å. These are the three particles whose aligned view correlates
-best with the data. At this signal-to-noise ratio the correlation is the test,
-not the eye.
+best with the data. At this signal-to-noise ratio the match is not visible by
+eye, and the correlation is the test.
 ///
 
 ## Comparing the stacks

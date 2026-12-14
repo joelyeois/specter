@@ -3,25 +3,35 @@
 Once a [specimen](../specimens.md) potential volume \(V(x,y,z)\) exists,
 [forward simulation](../forward-simulation.md) starts by propagating an
 electron plane wave through it to obtain a complex-valued 2D exit wave
-\(\psi(x,y)\) at the specimen's far face. `Scattering` (eager,
-whole-volume) and `IterativeScattering` (on-the-fly slice sampling under
-rotation, used by `TiltSeries` and `Sample`) both implement this as one of
-several propagation models, selected by `scattering_model`:
-`"multislice"` (default, most accurate), `"rytov"`, `"firstborn"`,
-`"kinematic"`, and `"projection"`, in roughly decreasing order of physical
-accuracy and increasing order of speed. Every model shares the same two
-physical quantities.
+\(\psi(x,y)\) at the specimen's far face. `scattering_model` selects one
+of several propagation models: `"multislice"` (the default and the most
+accurate), `"rytov"`, `"firstborn"`, `"kinematic"` and `"projection"`, in
+roughly decreasing order of physical accuracy and increasing order of speed,
+and `"ctf"`, the linear model that passes a projected potential directly to
+the transfer function. Every model shares the same two physical quantities.
+
+The Python settings object `Propagation(scattering_model=...)` accepts all six
+models. The command-line configs offer a subset:
+
+| Command | `scattering_model` choices | Default |
+|---|---|---|
+| `specter simulate particles`, `micrograph`, `tiltseries` | `multislice`, `firstborn`, `projection`, `ctf` | `multislice` |
+| `specter reconstruct particles` | `multislice`, `rytov`, `firstborn`, `projection`, `ctf` | `rytov` |
+| `specter reconstruct tomogram` | `rytov`, `firstborn`, `projection`, `ctf` | `rytov` |
+
+`kinematic` is available from Python only.
 
 !!! example "In code"
     This page is the theory behind [Scattering](../../walkthrough/scattering.md) and [Inelastic scattering and energy filtering](../../tutorials/inelastic.md), which show it step by step with code and figures.
 
 !!! info "Source"
-    `specter.scattering.Scattering` / `IterativeScattering`.
+    `specter.scattering.Scattering`, `IterativeScattering` and
+    `surface_slice_sum`.
     `docs-figures/scattering_overview.py` and
     `docs-figures/scattering_accuracy.py` produce the figures below,
     calling the same classes the real code path does.
 
-## Two numbers set the whole propagation problem
+## Wavelength and interaction parameter { #two-numbers-set-the-whole-propagation-problem }
 
 An electron accelerated through voltage \(U\) (kV) has a relativistic de
 Broglie wavelength (`energy_to_wavelength`; Kirkland 2010, Ch. 2):
@@ -37,10 +47,10 @@ interaction parameter (`interaction_parameter`; Kirkland 2010, Eq. 5.6):
 \sigma = \frac{2\pi}{\lambda\, eU}\cdot\frac{eU + m_e c^2}{eU + 2 m_e c^2}
 \]
 
-where \(m_e c^2 = 511\) keV is the electron rest mass energy. \(\sigma\)
-turns a potential (in volts) into a phase (in radians): every
-propagation model below multiplies \(V\) by \(\sigma\) before doing
-anything else with it. `Scattering` evaluates both quantities once per
+where \(h\) is Planck's constant, \(c\) the speed of light, \(e\) the
+elementary charge and \(m_e c^2 = 511\) keV the electron rest energy.
+\(\sigma\) converts a projected potential (in V Å) into a phase (in
+radians), and every propagation model below applies it to \(V\). `Scattering` evaluates both quantities once per
 instance and reuses them for every slice and every particle.
 
 ![Wavelength and interaction parameter vs. accelerating voltage, with the standard 100/200/300 kV checkpoints marked.](../../assets/images/scattering-sigma-wavelength-vs-voltage.png){ width="600" }
@@ -48,73 +58,98 @@ instance and reuses them for every slice and every particle.
 Wavelength and interaction parameter vs. accelerating voltage, with the standard 100/200/300 kV checkpoints marked.
 ///
 
-300 kV gives \(\lambda = 1.9687\) pm, matching the standard textbook
-checkpoint (1.969 pm) used elsewhere in this documentation to validate
-physics-critical code (see [Atomic potentials](../atomic-potentials.md)).
-Both \(\lambda\) and \(\sigma\) fall monotonically with voltage: a faster
-electron has a shorter wavelength and interacts more weakly per unit
-potential, which is why higher-voltage microscopes penetrate thicker
-specimens with less multiple scattering.
+At 300 kV, \(\lambda = 1.9687\) pm, in agreement with the tabulated value
+of 1.969 pm. Both \(\lambda\) and \(\sigma\) fall monotonically with
+voltage: a faster electron has a shorter wavelength and interacts more weakly
+per unit potential, so a higher-voltage microscope penetrates a thicker
+specimen with less multiple scattering.
 
 ## Choosing a propagation model
 
 | Model | Exit wave | Cost | Use |
 |---|---|---|---|
 | [`multislice`](multislice.md) | Full recursive transmit/propagate | \(O(n_z)\) sequential FFT pairs | Default; most accurate for thick specimens |
-| [`rytov`](rytov.md) | Exponentiated, parallel sum over slices | \(O(n_z)\) parallel FFT pairs | `Ghostbuster`'s default reconstruction model |
+| [`rytov`](rytov.md) | Exponentiated, parallel sum over slices | \(O(n_z)\) parallel FFT pairs | The default of both reconstruction commands |
 | [`firstborn`](other-modes.md) | Linearized, parallel sum over slices | \(O(n_z)\) parallel FFT pairs | Thin, weakly scattering specimens |
-| [`kinematic`](other-modes.md) | Un-linearized single-scattering sum | \(O(n_z)\) parallel FFT pairs | Rarely more accurate than `firstborn` in practice; see [Other propagation modes](other-modes.md) |
+| [`kinematic`](other-modes.md) | Un-linearized single-scattering sum | \(O(n_z)\) parallel FFT pairs | Python only; close to `firstborn` in practice (see [Other propagation modes](other-modes.md)) |
 | [`projection`](other-modes.md) | Projected potential, no propagation | One FFT-free sum | Fastest; thin specimens or coarse previews |
+| [`ctf`](other-modes.md#projection) | Real projected potential, no exit wave | One FFT-free sum | The linear (weak-phase-object) image model |
 
-All five agree closely for a thin specimen and diverge as thickness
-grows, since `multislice` is the only one that repeatedly re-propagates
-the wave between scattering events rather than approximating the whole
-volume as a single scattering step. See
+The five wave models agree closely for a thin specimen and diverge as
+thickness grows, since `multislice` is the only one that propagates the wave
+between scattering events instead of treating the whole volume as a single
+scattering step. See
 [Rytov](rytov.md#accuracy-vs-thickness) and [Other propagation
 modes](other-modes.md#accuracy-vs-thickness) for the measured error curves.
 
 ## Two conventions shared by every model
 
-**Ewald sphere curvature sign.** Before propagation, `ews_curvature_sign`
-(`"negative"` by default) determines the order in which the beam traverses
-the volume's Z-slices. Under `"negative"` the beam enters at slice 0 and
-exits after the last slice; under `"positive"` it enters at the last slice
-and exits after slice 0. Which sign describes a dataset follows from the
-instrument's image geometry rather than from a software convention; see
+**Ewald sphere curvature sign.** `ews_curvature_sign` (`"negative"` by
+default) determines the order in which the beam traverses the volume's
+Z-slices. Under `"negative"` the beam enters at slice 0 and exits after the
+last slice; under `"positive"` it enters at the last slice and exits after
+slice 0. Multislice, Rytov and first Born each propagate a slice's
+contribution a different net distance to the exit plane (DeRosier 2000), so
+reversing the traversal order changes which face of the specimen accumulates
+the least propagation. The sign that describes a dataset follows from the
+instrument's image geometry; see
 [Ewald-sphere curvature sign](../../user-guide/reconstruction.md#ewald-sphere-curvature-sign).
-Multislice, Rytov, and first Born each propagate a slice's contribution a
-different net distance to the exit plane (DeRosier 2000), so reversing the traversal order
-changes which face of the specimen accumulates the least propagation and
-which the most.
 
-**Amplitude contrast.** `alpha` (0 by default) sets the fraction of the
-potential treated as absorptive, via `potential.apply_amplitude_contrast`:
-\(V \to V\,(\sqrt{1-\alpha^2} + i\alpha)\). `potential.apply_amplitude_contrast` applies
-this once, upstream of every model except `"ctf"` (a projected-potential-only
-mode that feeds directly into the aberration stage; see
-[Aberrations](../aberrations.md)), so a single `alpha` value carries
-through the whole propagation.
+**Amplitude contrast.** `alpha` sets the fraction of the potential treated
+as absorptive: \(V \to V\,(\sqrt{1-\alpha^2} + i\alpha)\)
+(`potential.apply_amplitude_contrast`). Every wave model applies the same
+complex factor to the phase it accumulates, so a single `alpha` value carries
+through the whole propagation. The `"ctf"` model returns a real projection
+and applies amplitude contrast in the transfer function instead (see
+[Aberrations](../aberrations.md#phase-shift-and-amplitude-contrast)).
+`Propagation` defaults to `alpha = 0`; the `specter simulate` configs default
+to 0.1 and `specter reconstruct tomogram` to 0.07.
 
-## `Scattering` vs. `IterativeScattering`
+## Implementations { #scattering-vs-iterativescattering }
 
-`Scattering` takes an already-rotated, already-padded volume and runs the
-whole recursion eagerly. `IterativeScattering` instead samples Z-slices
-on the fly from a volume under an arbitrary affine pose
-(`VolumeRotator.sample_rotated_slices`), which is what
-`TiltSeries` uses: at large tilt angles the traversed slice count
-`nz_new` exceeds the volume's own Z-extent, and resampling per-slice
-avoids ever materializing a second full-size rotated copy of the volume.
-Both classes implement the same five models with the same formulas; only
-the source of each Z-slice differs.
+Three implementations evaluate the models above with the same formulas and
+differ in where each Z-slice comes from.
+
+`Scattering` takes an already-rotated, already-padded volume and evaluates
+the model on it whole. It propagates particle stacks whose posed volume has
+to be formed: every multislice and kinematic run, and any model on a
+specimen that carries crowding, ice, radiation damage or mean-free-path
+absorption.
+
+`IterativeScattering` samples Z-slices on the fly from a volume under an
+arbitrary affine pose (`VolumeRotator.sample_rotated_slices`). `TiltSeries`
+and a micrograph's `Sample` use it: at a large tilt angle the traversed slice
+count exceeds the volume's own Z-extent, and sampling per slice avoids
+holding a second, rotated copy of the volume.
+
+`surface_slice_sum` leaves the volume unrotated. The single-scatter models
+(`projection`, `firstborn`, `rytov`, `ctf`) depend on the volume only through
+one sample of its 3D Fourier transform, on the Ewald surface of each pose, so
+the function evaluates the slice sum
+\(\sum_z \mathcal{F}[V_z]\,F_z\) there directly with a non-uniform FFT and no
+interpolation of the volume. This is `rotate_mode="surface"`. With
+`rotate_mode` unset, a particle `Specimen` uses it for those four models
+whenever the template is undressed and `absorption_model="alpha"`, and both
+reconstructors use it for the same models. `multislice` and `kinematic` need
+the posed volume and pair with `rotate_mode="exact"`, which rotates the
+volume through its transform without interpolation. See
+[Conventions](../conventions.md) for the rotation modes.
+
+`Scattering` and `IterativeScattering` default to `oversample=1` when
+constructed directly. The settings object `Propagation`, through which every
+imaging object and command constructs them, defaults to `oversample=2`
+([Grid aliasing](multislice.md#grid-aliasing-oversample-and-klim)).
 
 ## Mean-free-path absorption support
 
-For particle generators, `Propagation(absorption_model="inelastic_mfp")`
-uses a calibrated imaginary potential (Vulović et al. 2013) instead of `alpha`. Set `alpha=0`
-when constructing `Propagation` directly. Without `inelastic_mfp_specimen`,
-the solvent-present case uses uniform absorption; specifying a specimen MFP
-builds a material-dependent field before solvent blending. With no solvent
-and no specimen MFP, no absorption is assigned.
+`Propagation(absorption_model="inelastic_mfp")` replaces `alpha` with an
+imaginary potential derived from the inelastic mean free path of each
+material (Vulović et al. 2013). `alpha` must be 0 under this model, and
+`Propagation` raises an error otherwise. Without `inelastic_mfp_specimen`, a
+solvated specimen absorbs uniformly (`uniform_absorption`, a constant
+imaginary potential over the box); with it, a material-dependent absorption
+field is built before the solvent is blended in. With neither solvent nor a
+specimen mean free path, no absorption is assigned.
 
 The `specter simulate particles`, `simulate micrograph` and
 `simulate tiltseries` configs expose the same settings as flat TOML fields,
@@ -124,30 +159,32 @@ each with a matching `--<field>` flag:
 |---|---|---|
 | `absorption_model` | `"alpha"` | `"alpha"` scales the real potential by the amplitude-contrast ratio; `"inelastic_mfp"` derives the imaginary potential per material from a mean free path and ignores `alpha`, including a `.cs`/`.star` file's |
 | `inelastic_mfp_solvent` | unset | Ice mean free path in Å; unset takes the voltage-dependent value described below |
-| `inelastic_mfp_specimen` | unset | Specimen mean free path in Å; unset gives the specimen the ice value, so it carries no absorption contrast (2460 Å is the derived protein value at 300 kV) |
+| `inelastic_mfp_specimen` | unset | Specimen mean free path in Å; unset gives the specimen the ice value, so it carries no absorption contrast (2460 Å is the value derived for protein at 300 kV, `INELASTIC_MFP_PROTEIN_A`) |
 | `objective_aperture` | unset | Objective aperture semi-angle in mrad (see [Objective aperture](#objective-aperture)); unset applies no aperture |
 | `dose_envelope_target` | `"transfer_function"` | Where the dose envelope acts: `"transfer_function"` filters the whole image, solvent included; `"specimen"` damages the specimen potential before ice is added |
 
-`inelastic_mfp_solvent`, `inelastic_mfp_specimen` and `objective_aperture`
-take effect only under `absorption_model="inelastic_mfp"`.
+`inelastic_mfp_solvent` and `inelastic_mfp_specimen` take effect only under
+`absorption_model="inelastic_mfp"`. Setting `objective_aperture` under
+`absorption_model="alpha"` raises an error (see
+[Objective aperture](#objective-aperture)).
 
 The solvent mean free path defaults to the value for amorphous ice at the
 generator's accelerating voltage, from `potential.ice_inelastic_mfp`. Two
 voltages are measured: 3950 Å at 300 kV (Rice et al. 2018) and 2030 Å at
-120 kV (Grimm et al. 1996). No energy-filtered measurement of ice has been
-found at 200 kV or 100 kV. At those and any other voltage the value is a power
-law in \(\beta^2\) through the two measurements, 3040 Å ± 7% at 200 kV and
+120 kV (Grimm et al. 1996). At any other voltage the value is a power law in
+\(\beta^2\) through the two measurements, with \(\beta\) the electron speed
+as a fraction of \(c\): 3040 Å ± 7% at 200 kV and
 1730 Å ± 20% at 100 kV, and a warning reports it as an estimate. The standard
 cross-section formulas (Langmore & Smith 1992; Vulović et al. 2013) depart
 from the measured energy dependence (Feja & Aebi 1999; Rice et al. 2018) by
 up to a factor of 1.8, but that error lies in the overall slope, which the two
 measurements fix; only the shape of the curve between them is assumed.
-`INELASTIC_MFP_PROTEIN_A` is a 300 kV value; at another voltage the same
-protein-to-ice ratio, 0.62, applies to the ice value there, with the caveat
-that the ratio itself has only been derived at 300 kV.
+`INELASTIC_MFP_PROTEIN_A` is a 300 kV value. At another voltage the same
+protein-to-ice ratio, 0.62, is applied to the ice value there; the ratio has
+been derived at 300 kV only.
 
-All five wave models in `Scattering` consume `uniform_absorption` with the
-same result as an explicit constant imaginary potential. Multislice,
+All five wave models in `Scattering` treat uniform absorption identically to
+an explicit constant imaginary potential. Multislice,
 projection and Rytov give exponential slab attenuation. First Born and
 kinematic retain their respective linear and single-scattering
 approximations; they do not become exact Beer–Lambert propagators for thick
@@ -197,9 +234,6 @@ insufficient for the occupancy estimator. It still supports `alpha`. This
 restriction does not remove the low-level propagators' support for supplied
 complex potentials.
 
-A spectral, exposure-resolved absorption model is available separately through
-the [frozen-plasmon Python API](frozen-plasmon.md).
-
 ### Objective aperture
 
 Electrons scattered elastically beyond the objective aperture are removed from
@@ -219,7 +253,13 @@ cross section integrated beyond the aperture,
     \int_{k_{ap}}^{\infty} \overline{|f(k)|^2}\,2\pi k\,dk ,
 \]
 
-evaluated with Kirkland (2010) factors for water (including its intramolecular
+where \(n\) is the number density of scattering units (water molecules, or
+atoms of the protein composition), \(c_1 = 2\pi a_0 e = 47.88\) V Å²
+converts a scattering factor in Å to the transform of a potential,
+\(\overline{|f(k)|^2}\) is the squared electron scattering factor averaged
+over the unit, and \(k_{ap} = \theta_{ap}/\lambda\) is the spatial frequency
+at the aperture semi-angle \(\theta_{ap}\). The integral is evaluated with
+Kirkland (2010) factors for water (including its intramolecular
 interference) and for the standard protein composition
 (`potential.aperture_mfp_ice`, `potential.aperture_mfp_protein`). At 300 kV and
 12 mrad, \(\Lambda_{ap}\) is 14,200 Å for ice and 10,400 Å for protein. The
@@ -238,17 +278,16 @@ because the `alpha` model's fitted constant already represents this loss.
 
 On a 6BDF particle (Campbell et al. 2015) in 400 Å of ice at 300 kV, a 12 mrad aperture raises the
 effective amplitude contrast measured from a defocus series by 0.0075, from
-0.063 to 0.070 at the provisional protein mean free path. Yonekura et al.
+0.063 to 0.070 at the 2460 Å protein mean free path. Yonekura et al.
 (2006) measured 6.9 ± 1.9% on energy-filtered images under the same aperture
 and voltage.
 
 ### Frozen-plasmon exposure simulation
 
-The [frozen-plasmon Python API](frozen-plasmon.md), following Himes &
-Grigorieff (2021), adds separate spectral
-absorption sources, explicit solvent trajectories, paired slice propagation
-and incoherent exposure integration. It requires explicit source calibration;
-the included Drude spectrum is a development approximation.
+The [frozen-plasmon forward model](frozen-plasmon.md), following Himes &
+Grigorieff (2021), replaces the scalar absorption above with spectral
+inelastic sources, explicit solvent trajectories and an incoherent sum over
+exposure frames. It is available from Python only.
 
 ## References
 

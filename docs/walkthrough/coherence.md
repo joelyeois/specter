@@ -2,7 +2,7 @@
 
 [Contrast transfer function](ctf.md) imaged every particle with a perfectly
 coherent beam, in which every electron has the same energy and arrives from
-the same direction. A real source has neither property. Its electrons are
+the same direction. The electrons of a real source are
 spread in energy, and through the lens's chromatic aberration \(C_c\) each
 energy is focused at a slightly different defocus: this is *temporal*
 coherence. The source also has a finite size, so electrons arrive over a
@@ -20,7 +20,8 @@ One particle in a box of ice at 1 µm underfocus, as on the previous page:
 
 ## The focal spread
 
-An energy spread \(\sigma_E\) about the beam energy \(U\), together with
+An energy spread of standard deviation \(\sigma_E\) about the beam energy
+\(U\), together with
 fluctuations of the high tension and the lens current, spreads the defocus
 (Hanszen & Trepte 1971) by a standard deviation
 
@@ -40,7 +41,8 @@ I(\mathbf{r}) = \sum_i w_i\,\big|\,\psi(\mathbf{r}) \ast h_{\delta_i}(\mathbf{r}
 
 where \(h_{\delta}\) propagates the wave by an extra defocus \(\delta\).
 `cc` takes the chromatic aberration in millimetres and `energy_spread` the
-source's FWHM in eV. Both have defaults (2.7 mm and 0.7 eV), so
+source's full width at half maximum in eV, which is converted as
+\(\sigma_E = \mathrm{FWHM}/2.355\). Both have defaults (2.7 mm and 0.7 eV), so
 `intensity()` with no arguments already includes the focal spread;
 `cc=None` or `cc=0` switches it off:
 

@@ -52,7 +52,7 @@ V0 = template.potential  # (Z, Y, X), volts
 nz, ny, nx = V0.shape
 px = template.voxel_size
 
-rotator = VolumeRotator(nz, ny, nx, origin="relion").to("cuda")
+rotator = VolumeRotator(nz, ny, nx, origin="relion", mode="exact").to("cuda")
 R = roma.unitquat_to_rotmat(poses.quaternions.to("cuda"))
 T = rotations.translations_angstrom_to_torch(poses.shifts.to("cuda"), nx, px)
 V = rotator(V0, rotations.build_affine_matrix(R, T))  # (1, Z, Y, X)
@@ -175,16 +175,20 @@ transcript.start("plate")
 import math
 
 
-def phase_plate(wave, phase, cut_on, dx):
+def phase_plate(wave, phase, profile, dx):
     """
-    A phase plate with a finite hole: scattered beams beyond the cut-on
-    frequency are shifted by `phase` (radians) relative to the unscattered
-    beam; those inside it, nearer the beam, are not.
+    A phase plate as a stage of its own: each scattered beam is shifted by
+    `phase` (radians) times `profile(k)`, the fraction of the shift that
+    spatial frequency receives, relative to the unscattered beam.
     """
     k = torch.fft.fftfreq(wave.shape[-1], d=dx, device=wave.device)
-    k2 = k[:, None] ** 2 + k[None, :] ** 2
-    shift = phase * (1.0 - torch.exp(-k2 / cut_on**2))
-    return torch.fft.ifft2(torch.fft.fft2(wave) * torch.exp(1j * shift))
+    k = torch.sqrt(k[:, None] ** 2 + k[None, :] ** 2)
+    return torch.fft.ifft2(torch.fft.fft2(wave) * torch.exp(1j * phase * profile(k)))
+
+
+def hole(radius):
+    """A drilled hole: no shift inside `radius` (1/Å), the full shift outside."""
+    return lambda k: (k > radius).to(k.dtype)
 
 
 in_focus = {k: v.to("cuda") for k, v in CTF.from_values(defocus=0.0).params.items()}
@@ -193,22 +197,45 @@ for name in ("dfu", "dfv"):
 psi_focus = lens(psi, in_focus)
 
 images = {"no plate": psi_focus.abs() ** 2}
-for cut_on in (1 / 30, 1 / 100):
-    psi_plate = phase_plate(psi_focus, math.pi / 2, cut_on, px / oversample)
-    images[f"hole 1/{1 / cut_on:.0f} Å⁻¹"] = psi_plate.abs() ** 2
+for radius in (1 / 30, 1 / 100):
+    psi_plate = phase_plate(psi_focus, math.pi / 2, hole(radius), px / oversample)
+    images[f"hole 1/{1 / radius:.0f} Å⁻¹"] = psi_plate.abs() ** 2
 
-# The built-in term shifts every scattered beam: a plate with no hole.
-built_in = {
+# The built-in plates, for comparison: the phase goes in with the CTF.
+quarter_wave = {
     k: v.to("cuda")
     for k, v in CTF.from_values(defocus=0.0, phase_shift_rad=math.pi / 2).params.items()
 }
 for name in ("dfu", "dfv"):
-    built_in[name] = built_in[name] - shift
-images["CTF(phase_shift=90)"] = lens(psi, built_in).abs() ** 2
+    quarter_wave[name] = quarter_wave[name] - shift
+images["ideal plate"] = lens(psi, quarter_wave).abs() ** 2
 
-no_hole = phase_plate(psi_focus, math.pi / 2, 1e-5, px / oversample).abs() ** 2
-match = (no_hole - images["CTF(phase_shift=90)"]).abs().max()
-print(f"a vanishing hole against the built-in phase shift: max difference {match:.1e}")
+# The custom stage with the Volta plate's Gaussian cut-on, against the
+# built-in phase_plate="volta": a check of the stage's sign convention.
+cut_on = 1 / 100
+volta_lens = Aberration(
+    nx * oversample,
+    px / oversample,
+    300.0,
+    specimen_absorption=True,
+    phase_plate="volta",
+    phase_plate_cuton=cut_on,
+    progressbars=False,
+).to("cuda")
+built_in = volta_lens(psi, quarter_wave).abs() ** 2
+by_stage = (
+    phase_plate(
+        psi_focus,
+        math.pi / 2,
+        lambda k: 1.0 - torch.exp(-(k**2) / (2 * cut_on**2)),
+        px / oversample,
+    ).abs()
+    ** 2
+)
+match = (by_stage - built_in).abs().max()
+print(
+    f"Gaussian cut-on by hand against phase_plate='volta': max difference {match:.1e}"
+)
 # --8<-- [end:plate]
 
 # Figure: in-focus images with each plate.
@@ -227,18 +254,22 @@ save(fig, "custom_forward_model-plates")
 # each hole leaves, as a fraction of the ideal plate's.
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.4, 2.9))
 kk = np.linspace(0, 0.08, 400)
-ideal_k, ideal_p = radial_power(
-    as_numpy(images["CTF(phase_shift=90)"][0]), px / oversample
-)
-for color, cut_on in zip(PALETTE, (1 / 30, 1 / 100)):
-    label = f"hole 1/{1 / cut_on:.0f} Å⁻¹"
-    ax1.plot(
-        kk, 90 * (1 - np.exp(-(kk**2) / cut_on**2)), color=color, lw=1.2, label=label
-    )
+ideal_k, ideal_p = radial_power(as_numpy(images["ideal plate"][0]), px / oversample)
+for color, radius in zip(PALETTE, (1 / 30, 1 / 100)):
+    label = f"hole 1/{1 / radius:.0f} Å⁻¹"
+    ax1.plot(kk, 90.0 * (kk > radius), color=color, lw=1.2, label=label)
     k, p = radial_power(as_numpy(images[label][0]), px / oversample)
     ax2.plot(k[1:], p[1:] / ideal_p[1:], color=color, lw=1.2, label=label)
     for ax in (ax1, ax2):
-        ax.axvline(cut_on, color=color, lw=0.6, ls=":")
+        ax.axvline(radius, color=color, lw=0.6, ls=":")
+ax1.plot(
+    kk,
+    90 * (1 - np.exp(-(kk**2) / (2 * cut_on**2))),
+    color="0.5",
+    lw=1.0,
+    ls="--",
+    label="Volta, cut-on 1/100 Å⁻¹",
+)
 k, p = radial_power(as_numpy(images["no plate"][0]), px / oversample)
 ax2.plot(k[1:], p[1:] / ideal_p[1:], color="0.5", lw=1.0, label="no plate")
 ax1.set(
@@ -251,7 +282,7 @@ ax2.set(
     ylabel="Power / ideal plate",
     title="In-focus image power",
     xlim=(0, 0.08),
-    ylim=(0, 1.8),
+    ylim=(0, 2.5),
 )
 ax1.legend(frameon=False)
 ax2.legend(frameon=False, fontsize=7)
@@ -260,7 +291,7 @@ save(fig, "custom_forward_model-cut-on")
 
 # Thumbnail: the ideal plate's in-focus image.
 fig, ax = plt.subplots(figsize=(3, 3))
-thumb = as_numpy(pixel["CTF(phase_shift=90)"][crop, crop])
+thumb = as_numpy(pixel["ideal plate"][crop, crop])
 show_image(ax, thumb, vmin=np.percentile(thumb, 1), vmax=np.percentile(thumb, 99.5))
 for spine in ax.spines.values():
     spine.set_visible(False)

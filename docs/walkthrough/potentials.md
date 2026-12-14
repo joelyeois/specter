@@ -42,8 +42,8 @@ Each atom carries a *bonded species* as well as an element: `N(HHHC)` is a
 nitrogen bonded to three hydrogens and a carbon. The default scattering
 factors are fitted per bonded species (Shtyrov et al. 2026), which is why the structure is typed
 from its bond topology as it loads ([Scattering factors](#scattering-factors)
-below). The largest diameter is worth keeping: the next page uses it to space
-neighbouring particles.
+below). The next page uses the largest diameter to space neighbouring
+particles.
 
 ## Rendering a potential
 
@@ -59,10 +59,9 @@ neighbouring particles.
 ```
 
 `specimen.potential` is an ordinary `(Z, Y, X)` tensor, with the beam
-travelling along \(z\). Rendering runs on the device you name and the result
-stays there. The analytic renderer evaluates each atom's potential in closed
-form, which is a loop of small operations per atom and an order of magnitude
-faster on a GPU than on a CPU.
+travelling along \(z\). Rendering runs on the named device and the result
+stays there; the renderer is described under
+[Atomic potentials](../concepts/atomic-potentials.md).
 
 The volume can be inspected with plain tensor operations:
 
@@ -149,7 +148,7 @@ changes how strongly a hydrogen scatters, which an element-only fit cannot
 represent. Shtyrov factors were fitted to biomolecules for this reason, and
 are the default for anything with bond topology. Bulk materials, which lie
 outside the range of those fits, use `kirkland`; SPECTER applies that split
-for you when it adds ice, carbon or gold (see
+when it adds ice, carbon or gold (see
 [Which parameterization applies to what](../concepts/atomic-potentials.md#which-parameterization-applies-to-what)).
 
 Shtyrov typing needs the structure's hydrogens. A structure deposited without

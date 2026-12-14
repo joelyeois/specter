@@ -38,8 +38,9 @@ A prolate spheroid of random orientation with smooth surface relief.
 | `undulation` | Amplitude of the surface relief, Å | [5, 45] | 0 |
 | `layers` | Number of nested bilayers | 1 | 1 |
 
-The semi-axes are \(r e^{2/3}\) and twice \(r e^{-1/3}\), which keeps the
-volume of a sphere of radius \(r\). The relief amplitude is capped at
+The long semi-axis is \(r e^{2/3}\) and the two short semi-axes are
+\(r e^{-1/3}\), with \(e\) the elongation, which keeps the volume of a
+sphere of radius \(r\). The relief amplitude is capped at
 0.15 of the shortest semi-axis and its wavelength is drawn between 350
 and 700 Å. Additional layers are copies of the outer surface 90 Å apart,
 added until the next would leave no lumen.
@@ -106,9 +107,10 @@ its local grid (`target_shape` when omitted) and what a tomogram uses to
 place it. The drawn values are available as `MembraneGenerator.params`
 and the extent as `bounding_radius`.
 
-**Nuisance draws happen at build time.** The relief, a tubule's path, a
-cisterna's outline, bend and holes, and each crista's position and tilt
-are drawn inside `generate()`, from a second stream derived from the same
+**Nuisance draws happen at build time.** The relief and its wavelength,
+a tubule's path and branch points, a cisterna's outline, bend and holes,
+a mitochondrion's bow, and each crista's position, tilt, outline and
+radius are drawn inside `generate()`, from a second stream derived from the same
 seed.
 
 **A build that fails its reach check is redrawn.** If

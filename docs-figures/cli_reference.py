@@ -1,8 +1,9 @@
 """
-Generate the command reference tables in `docs/api/cli.md`.
+Generate the command reference tables in `docs/api/cli/`.
 
-Writes `docs-includes/cli-reference.md`, which `docs/api/cli.md` pulls in with
-a pymdownx.snippets include. Every flag, type, default and description comes
+Writes one fragment per command group, `docs-includes/cli-<group>.md`, which
+the matching `docs/api/cli/<group>.md` page pulls in with a pymdownx.snippets
+include. Every flag, type, default and description comes
 from the same `click` objects `specter --help` renders, so the page cannot
 describe a flag the CLI does not have, or miss one it does.
 

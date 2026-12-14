@@ -12,7 +12,7 @@ is spread laterally the way inelastic scattering is.
 
 Before you start: this tutorial assumes
 [Scattering](../walkthrough/scattering.md) and [Contrast transfer
-function](../walkthrough/ctf.md).
+function](../walkthrough/ctf.md). The script runs in about 20 s on one GPU.
 
 ## Setup
 
@@ -93,6 +93,10 @@ The same particle in 500 Å of ice under no absorption, `alpha = 0.1`, and
 --8<-- "docs-figures/tutorials/inelastic.py:contrast"
 ```
 
+The quoted code prints the three means. The lines after them are measured in
+the script from the same images: the particle's shadow in focus, and the
+contrast power at 1.5 µm underfocus relative to no absorption.
+
 ```{ .text .output }
 --8<-- "docs-includes/tutorials/inelastic-contrast.txt"
 ```
@@ -101,7 +105,7 @@ The same particle in 500 Å of ice under no absorption, `alpha = 0.1`, and
 ///caption
 Each image divided by its own mean and low-pass filtered to 8 Å. In focus
 (top) a phase object is nearly invisible; the particle appears through its
-absorption, 0.95% darker than the surrounding ice under `alpha` and 0.80%
+absorption, 0.94% darker than the surrounding ice under `alpha` and 0.78%
 under `inelastic_mfp` (measured at 10 Å). At 1.5 µm underfocus (bottom) phase contrast
 dominates all three.
 ///
@@ -117,10 +121,10 @@ The two models differ in where their absorption has structure. Under
 `alpha` the imaginary potential has the same atomic detail as the real one,
 so it adds an amplitude-contrast term to the transfer function at every
 frequency and shifts the zeros of its oscillation: between 0.04 and 0.2 Å⁻¹
-the power ratio swings between 0.57 and 1.65. Under `inelastic_mfp` the
+the power ratio swings between 0.70 and 1.58. Under `inelastic_mfp` the
 absorption follows how much of each voxel is protein rather than water,
 coarse-grained over 2 Å, and in projection that contrast sits mostly at the
-scale of the particle. It adds power below 0.04 Å⁻¹, by a factor of 1.83 on
+scale of the particle. It adds power below 0.04 Å⁻¹, by a factor of 1.76 on
 average below 0.02 Å⁻¹ and 1.07 from 0.02 to 0.04 Å⁻¹, and leaves 0.04 to
 0.2 Å⁻¹ within 5%. The
 mean intensity separates them too: `alpha` keeps 74% of the beam, as for
@@ -172,12 +176,15 @@ state with a separate *absorption source*, spread laterally by a
 `PlasmonFilter` built from an energy-loss spectrum, and integrates an
 exposure frame by frame from explicit states, so solvent motion and damage
 can change between frames. The bundled `PlasmonFilter.approximate_drude`
-spectrum is a development approximation, not a measured one; the comparison
-below shows what delocalisation does, not its calibrated size.
+spectrum is an uncalibrated approximation, so the comparison below shows the
+direction of the effect of delocalisation and not its size.
 
 ```python
 --8<-- "docs-figures/tutorials/inelastic.py:frozen"
 ```
+
+The last two lines of the output are measured in the script, over the
+particle's footprint and the ice around it:
 
 ```{ .text .output }
 --8<-- "docs-includes/tutorials/inelastic-frozen.txt"
@@ -193,7 +200,7 @@ delocalised absorption (centre) spreads it. Right: a line through the centre.
 
 Both runs remove the same electrons, 12.03% of the beam, since the filter
 spreads the source without changing its total. Locally, the particle's shadow
-is 0.87% darker than the surrounding ice; delocalised, 0.23%, and the
+is 0.85% darker than the surrounding ice; delocalised, 0.23%, and the
 pixel-to-pixel variation of the removal falls from 0.0027 to 0.0008. The
 model forms the zero-loss image only: it removes inelastically scattered
 electrons, but does not add the energy-loss electrons an unfiltered image

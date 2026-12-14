@@ -60,7 +60,8 @@ Filaments are random walks of rigid monomer copies; `ACTIN_SPEC` holds
 F-actin's rise, twist and flexibility, and `dataclasses.replace` sets how
 many filaments to draw and how long each is. Microtubules are whole
 13-protofilament tubes, each built from many copies of one αβ-tubulin dimer
-and bent along a 3 µm radius:
+along a path that bends by the same thermal random walk
+(`bend_radius` replaces it with a circular arc of a given radius):
 
 ```python
 --8<-- "docs-figures/tutorials/cellular_specimens.py:cytoskeleton"

@@ -1,8 +1,8 @@
 # Specimens
 
-Before any imaging physics runs, SPECTER needs a 3D electrostatic
-potential volume \(V(x,y,z)\) to image: the "specimen." Building that
-volume is where the two simulation pipelines diverge:
+The specimen is the 3D electrostatic potential volume \(V(x,y,z)\) that
+the imaging stages act on. The two simulation pipelines build it
+differently:
 
 - **Single-particle**: SPECTER poses and places one structure (a
   PDB/mmCIF, or a pre-built volume) at random, once per image, most often
@@ -12,7 +12,7 @@ volume is where the two simulation pipelines diverge:
   placing and packing them against each other, then rendering at full
   resolution.
 
-Both draw on the same two shared building blocks:
+Both use the same two components:
 
 - **[Atomic potentials](atomic-potentials.md)**: `PotentialBuilder`
   renders every atom, in either pipeline, from the same
@@ -24,7 +24,7 @@ Each path also adds its own pieces:
 
 - **Single-particle**: [pose & crowding](pose-crowding.md), the
   quaternion/translation pose sampled per particle, and Poisson-disk
-  crowding of many particles into a micrograph.
+  crowding of duplicates of the template inside one particle's box.
 - **Cryo-ET**: [specimen assembly](cryoet-specimen/index.md), covering the
   carbon film, membranes ([shape](membrane-shape/index.md) and
   [bilayer](cryoet-specimen/bilayer.md)),
@@ -33,10 +33,9 @@ Each path also adds its own pieces:
   [region-gated packing](cryoet-specimen/packing.md) that crowds proteins
   into what is left.
 
-Once a specimen volume exists, everything downstream is the same
-physics regardless of which path built it: propagating the electron wave
-through the volume and forming an image. See [Forward
-simulation](forward-simulation.md).
+The stages after the specimen volume are the same for both paths: the
+electron wave is propagated through the volume and an image is formed. See
+[Forward simulation](forward-simulation.md).
 
 !!! example "In code"
     This page is the theory behind [Structures and potentials](../walkthrough/potentials.md), [Specimens: crowding and ice](../walkthrough/specimens.md) and [Cellular specimens for cryo-ET](../tutorials/cellular-specimens.md), which show it step by step with code and figures.
@@ -47,5 +46,3 @@ simulation](forward-simulation.md).
     `specter.imaging` (`Specimen`, `Field`) and `specter.specimen`;
     cryo-ET specimen assembly lives in `specter.specimen` (`tomogram/`,
     `membrane/`, `filament/`, `packing/`, `_carbon.py`, `_grid.py`).
-    This package is under active development; check it for the
-    current state.

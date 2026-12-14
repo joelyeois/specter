@@ -69,7 +69,9 @@ every epoch:
 
 The map starts from an empty box. `kmask` confines it to the sphere of
 frequencies the voxel grid can represent, and `lr` is the learning rate of
-the AdamW optimizer (Loshchilov & Hutter 2019) that updates it.
+the AdamW optimizer (Loshchilov & Hutter 2019) that updates it. No
+`propagation` is passed, so the fit uses `Reconstructor`'s default,
+multislice, the model the stack was simulated with.
 
 ![Central slices and projections of the ground truth and the reconstruction.](../assets/images/walkthrough/reconstruction-maps.png){ width="760" style="display:block;margin:1.2em auto;" }
 ///caption
@@ -146,7 +148,8 @@ discussed above.
 The first epoch took the map to 4.23 Å and the second to 4.05 Å, at the
 4 Å Nyquist limit of 2 Å voxels; the eight that followed improved it by less
 than 0.01 Å, to 4.04 Å.
-The loss tells a different story. Each step's loss is the mean squared
+The loss continues to fall after the resolution has stopped improving. Each
+step's loss is the mean squared
 difference between the recorded and simulated counts per pixel. A map that
 reproduced every image exactly, apart from its shot noise, would leave a
 residual whose variance is the Poisson variance, equal to the mean count per
@@ -210,8 +213,9 @@ against the model at 4.04 Å, the edge of the band.
 ## Real data
 
 For a real dataset, use `specter reconstruct particles` (also available as
-`specter ghostbuster particles`) or the `Ghostbuster` class it calls. Both
-read poses and transfer functions from a CryoSPARC `.cs` file, bring a
+`specter ghostbuster particles`) or the `Ghostbuster` class it calls, which
+drives a `Reconstructor` per half-set. Unlike a bare `Reconstructor`,
+`Ghostbuster` defaults to the `rytov` scattering model. Both read poses and transfer functions from a CryoSPARC `.cs` file, bring a
 normalized particle stack back to counts, split it into gold-standard halves
 by default, compute the half-map FSC after every epoch, and record the run as
 a numbered job. [Reconstruct a volume](../user-guide/reconstruction.md)

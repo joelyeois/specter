@@ -33,27 +33,34 @@ where \(\Delta z\) is the slice thickness (one voxel of a cubic grid
 unless `slice_thickness` is set; see
 [Slice thickness](#slice-thickness-slice_thickness)) and \(\sigma\) is the
 [interaction parameter](index.md#two-numbers-set-the-whole-propagation-problem).
+The form shown is for `alpha = 0`; amplitude contrast multiplies the exponent
+by \(\sqrt{1-\alpha^2} + i\alpha\)
+([Amplitude contrast](index.md#two-conventions-shared-by-every-model)).
 The wave is then Fresnel-propagated one slice forward before the next
 transmission:
 
 \[
 \psi_i = \mathcal{F}^{-1}\!\big[\mathcal{F}[\psi_i^{\,\mathrm{post}}]\cdot F\big],
 \qquad
-F(k) = \exp\!\big(i\pi\lambda\,\Delta z\,k^2\big)
+F(k) = \exp\!\big(-i\pi\lambda\,\Delta z\,k^2\big)
 \]
 
 \(F\) is the paraxial (small-angle) Fresnel propagator for one slice
-thickness. It depends only on \(\lambda\), \(\Delta z\), and spatial
+thickness (`scattering.fresnel_propagator`). Its sign pairs with the
+transmission function \(\exp(+i\sigma V)\) and with the defocus term of the
+[transfer function](../aberrations.md#the-transfer-function): propagating a
+wave a distance \(d\) downstream is equivalent to overfocusing it by \(d\).
+\(F\) depends only on \(\lambda\), \(\Delta z\), and spatial
 frequency \(k\), so `Scattering` computes it once at construction time and
 reuses it for every slice and every particle in a batch. `Scattering`
 starts the recursion at \(\psi_0 = t_0\) (a unit incident wave on the
 first slice) and returns \(\psi_{n_z-1}\) after all \(n_z\) slices.
 
-## Watching the recursion accumulate
+## Accumulation of contrast with depth { #watching-the-recursion-accumulate }
 
-The figure below traces this recursion through a real potential volume: a
-320 Å-thick `RandomIcemaker` vitreous-ice slab (2 Å pixels, 300 kV),
-showing the exit-wave contrast \(\big||\psi|^2 - 1\big|\) (the deviation
+The figure below traces this recursion through a 320 Å-thick
+`RandomIcemaker` vitreous-ice slab (2 Å pixels, 300 kV), showing the
+exit-wave contrast \(\big||\psi|^2 - 1\big|\) (the deviation
 of the intensity from its unit incident-wave baseline, which is what
 varies pixel to pixel here) after 1, 40, 80, 120, and all 160
 slices.
@@ -65,12 +72,11 @@ Exit-wave contrast (the deviation of intensity from its unit baseline) through t
 
 After a single slice the intensity is uniform: a thin phase object barely
 perturbs \(|\psi|^2\), since a pure phase factor \(e^{i\phi}\) has unit
-magnitude regardless of \(\phi\). Texture only appears after propagation
+magnitude regardless of \(\phi\). Texture appears only after propagation
 converts phase variation into amplitude variation (Fresnel diffraction),
 and it grows with depth as more slices contribute scattered phase that
-subsequent propagation steps continue to convert. A specimen thick enough
-that phase-to-amplitude conversion happens *within* it, rather than only
-once at the detector, needs multislice instead of a single-step model.
+later propagation steps convert. A specimen thick enough for this conversion
+to take place within it requires multislice in place of a single-step model.
 
 ## Grid aliasing: `oversample` and `klim`
 
@@ -82,8 +88,9 @@ part above Nyquist wraps around instead of being lost. Because the
 recursion reuses the same grid at every one of the potentially thousands
 of slices in a thick specimen, this aliasing compounds slice over slice.
 
-SPECTER's default remedy is to refine the grid rather than to cut the
-band. With `oversample = 2`, each slice is interpolated onto an xy grid
+The default remedy is to refine the grid. With `oversample = 2`, the
+default of `Propagation` and of every command (a `Scattering` or
+`IterativeScattering` constructed directly defaults to 1), each slice is interpolated onto an xy grid
 twice as fine before the exponential (Fourier zero-padding, which adds no
 content) and the recursion runs there. The image is formed on that grid
 as well: the transfer function is applied to the fine-grid exit wave, the
@@ -97,10 +104,11 @@ against the fine-grid intensity, cropping the wave to the pixel grid first
 left 1.2e-3 of the image power in error at low frequencies and 1.8e-2 near
 Nyquist, the same size as the aliasing itself. The first-Born exit wave,
 linear in the potential and so already band-limited to the volume grid, is
-interpolated onto the image grid for the same reason. The product then has room to exist, and the
-result is converged: measured against a 4x reference on a 6bdf particle (Campbell et al. 2015) at
-1 Å/px, the 2x grid agrees to 3e-7 of the scattered power, the float32
-noise floor, with no bandlimit applied at all. On the volume's own grid
+interpolated onto the image grid for the same reason. On the 2x grid the
+product of transmission function and wave lies inside the Nyquist frequency,
+and the result is converged: measured against a 4x reference on a 6BDF
+particle (Campbell et al. 2015) at 1 Å/px, the 2x grid agrees to 3e-7 of the
+scattered power, the float32 noise floor, with no band limit applied. On the volume's own grid
 (`oversample = 1`) the wrapped content costs 0.2% of the scattered power
 in thin ice and 1.1% in 2000 Å of ice, rising to 1.9% in the shells near
 Nyquist and about 0.3% at low frequencies. The cost is roughly three times
@@ -108,25 +116,27 @@ the multislice time; no additional volume memory is used, since slices are
 interpolated a chunk at a time.
 
 `oversample` is the Fourier-space counterpart of `pad_fft`. Both give
-the FFT headroom by zero-padding, in dual domains: `pad_fft` pads real
-space, a wider frame at the same pixel size, which refines the
-\(k\)-sampling but leaves the Nyquist frequency where it was, and so
-prevents the wave wrapping at the frame edge; `oversample` pads Fourier
-space, finer pixels in the same frame, which raises the Nyquist frequency
-but leaves the \(k\)-sampling alone, and so prevents the product wrapping
-at Nyquist. Neither does the other's job. The errors quoted above were
-measured with `pad_fft` on.
+the FFT headroom by zero-padding, in dual domains. `pad_fft` pads real
+space (a wider frame at the same pixel size), which refines the
+\(k\)-sampling, leaves the Nyquist frequency unchanged, and prevents the
+wave from wrapping at the frame edge. `oversample` pads Fourier space (finer
+pixels in the same frame), which raises the Nyquist frequency, leaves the
+\(k\)-sampling unchanged, and prevents the product from wrapping at Nyquist.
+The two settings are independent. The errors quoted above were measured with
+`pad_fft` on. With `pad_fft` unset, a particle `Specimen` runs unpadded, a
+tilt series runs padded, and a micrograph pads only under an ice profile that
+varies across the field; the shipped `configs/particle.toml` sets
+`pad_fft = true` explicitly.
 
-`klim` is the older remedy, Kirkland's (2010): zero the outer fraction of
-\(k\)-space after every propagation step so that nothing can wrap into the
-retained band. It is kept for comparison, and its cutoff is a fraction of
-the volume's Nyquist on whichever grid the recursion runs on. It is more
-expensive in a way that is easy to miss. The content above the cut is
-genuinely scattered, and in a thick specimen it scatters again into the
-low frequencies: cutting at 0.66 of Nyquist left ten times more error at
-low frequencies than leaving the aliasing in place (2% of the scattered
-power against 0.3%, at 2000 Å of ice), besides discarding the band above
-the cut outright. `klim` is therefore `None` in every shipped config.
+`klim` is the band limit of Kirkland (2010): the outer fraction of
+\(k\)-space is zeroed after every propagation step so that nothing wraps
+into the retained band. Its cutoff is a fraction of the Nyquist frequency of
+the grid the recursion runs on. The band limit removes scattering that is
+physical, and in a thick specimen that scattering would have scattered again
+into the low frequencies: cutting at 0.66 of Nyquist left ten times more
+error at low frequencies than leaving the aliasing in place (2% of the
+scattered power against 0.3%, at 2000 Å of ice), in addition to discarding
+the band above the cut. `klim` is therefore `None` in every shipped config.
 
 ![Radial power spectrum of the exit wave with and without klim=0.66, at the full 320 Å slab thickness.](../../assets/images/multislice-klim-bandlimit.png){ width="600" }
 ///caption
@@ -182,19 +192,19 @@ dominate and the gain is small.
 `ews_curvature_sign="negative"` (the default) walks the Z-slices in
 order: the beam enters at slice 0 and leaves through the last slice, which
 is therefore the face adjacent to the exit plane. `"positive"` reverses
-the order. Because each slice propagates a different net distance to the
-exit plane (DeRosier 2000), the traversal order changes the result; which
-order describes a dataset follows from the instrument's image geometry
-([Ewald-sphere curvature sign](../../user-guide/reconstruction.md#ewald-sphere-curvature-sign)). A projection-only model has no such
-asymmetry: summing a volume's slices is commutative regardless of order.
+the order, which changes the result because each slice propagates a
+different net distance to the exit plane (DeRosier 2000; see
+[Two conventions](index.md#two-conventions-shared-by-every-model)). The
+`projection` model is unaffected, since a sum over slices is independent of
+their order.
 
 ## `IterativeScattering` and tilted volumes
 
-`TiltSeries` needs the exit wave along an arbitrary tilt axis,
-beyond the volume's own Z axis. `IterativeScattering.multislice`
-implements the identical recursion above, but fetches each Z-slice via
+`TiltSeries` requires the exit wave along a beam direction that differs
+from the volume's own Z axis. `IterativeScattering.multislice` implements
+the recursion above, and obtains each Z-slice from
 `VolumeRotator.sample_rotated_slices` under the requested affine pose
-rather than indexing directly into `V`. Two further mechanisms apply:
+instead of indexing into `V`. Two further mechanisms apply:
 
 - **`pad_fft`**, on by default for a tilt series, runs the entire
   recursion on a canvas padded by `fft_pad_margin` (32) pixels on each
@@ -209,16 +219,14 @@ rather than indexing directly into `V`. Two further mechanisms apply:
   edges. The oversampled slice interpolation is periodic too, and rings
   from the same join. A laterally uniform slab at 60° images 16% off flat
   at the frame edge without the margin, 1.0% with 16 px and 0.3% with
-  32 px, for 5–9% more time per tilt. Padding once and cropping once
-  avoids discarding field content that is still propagating at every
-  intermediate step; padding-and-cropping at every step measurably makes
-  results worse, not better.
+  32 px, for 5–9% more time per tilt. The canvas is padded once before the
+  recursion and cropped once after it, so that content propagating through
+  the margin is retained at every intermediate step.
 - **`checkpoint_chunks`** wraps groups of slices in
   `torch.utils.checkpoint`, trading one extra forward pass per chunk
   during backpropagation for activation memory that scales with the
-  chunk size rather than with the full slice count. The tradeoff applies
-  only when multislice sits inside a differentiable pipeline (e.g.
-  `TomogramReconstructor`).
+  chunk size instead of the full slice count. It applies only when the
+  recursion is differentiated.
 
 ## References
 

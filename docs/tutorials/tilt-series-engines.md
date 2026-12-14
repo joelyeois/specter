@@ -1,4 +1,4 @@
-# A tilt series from the engines
+# Composing a tilt series by hand
 
 `Sample.tilt_series` prepares a specimen volume for a set of tilted views, and
 `TiltSeries.scatter` propagates one of them. Between the two calls the object
@@ -11,12 +11,11 @@ the result is identical to the objects'.
 
 The hand-built loop is the route when a tilt needs a stage of its own: a
 transfer function that varies across the series, a detector model, a
-measurement on the exit wave of every tilt. For everything else the objects
-carry the bookkeeping this tutorial makes explicit.
+measurement on the exit wave of every tilt.
 
 Before you start: this tutorial follows
 [Tilt series](../walkthrough/tilt-series.md) and
-[Composing a forward model by hand](custom-forward-model.md).
+[Composing a forward model by hand](custom-forward-model.md). The script runs in about 3 minutes on one GPU.
 
 ## The specimen and the acquisition
 

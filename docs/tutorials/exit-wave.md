@@ -34,7 +34,8 @@ refers; `apply_ctf` subtracts it
 
 - **Change the scattering model.** `specimen.scatter(poses, voltage=300.0,
   scattering_model="projection")` replaces multislice by the projection
-  approximation; `"firstborn"` and `"ctf"` are the other models.
+  approximation; `"rytov"`, `"firstborn"`, `"kinematic"` and `"ctf"` are the
+  other models ([Scattering](../concepts/scattering/index.md)).
 - **Add neighbours and ice first.** `specimen.crowd(min_distance=...)` and
   `specimen.solvate(model="gd", thickness=0)` return specimens whose exit
   waves include them.

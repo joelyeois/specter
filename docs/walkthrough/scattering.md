@@ -66,8 +66,8 @@ derived from it and the image's id, which
 [Particle stacks](particle-stacks.md) relies on. The conventions are set out
 in [Poses](../concepts/conventions.md#poses).
 
-`Specimen.materialize` returns the volumes `scatter` would propagate, one per
-pose, which is the way to look at what the beam will see:
+`Specimen.materialize`, used on the [previous page](specimens.md), returns
+the volumes `scatter` would propagate, one per pose:
 
 ```python
 --8<-- "docs-figures/walkthrough/scattering.py:materialize"
@@ -108,9 +108,9 @@ focus. The next page subtracts it from the defocus, so that the defocus you
 pass is that of the box's midplane; see
 [The defocus reference plane](ctf.md#the-defocus-reference-plane).
 
-Ice changes the exit wave substantially. Solvating the same specimen in
-500 Å of amorphous ice (the subject of the
-[previous page](specimens.md)) and scattering it with the same pose and seed:
+Solvating the same specimen in 500 Å of amorphous ice (the subject of the
+[previous page](specimens.md)) and scattering it with the same pose and seed
+changes the exit wave:
 
 ```python
 --8<-- "docs-figures/walkthrough/scattering.py:ice"
@@ -143,7 +143,7 @@ the dry specimen's.
 | Model | Exit wave | Use |
 |---|---|---|
 | `multislice` (default) | Transmit through each slice, then propagate to the next | Every simulation; the reference |
-| `rytov` | Exponential of a summed, propagated phase | Reconstruction, where it is the default |
+| `rytov` | Exponential of a summed, propagated phase | Reconstruction: the default of `Ghostbuster` and `specter reconstruct` |
 | `firstborn` | The same sum, linearized: \(1 + i\Theta\) | Thin, weakly scattering specimens |
 | `projection` | \(\exp(i\sigma\int V\,dz)\), no propagation | Coarse previews |
 
@@ -175,8 +175,6 @@ specimen absorbs nothing. Right: how well each model's intensity pattern
 correlates with multislice's. Projection's intensity is flat and has no
 pattern to correlate.
 ///
-
-Three behaviours follow from the forms in the table.
 
 - **Rytov** tracks multislice closely: its intensity pattern correlates at
   0.979 or better at every thickness. Its mean intensity is not exactly
@@ -235,7 +233,7 @@ The rotationally averaged power spectrum of the exit-wave intensity in
 
 On the volume's own grid the wrapped content is 2% of the image's contrast
 power, and its power grows with frequency. At `oversample=2` the error falls to
-4.1e-7, the float32 noise floor, with no bandlimit needed. Two is the default
+4.2e-7, the float32 noise floor, with no bandlimit needed. Two is the default
 because it is converged; the cost and the comparison with Kirkland's (2010) `klim`
 bandlimit are in
 [Grid aliasing](../concepts/scattering/multislice.md#grid-aliasing-oversample-and-klim).
@@ -282,7 +280,10 @@ The two spellings give bit-identical waves. Besides `scattering_model` and
 `oversample`, the group holds `alpha` (the amplitude-contrast ratio, applied
 to the potential before propagation), `pad_fft` (a wider real-space frame
 against wrap at the box edge), `ews_curvature_sign`, `absorption_model` and
-`rotate_mode`; see [`specter.settings`](../api/core.md#spectersettings) in
+`rotate_mode`, the method that turns the template to each pose. Left unset,
+`rotate_mode` is `exact` under multislice, a rotation by Fourier
+interpolation that the `plan` output reports; see
+[Applying the pose](../concepts/conventions.md#applying-a-pose-real-space-or-fourier-space) and [`specter.settings`](../api/core.md#spectersettings) in
 the API reference.
 
 ## Next

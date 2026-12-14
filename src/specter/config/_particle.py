@@ -322,7 +322,8 @@ class ParticleStackConfig:
         None,
         help=(
             "Minimum distance between crowded particles in "
-            "Angstrom. Unset disables crowding."
+            "Angstrom. Unset uses the structure's maximum diameter; 0 "
+            "disables crowding."
         ),
         check="non_negative",
     )  # Å

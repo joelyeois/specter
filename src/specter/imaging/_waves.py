@@ -374,7 +374,8 @@ class Image:
         noise : {"poisson"} or None, optional
             Default "poisson".
         coincidence_radius : float or torch.Tensor, optional
-            In physical pixels, per image. Default 0.
+            Exclusion radius in pixels of the simulated image, per image.
+            Default 0.
         anisomag : torch.Tensor, optional
             ``(n, 2, 2)`` anisotropic magnification.
         detector_pixel_size : float, optional

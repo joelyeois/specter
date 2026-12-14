@@ -57,7 +57,13 @@ def lowpass(image: torch.Tensor, resolution: float = 5.0) -> np.ndarray:
 
 transcript.start("setup")
 # --8<-- [start:setup]
+import math
+
+import numpy as np
+import torch
+
 import specter
+from specter.constants import energy_to_wavelength
 from specter.imaging import CTF, Poses, Structure
 
 specimen = Structure.from_pdb("6bdf").render(voxel_size=1.0, box=256, device="cuda")

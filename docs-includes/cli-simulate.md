@@ -176,7 +176,7 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset disables crowding. |
+| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset uses the structure's maximum diameter; 0 disables crowding. |
 | `--crowd_max_distance_z` | `FLOAT` | _none_ | Maximum z-distance between crowded particles in Angstrom. |
 | `--crowd_max_distance_xy` | `FLOAT` | _none_ | Maximum xy-distance between crowded particles in Angstrom. |
 | `--crowd_chunk_size` | `INTEGER` | `1` | Crowding duplicate volumes rotated per batch. Lowering it to 1 costs no wall time: wall time is flat in this while peak memory grows linearly with it, so raising it above the default buys nothing. |
@@ -414,7 +414,7 @@ specter simulate tiltseries [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--volume_path` | `TEXT` | `` | Path to a pre-built (Z, Y, X) scattering-potential volume (.mrc/.mrcs/.pt), already in scattering-potential units -- e.g. `specter build tomogram`'s own output. Required. |
+| `--volume_path` | `TEXT` | `` | Path to a pre-built (Z, Y, X) scattering-potential volume (.mrc/.mrcs/.pt), already in scattering-potential units, such as the output of `specter build tomogram`. Required unless --tomogram_config builds the volume in the same command. |
 | `--voxel_size` | `FLOAT` | `5.0` | Voxel size of the loaded volume, in Angstrom -- must match whatever produced it. |
 
 **Microscope**{ #specter-simulate-tiltseries-microscope }

@@ -1,4 +1,4 @@
-# The four organelle kinds
+# Membrane organelles: the four kinds
 
 `basic` · membranes · runs in about 10 s on one GPU
 

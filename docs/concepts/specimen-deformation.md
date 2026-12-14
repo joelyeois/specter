@@ -1,10 +1,5 @@
 # Specimen deformation
 
-![Left: a dome over a 1.2 µm hole in a 200 nm film, its midplane and faces in cross-section. Centre and right: the deflection over a 600 nm field of view for a dome and for a random deflection.](../assets/images/specimen-deformation-shapes.png){ width="900" style="display:block;margin:1.2em auto;" }
-///caption
-Left: a dome over a 1.2 µm hole in a 200 nm film, its midplane and faces in cross-section. Centre and right: the deflection over a 600 nm field of view for a dome and for a random deflection.
-///
-
 Irradiation releases the stress a vitrified film is frozen with, and the
 film relieves it by bending out of its plane. Brilot et al. (2012)
 measured central deflections of 150–250 Å over holey carbon; Naydenova,
@@ -14,10 +9,19 @@ the first few e⁻/Å². A tilt series records the same specimen many times,
 so each tilt images a specimen bent by a different amount, and a
 reconstruction that assumes a rigid specimen misplaces its material.
 
+![Left: a dome over a 1.2 µm hole in a 200 nm film, its midplane and faces in cross-section. Centre and right: the deflection over a 600 nm field of view for a dome and for a random deflection.](../assets/images/specimen-deformation-shapes.png){ width="900" style="display:block;margin:1.2em auto;" }
+///caption
+Left: a dome over a 1.2 µm hole in a 200 nm film, its midplane and faces in cross-section. Centre and right: the deflection over a 600 nm field of view for a dome and for a random deflection.
+///
+
 `TiltSeries` simulates this when given a `Deformation`. The bend is a
 property of the specimen: it is defined once, in the specimen's frame,
 and every tilt views it from its own angle at the stage it had reached
 when that tilt was recorded.
+
+!!! example "In code"
+    [Generate a tilt series](../user-guide/tilt-series.md) lists the
+    command-line fields that set a deformation.
 
 !!! info "Source"
     `specter.settings.Deformation` (the parameters),
@@ -211,7 +215,11 @@ with each position displaced and each orientation turned by the bend.
 From Python, `TiltSeries.displaced(points, i)` and
 `TiltSeries.rotation(points, i)` give the same quantities.
 
-| Support | Model | Typical `deformation_height` |
+The height \(h\) of the bend is `Deformation(height=...)`, and
+`deformation_height` on the command line: the central deflection of a dome,
+or the RMS of a random deflection. Measured and typical values:
+
+| Support | Model | `deformation_height` |
 |---|---|---|
 | Holey carbon, thin ice | `dome` | 150–250 Å (Brilot et al. 2012) |
 | Gold foil, narrow holes | `dome` | below 1 Å (Naydenova et al. 2020) |

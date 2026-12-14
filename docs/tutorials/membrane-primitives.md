@@ -47,7 +47,7 @@ when it cannot.
 
 ## See also
 
-- [The four organelle kinds](membrane-organelles.md): the ready-made
+- [Membrane organelles: the four kinds](membrane-organelles.md): the ready-made
   compositions.
 - [Geometry](../concepts/membrane-shape/geometry.md): the grid,
   regularisation, the reach check and the renderer.

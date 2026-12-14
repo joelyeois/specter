@@ -2,10 +2,10 @@
 
 A biological specimen is almost a pure phase object: the exit wave from
 [Scattering](scattering.md) has nearly uniform amplitude, and its information
-is in the phase. A perfect lens would image it with almost no contrast. The
-objective lens of a real microscope is not perfect. Its aberrations shift the
-phase of each spatial frequency \(k\) of the wave by a different amount, the
-wave aberration \(\chi(k)\), and that shift converts phase into amplitude
+is in the phase. An aberration-free lens in focus would image it with almost
+no contrast. The aberrations of a real objective lens shift the phase of each
+spatial frequency \(k\) of the wave by a different amount, the wave
+aberration \(\chi(k)\), and that shift converts phase into amplitude
 contrast. The lens acts on the wave as a multiplication in Fourier space,
 
 \[
@@ -37,8 +37,8 @@ One particle of 6BDF (Campbell et al. 2015) in a box of ice, scattered once:
 The exit wave is complex and sits on the propagation grid, twice as fine as
 the 256-pixel image (see [Scattering](scattering.md)). `apply_ctf` returns a
 new `ExitWave` and leaves the original untouched, so one scattered wave can be
-imaged at as many lens settings as you like. Propagation is the expensive
-step; the transfer function costs a pair of FFTs.
+imaged at any number of lens settings for the cost of a pair of FFTs each,
+without repeating the propagation.
 
 ## Defocus
 
@@ -97,7 +97,9 @@ real micrograph (Rohou & Grigorieff 2015; Zhang 2016).
 An objective lens that focuses more strongly along one axis than the other
 has a different defocus along each. `astigmatism` is the difference
 \(\Delta f_u - \Delta f_v\) in ångströms, and `astigmatism_angle` the angle
-of the \(u\) axis in degrees. The spectra below are averaged over eight
+of the \(u\) axis in degrees. `defocus` is the major-axis value
+\(\Delta f_u\), so \(\Delta f_v\) is `defocus - astigmatism` and the mean
+defocus falls by half the astigmatism. The spectra below are averaged over eight
 particles, as a CTF estimation program averages over the tiles of a
 micrograph:
 
@@ -109,17 +111,18 @@ micrograph:
 --8<-- "docs-includes/walkthrough/ctf-astigmatism.txt"
 ```
 
-![Power spectra at 1 µm mean defocus with no astigmatism, 4000 Å at 0°, and 4000 Å at 45°.](../assets/images/walkthrough/ctf-astigmatism.png){ width="800" style="display:block;margin:1.2em auto;" }
+![Power spectra at 1 µm major-axis defocus with no astigmatism, 4000 Å at 0°, and 4000 Å at 45°.](../assets/images/walkthrough/ctf-astigmatism.png){ width="800" style="display:block;margin:1.2em auto;" }
 ///caption
 The central region (below 0.15 Å⁻¹) of the power spectrum averaged over
 eight particles, without astigmatism and with 4000 Å of astigmatism at 0° and
 45°. The rings become ellipses whose axes turn with `astigmatism_angle`.
 ///
 
-`CTF` stores its terms as the `ctf_params` dict printed above, in
+`CTF` stores its terms as the `params` dict printed above, in
 CryoSPARC's units: `dfu`, `dfv` and `cs` in ångströms, `dfang` in degrees,
-and `phaseshift` in radians. A `CTF` read from a CryoSPARC or RELION file
-arrives in the same form; see [Particle stacks](particle-stacks.md).
+and `phaseshift` in radians. A `CTF` built from a CryoSPARC or RELION refinement
+holds the same dict; see
+[Simulating a real dataset](../tutorials/real-dataset.md).
 
 ## Phase plate
 
@@ -191,6 +194,31 @@ instead, were covered in
 envelopes on the transfer function, for partial coherence and radiation
 damage, are listed under [Envelopes](../concepts/aberrations.md#envelopes).
 
+## Per-image values
+
+A stack of images usually has one defocus per image. `CTF.sample` draws each
+term from a `[low, high]` range, uniformly and independently per image, and
+`apply_ctf` pairs the \(i\)-th entry with the \(i\)-th wave:
+
+```python
+--8<-- "docs-figures/walkthrough/ctf.py:sample"
+```
+
+```{ .text .output }
+--8<-- "docs-includes/walkthrough/ctf-sample.txt"
+```
+
+![Six particles in random orientations, each imaged at its own sampled defocus.](../assets/images/walkthrough/ctf-sample.png){ width="900" style="display:block;margin:1.2em auto;" }
+///caption
+Six orientations of 6BDF, each at its own defocus drawn from 0.5 to 2.5 µm,
+low-pass filtered to 5 Å for display.
+///
+
+`CTF.sample` accepts a scalar or a range for `defocus`, `astigmatism`,
+`astigmatism_angle` and `phase_shift_rad`; `cs` is one value for the whole
+stack. A `CTF` must have as many entries as the wave has images, and
+`apply_ctf` raises an error otherwise.
+
 ## The defocus reference plane
 
 A thick specimen does not have a single defocus: each layer sits at its own
@@ -208,9 +236,9 @@ further from focus, so every `ExitWave` from a propagating model carries a
 --8<-- "docs-includes/walkthrough/ctf-reference-plane.txt"
 ```
 
-The effect is that the defocus you pass is the defocus of the box's
-midplane, where a particle sits. You can measure this directly. The section
-below places a point scatterer at five depths in an otherwise empty
+The defocus passed to `CTF` is therefore the defocus of the box's
+midplane, where a particle sits. The rest of this section verifies that by
+measurement and can be skipped on a first reading. The code below places a point scatterer at five depths in an otherwise empty
 2000 Å box, images each at a nominal 1 µm, and finds the defocus at which
 the same scatterer, projected with no depth at all, gives the same image:
 
@@ -244,31 +272,6 @@ rings report (Balakrishnan et al. 2023). [The defocus reference plane](../concep
 discusses the convention, including where it fails for a specimen whose
 scattering is not centred in depth. The `projection` and linear `ctf`
 models have no depth, and their `defocus_shift` is zero.
-
-## Per-image values
-
-A stack of images usually has one defocus per image. `CTF.sample` draws each
-term from a `[low, high]` range, uniformly and independently per image, and
-`apply_ctf` pairs the \(i\)-th entry with the \(i\)-th wave:
-
-```python
---8<-- "docs-figures/walkthrough/ctf.py:sample"
-```
-
-```{ .text .output }
---8<-- "docs-includes/walkthrough/ctf-sample.txt"
-```
-
-![Six particles in random orientations, each imaged at its own sampled defocus.](../assets/images/walkthrough/ctf-sample.png){ width="900" style="display:block;margin:1.2em auto;" }
-///caption
-Six orientations of 6BDF, each at its own defocus drawn from 0.5 to 2.5 µm,
-low-pass filtered to 5 Å for display.
-///
-
-`CTF.sample` accepts a scalar or a range for `defocus`, `astigmatism`,
-`astigmatism_angle` and `phase_shift`; `cs` is one value for the whole
-stack. A `CTF` must have as many entries as the wave has images, and
-`apply_ctf` raises an error otherwise.
 
 ## Next
 

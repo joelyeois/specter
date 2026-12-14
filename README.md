@@ -17,9 +17,8 @@
 
 <p align="center">
 A physics-based simulator for cryo-EM and cryo-ET, built to produce images
-that match experimental data as closely as possible — and, through
-Ghostbuster, the same forward model run in reverse to reconstruct a 3D map
-from images.
+that match experimental data as closely as possible. Ghostbuster, its
+reconstruction side, fits a 3D map to images through the same forward model.
 </p>
 
 <p align="center">
@@ -27,7 +26,7 @@ from images.
 </p>
 
 > **Early development notice**  
-> SPECTER is under active development. APIs and behaviour may change without notice between releases — including breaking changes. It is not yet recommended for production workflows. Feedback and bug reports are welcome via [GitHub Issues](https://github.com/joelyeois/specter/issues).
+> SPECTER is under active development. APIs and behaviour may change without notice between releases, including breaking changes. It is not yet recommended for production workflows. Feedback and bug reports are welcome via [GitHub Issues](https://github.com/joelyeois/specter/issues).
 
 ---
 
@@ -50,7 +49,7 @@ from images.
 
 - **Structured ice.** Ice comes from configurations optimised against a measured structure factor and a coarse-grained water potential, not from water molecules placed at random to the right bulk density.
 - **Per-electron detector.** Individual electrons are placed and merged when they land too close together, reproducing the low-frequency suppression that real counting detectors show.
-- **Validated against experiment.** Simulated particles pooled with real EMPIAR-11377 particles and run through a single CryoSPARC 2D classification job sort into the same classes, in roughly the same proportion, across nearly all 50 classes — see the [particle-stack guide](https://joelyeois.github.io/specter/user-guide/particle-stack/#example-matching-empiar-11377).
+- **Validated against experiment.** Simulated particles pooled with real EMPIAR-11377 particles and run through a single CryoSPARC 2D classification job sort into the same classes, in roughly the same proportion, across nearly all 50 classes; see the [particle-stack guide](https://joelyeois.github.io/specter/user-guide/particle-stack/#example-matching-empiar-11377).
 - **One model, both directions.** The forward model that generates images (`specter.imaging`'s `Specimen`, `Sample` and `TiltSeries`) is the same model that drives reconstruction (`Ghostbuster`/`TomogramGhostbuster`), so a change to the physics applies in both directions rather than to a simulator alone.
 - **GPU-accelerated.** Volume rotation, potential calculation, and wave propagation all run on PyTorch, with multi-GPU support for particle stacks, ice cache generation, and the two gold-standard reconstruction halves.
 - **Tracked runs.** Every reconstruction, and any simulation run with `--project` or `--job_id`, is recorded as a numbered job (`specter jobs list/show/diff`), so parameters and provenance are kept between experiments.
@@ -64,14 +63,14 @@ git clone https://github.com/joelyeois/specter.git
 cd specter
 uv sync                      # installs SPECTER itself, plus its dependencies
 source .venv/bin/activate
-uv run --with jupyter jupyter lab
+specter --help
 ```
 
 The default `shtyrov` scattering-factor parameterization types atoms by their
 bonded neighbours, so it needs hydrogens that deposited structures do not
 carry. Install the
 [Monomer Library](https://github.com/MonomerLibrary/monomers) and point
-`$CLIBD_MON` at it to supply them — without it roughly 44% of a protein's
+`$CLIBD_MON` at it to supply them. Without it roughly 44% of a protein's
 atoms fall back to per-element factors:
 
 ```bash
@@ -155,9 +154,10 @@ alpha = 0.1                    # unitless, amplitude contrast ratio
 
 </details>
 
-Full usage documentation — the `specter` CLI reference, the TOML
-config system, the physics pipeline, ice generation, Ghostbuster
-reconstruction, and job management — lives in the docs:
+The docs cover the `specter` CLI reference, the TOML config system, the
+physics pipeline, ice generation, Ghostbuster reconstruction and job
+management. Start with the
+[Quickstart](https://joelyeois.github.io/specter/quickstart/):
 
 **[joelyeois.github.io/specter](https://joelyeois.github.io/specter/)**
 
@@ -180,7 +180,7 @@ Python examples, from short recipes to full workflows.
 | `specter simulate micrograph` | A full field of view: many particles, crowding, and ice. |
 | `specter build tomogram` | Composite a specimen volume from membranes, filaments, microtubules, beads, and packed protein species. |
 | `specter simulate tiltseries` | A cryo-ET tilt series through a tomogram specimen volume, with dose accumulation across tilts. |
-| `specter build ice` | A replacement `IceBank` library at a pixel size the bundled cache doesn't cover. |
+| `specter build ice` | A replacement `IceBank` library, for a larger cell, a wider S(k) range or more configurations than the bundled one. |
 | `specter reconstruct particles` (alias: `specter ghostbuster particles`) | Reconstruct a 3D map from a particle stack. Pose, translation, and defocus refinement are off by default and not yet validated. |
 | `specter match particles` | Derive a `matched.toml` for `specter simulate particles` from a real particle set, with a report of how close the match is. |
 | `specter align symmetry/volumes` | Align a map to the axes of its point-group symmetry, or to another map, by one rotation and one shift. |
@@ -199,10 +199,12 @@ takes its built-in default. See
 
 | | |
 |---|---|
+| [Quickstart](https://joelyeois.github.io/specter/quickstart/) | Install SPECTER and simulate a first particle stack with one command. |
 | [Installation](https://joelyeois.github.io/specter/installation/) | Set up SPECTER with `uv` and confirm the `specter` command is available. |
 | [Basic examples](https://joelyeois.github.io/specter/basic-examples/) | Complete templates for a particle stack, a micrograph, a tilt series and a reconstruction. |
 | [Walkthrough](https://joelyeois.github.io/specter/walkthrough/) | The forward model one stage per page, with code and figures, from an atomic model to a reconstructed map. |
-| [Tutorials](https://joelyeois.github.io/specter/user-guide/particle-stack/) | Command-line workflows: particle stacks, micrographs, tilt series, tomogram specimens, ice caches, configuration and job management. |
+| [Command-line guides](https://joelyeois.github.io/specter/user-guide/particle-stack/) | Command-line workflows: particle stacks, micrographs, tilt series, tomogram specimens, ice caches, configuration and job management. |
+| [Tutorials](https://joelyeois.github.io/specter/tutorials/) | Worked Python examples beyond the walkthrough, from short recipes to full workflows. |
 | [Theory](https://joelyeois.github.io/specter/concepts/) | The derivations, conventions and validation behind each physical model. |
 | [Python API](https://joelyeois.github.io/specter/api/) | Generated from docstrings, one page per subpackage. |
 
@@ -220,7 +222,7 @@ src/specter/        # main package: physics simulator + Ghostbuster reconstructi
   pipelines/         # end-to-end functions behind each CLI subcommand
 docs-figures/        # the runnable scripts behind every docs figure and code example
 configs/             # worked example TOML configs (not shipped in the wheel)
-docs/                # Concepts, user guide, and API reference (published to GitHub Pages)
+docs/                # Get started, user guide, Theory and reference (published to GitHub Pages)
 tests/               # pytest suite
 ```
 
@@ -260,7 +262,7 @@ its pixel size, poses, and CTF to simulate a physically matched "twin" of
 that dataset (`--cs_path`/`--star_path`), rather than sample those
 parameters synthetically. Ghostbuster, its reconstruction side, is a
 research-stage forward-model-based reconstructor, not a production
-alternative to those packages — see [Why SPECTER?](#why-specter) above.
+alternative to those packages; see [Why SPECTER?](#why-specter) above.
 
 **How do I know the simulated images are realistic?**
 Simulated particles pooled with real EMPIAR-11377 particles and passed

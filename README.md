@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://joelyeois.github.io/specter/"><img src="https://github.com/joelyeois/specter/actions/workflows/docs.yml/badge.svg" alt="Docs"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+">
-  <img src="https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey.svg" alt="License">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="License: GPL-3.0-or-later"></a>
 </p>
 
 <p align="center">
@@ -281,10 +281,16 @@ resolvable hydrogens; see the [Monomer Library note](#installation) above.
 
 ## License
 
-This source is made publicly viewable for reference purposes only; see
-[`LICENSE`](LICENSE) for the exact terms. It is expected to move to an
-open-source license (anticipated: BSD-3-Clause) once the associated paper
-is published.
+Copyright (C) 2026 Joel Yeo.
+
+SPECTER is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+A PARTICULAR PURPOSE. See [`LICENSE`](LICENSE) for the full terms.
+
+If you use SPECTER in published work, please cite this repository.
 
 ---
 

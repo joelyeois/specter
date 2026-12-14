@@ -3,6 +3,8 @@ name = "specter"
 version = "0.1.0"
 description = "Scattering & Propagation of Electrons in Cryo-EM: Twin Emulator & Reconstruction"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "biopython>=1.85",

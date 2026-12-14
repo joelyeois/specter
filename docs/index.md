@@ -134,6 +134,11 @@ A simulated cryo-ET specimen
 SPECTER is under active development, and its interfaces can change between
 releases. Open an issue on the [GitHub repository](https://github.com/joelyeois/specter).
 
+## License
+
+SPECTER is free software, released under the
+[GNU General Public License, version 3 or later](https://github.com/joelyeois/specter/blob/main/LICENSE).
+
 ## References
 
 - Fromm, S. A., O'Connor, K. M., Purdy, M., Bhatt, P. R., Loughran, G.,

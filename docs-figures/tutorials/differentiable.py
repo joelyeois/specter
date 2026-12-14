@@ -130,7 +130,7 @@ print(f"falls towards the minimum from both ends of the scan: {downhill}")
 transcript.start("fit")
 # --8<-- [start:fit]
 trajectories = {}
-for start in [1.1, 1.3, 1.4]:  # µm
+for start in [1.4, 1.45, 1.6]:  # µm
     defocus_um = torch.tensor(start, requires_grad=True)
     scale = torch.tensor(1.1, requires_grad=True)
     optimizer = torch.optim.Adam([defocus_um, scale], lr=0.01)

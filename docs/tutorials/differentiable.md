@@ -90,10 +90,13 @@ optimiser faces:
 
 The scan is not monotonic. The transfer function oscillates with defocus, so
 the loss has side minima about 2000 Å either side of the true value, at
-13000 Å and 17000 Å, separated from it by ridges.
+13000 Å and 17000 Å, separated from it by ridges at 13800 Å and 16200 Å. A
+gradient method converges to the true defocus only from a start between
+those ridges.
 
 Adam (Kingma & Ba 2015) then fits both parameters together, from three
-starting defoci up to 4000 Å away. The defocus is optimised in micrometres, so that one learning
+starting defoci inside the central well, two below the true value and one
+above it, and from a potential scale 0.25 too high. The defocus is optimised in micrometres, so that one learning
 rate suits both parameters:
 
 ```python
@@ -108,17 +111,17 @@ rate suits both parameters:
 ///caption
 Left: the loss against defocus at the true scale, with the three starting
 defoci marked. Centre and right: the defocus and the potential scale against
-optimisation step. Only the start inside the central well converges to the
-true values.
+optimisation step. All three starts lie between the ridges and converge to
+the true values.
 ///
 
-The start at 14000 Å lies inside the central well and reaches a defocus
-within 2 Å of the true value and a potential scale within 0.001 of it. The
-start at 13000 Å sits in a side minimum and stays there, and the start at
-11000 Å settles in another at 11400 Å. In both, the optimiser lowers the
-potential scale instead, to 0.51 and 0.35, because fading a particle imaged at
-the wrong defocus reduces the mismatch with the data. A gradient finds the
-nearest minimum and no more, so the scan of the loss is what locates a start
+Each start reaches a defocus within 2 Å of the true value and a potential
+scale within 0.001 of it. A start beyond a ridge settles instead in the
+side minimum on its side: from 16500 Å the fit ends at 17040 Å, and the
+optimiser lowers the potential scale to 0.49, because fading a particle
+imaged at the wrong defocus reduces the mismatch with the data. A gradient
+finds the nearest minimum and no more, so a defocus estimate within about
+1000 Å of the truth, such as a CTF fit provides, is what places the start
 inside the central well.
 
 ## Fitting atomic coordinates

@@ -202,8 +202,8 @@ The specimen is built with `max_tilt_angle` so that the volume holds all the
 material a tilted view passes through (see
 [Building for a tilt series](build-tomogram.md#building-for-a-tilt-series)).
 A volume that is only as wide as the field is extended by mirroring its
-edges, and the mirrored flanks are not bent: at high tilt the outer columns
-of each image then show unbent material beside the bent field.
+edges instead. The bend is drawn over the extended volume, so the mirrored
+flanks bend with the rest, but they repeat the material near the edge.
 
 | Field | Meaning |
 |---|---|
@@ -248,7 +248,8 @@ crown of the dome:
 The bent series at −60°, 0° and +60°, low-pass filtered to 25 Å, with the
 shift of each 800 Å patch against the rigid series drawn at four times its
 length. The −60° tilt was recorded first and saw 0.53 of the bend. At high
-tilt the outer patches lie over the support, where the film is flat.
+tilt the outer patches see the film near and beyond the rim of the hole,
+where the dome falls to zero.
 ///
 
 ### Ground truth

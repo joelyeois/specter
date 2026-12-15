@@ -202,6 +202,11 @@ The following hold for a widened volume:
 `max_tilt_angle` is unset by default, and the volume is then exactly
 `target_shape`.
 
+A specimen that bends under the beam during the series needs the widened
+volume: the bend is applied when the volume is imaged, and mirrored flanks
+do not bend with it. See
+[Bending the specimen](tilt-series.md#bending-the-specimen).
+
 ## Placement order & regions
 
 Every run places components in this order: carbon film → membranes →

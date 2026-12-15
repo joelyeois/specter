@@ -1,0 +1,36 @@
+{
+  "model": "dome",
+  "height": 200.0,
+  "hole_radius": 6000.0,
+  "hole_offset": [
+    0.0,
+    0.0
+  ],
+  "correlation_length": null,
+  "burst_dose": 2.0,
+  "seed": 1,
+  "voxel_size": 5.0,
+  "origin_voxel_zyx": [
+    150,
+    640,
+    1468
+  ],
+  "half_depth": 750.0,
+  "rigid_bodies": 45199,
+  "deflection_map": "tilt_series_deflection.mrc",
+  "tilts": [
+    {
+      "index": 0,
+      "angle": -60.0,
+      "dose": 1.5,
+      "fraction": 0.5276334472589853
+    },
+    {
+      "index": 1,
+      "angle": -50.0,
+      "dose": 4.5,
+      "fraction": 0.8946007754381357
+    },
+    "..."
+  ]
+}

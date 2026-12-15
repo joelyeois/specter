@@ -200,8 +200,10 @@ vesicle and a gold bead move across the field as the specimen tilts.
 ///
 
 The same objects take the specimen further: a finer voxel size for
-subtomogram averaging, an `Exposure` with frames and a detector model, or
-`TomogramReconstructor` to reconstruct the tomogram back.
+subtomogram averaging, an `Exposure` with frames and a detector model, a
+specimen that bends under the beam
+([Bending the specimen](../user-guide/tilt-series.md#bending-the-specimen)),
+or `TomogramReconstructor` to reconstruct the tomogram back.
 
 ## From the command line
 

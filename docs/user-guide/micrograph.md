@@ -129,9 +129,42 @@ of three shapes:
   patch of the hole, so `ice_hole_offset` decides whether a field is flat,
   wedged or strongly curved.
 
-![Ice thickness profiles for the three ice_profile modes over the same field of view: a uniform 500 Å slab (flat), a 250-900 Å ramp (wedge), and the radial thickness of a 1.2 µm foil hole sampled 4500 Å off-centre (meniscus).](../assets/images/micrograph-ice-profiles.png){ width="700" style="display:block;margin:1.2em auto;" }
+Each geometry is a few flags on the command. The four runs in the figure
+below share the rest of the command line, a 2048 Å field at 2 Å per pixel:
+
+```bash
+specter simulate micrograph --pdb_source 6bdf \
+    --micrograph_size 1024 --pixel_size 2 --defocus 15000 --dose 40 --seed 0 \
+    <profile flags>
+```
+
+| Geometry | Profile flags |
+|---|---|
+| flat | `--ice_thickness 500` |
+| wedge | `--ice_profile wedge --ice_thickness_range 250,900 --pad_fft true` |
+| meniscus | `--ice_profile meniscus --ice_thickness 500 --ice_rim_thickness 1500 --ice_hole_offset 4500,0 --pad_fft true` |
+| tilted | `--ice_thickness 500 --ice_tilt 0.1 --pad_fft true` |
+
+![The four ice geometries: the thickness over the field, a cross-section of the film through the centre row, and the micrograph each command wrote.](../assets/images/cli-guides/micrograph_profiles.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
-Ice thickness profiles for the three `ice_profile` modes over the same field of view: a uniform 500 Å slab (`flat`), a 250-900 Å ramp (`wedge`), and the radial thickness of a 1.2 µm foil hole sampled 4500 Å off-centre (`meniscus`).
+Top: the ice thickness over the field. Middle: the film's two surfaces in a
+cross-section through the centre row, relative to the middle of the box.
+Bottom: the micrograph each command wrote, low-pass filtered to 15 Å for
+display. A thicker column absorbs more electrons and records fewer counts, so
+the wedge and the meniscus darken towards their thick side; the tilted film
+keeps its thickness, and its image is that of the flat film.
+///
+
+`ice_hole_offset` is the position of the hole's centre relative to the
+field. A 1.2 µm hole is much larger than a micrograph, so the offset decides
+which part of the meniscus the field samples:
+
+![A cross-section of a 1.2 µm foil hole with its meniscus, and the two fields of view at the centre and 4500 Å off-centre.](../assets/images/cli-guides/micrograph_profiles-hole.png){ width="800" style="display:block;margin:1.2em auto;" }
+///caption
+The meniscus of the figure above across its whole hole, 500 Å thick at the
+centre and 1500 Å at the rim, with the support film in grey. A field at the
+centre of the hole sees a nearly flat film; the field 4500 Å off-centre,
+used above, sees a film that thickens by about 500 Å across it.
 ///
 
 `ice_tilt` is independent of the three modes. It slopes the mid-plane of the
@@ -169,11 +202,12 @@ the effect is the defocus delocalization
 at 1000 Å, 79 px at 8000 Å and 148 px at 15000 Å for 1 Å pixels. Padding
 quadruples the propagation memory, so it is off by default for a flat slab.
 
-A `meniscus` usually does not need padding. The artifact scales with the
-thickness difference between opposite edges of the field, not with the
-variation inside it. A hole centred on the field is symmetric and has no
-step, and the 4500 Å offset of the figure above has a step of 128 Å, whose
-effect is not measurable.
+The same applies to a `meniscus`. The artifact scales with the thickness
+difference between opposite edges of the field, not with the variation
+inside it. A field centred on its hole is symmetric and needs no padding.
+The field 4500 Å off-centre in the figure above is 1348 Å thick at one edge
+and 836 Å at the other; run without padding, its left and right edges show
+bright bands, which `--pad_fft true` removes.
 
 ## Preferred orientations
 

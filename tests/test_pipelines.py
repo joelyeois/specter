@@ -792,7 +792,13 @@ def test_run_tilt_series_writes_the_bend_each_tilt_imaged(tmp_path: Path) -> Non
         "xyz_rotation_matrix": np.eye(3).tolist(),
         "path": [dict(zip("xyz", at.tolist(), strict=True))],
     }
-    (picks / "thing-1.0_orientedPoint.ndjson").write_text(json.dumps(row) + "\n")
+    # A second pick with no path, after the first, checks that a file's
+    # locations and path points stay paired when moved together.
+    at2 = origin + np.array([-24.0, 36.0, -12.0])
+    row2 = {"type": "orientedPoint", "location": dict(zip("xyz", at2.tolist()))}
+    (picks / "thing-1.0_orientedPoint.ndjson").write_text(
+        json.dumps(row) + "\n" + json.dumps(row2) + "\n"
+    )
     config = TiltSeriesConfig(
         volume_path=str(volume_path),
         voxel_size=dx,
@@ -835,11 +841,21 @@ def test_run_tilt_series_writes_the_bend_each_tilt_imaged(tmp_path: Path) -> Non
         dose = i * 1.0 + 0.5
         fraction = -math.expm1(-dose / 2.0)
         assert tilt["fraction"] == pytest.approx(fraction)
-        moved = json.loads(
+        lines = (
             (out / "ts_picks" / f"tilt_{i:03d}" / "thing-1.0_orientedPoint.ndjson")
             .read_text()
-            .splitlines()[0]
+            .splitlines()
         )
+        moved, moved2 = json.loads(lines[0]), json.loads(lines[1])
+        x2, y2, z2 = at2 - origin
+        w2, w2_x, w2_y = dome(x2, y2)
+        truth2 = origin + np.array(
+            [x2 - fraction * z2 * w2_x, y2 - fraction * z2 * w2_y, z2 + fraction * w2]
+        )
+        np.testing.assert_allclose(
+            [moved2["location"][k] for k in "xyz"], truth2, atol=1e-6
+        )
+        assert "path" not in moved2
         x, y, z = at - origin
         w, w_x, w_y = dome(x, y)
         truth = origin + np.array(

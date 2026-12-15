@@ -174,6 +174,15 @@ potential of the ice it displaces. The series keeps that contrast as its
 [The solvent under exposure](../concepts/ice.md#the-solvent-under-exposure)
 for the ice.
 
+## Specimen bending
+
+The film also bends under the beam during the first few e⁻/Å² of exposure.
+`TiltSeries(deformation=Deformation(model="dome", height=200.0))`, with
+`Deformation` from `specter.settings`, bends the specimen as each tilt's
+exposure has bent it. [Bending the specimen](../user-guide/tilt-series.md#bending-the-specimen)
+shows the effect on a tilt series and the ground truth it writes, and
+[Specimen deformation](../concepts/specimen-deformation.md) gives the model.
+
 ## From the command line
 
 A cellular specimen, with membranes, filaments, microtubules, gold fiducials

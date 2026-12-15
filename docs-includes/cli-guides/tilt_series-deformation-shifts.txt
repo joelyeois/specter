@@ -1,0 +1,3 @@
+  -60°  bend fraction 0.53  image shift median  51.4 Å  max  89.8 Å
+   +0°  bend fraction 1.00  image shift median   3.8 Å  max  27.8 Å
+  +60°  bend fraction 1.00  image shift median  67.9 Å  max 171.1 Å

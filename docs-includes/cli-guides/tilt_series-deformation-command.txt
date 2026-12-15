@@ -1,0 +1,8 @@
+specter build tomogram --config configs/tomogram.toml \
+    --max_tilt_angle 60 --output_dir tomograms --filename tomogram
+
+specter simulate tiltseries --config configs/tiltseries.toml \
+    --volume_path tomograms/tomogram.mrc \
+    --min_tilt_angle -60 --max_tilt_angle 60 \
+    --deformation_model dome --deformation_height 200 \
+    --deformation_picks_dir tomograms

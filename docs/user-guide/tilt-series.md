@@ -116,17 +116,8 @@ for the two forms in detail.
   tomogram that `--tomogram_config` builds when that config sets no seed of
   its own. An unset seed is drawn and printed.
 - **Specimen deformation**: `deformation_model` (`none` by default, `dome`
-  or `random`) bends the specimen as the beam exposes it, and
-  `deformation_height` (Å) sets the scale of the bend: the central
-  deflection of a dome, or the RMS of a random deflection.
-  `deformation_hole_radius` and `deformation_hole_offset` place a dome's
-  support hole relative to the field of view,
-  `deformation_correlation_length` sets the length scale of a random
-  deflection, and `deformation_burst_dose` (e⁻/Å²) sets how fast either
-  develops. Objects labelled in the `_protein_labels.mrc` that
-  `specter build tomogram` writes beside the volume move as rigid bodies and
-  do not strain with the film; `deformation_labels` names another label
-  volume. See [Specimen deformation](../concepts/specimen-deformation.md).
+  or `random`) bends the specimen as the beam exposes it; see
+  [Bending the specimen](#bending-the-specimen).
 - **Job tracking**: `--project` or `--job_id` records the run as a numbered
   job, and passes the project to a chained tomogram build; see
   [Manage jobs](jobs.md).
@@ -144,15 +135,8 @@ writes the complex exit wave as `{filename}_exitwave_magnitude.mrcs` and
 `ice_model = "none"`). `normalize_tilt_series` normalizes each tilt image to
 zero mean and unit standard deviation before saving.
 
-A deformed series also writes its ground truth: `{filename}_deflection.mrc`,
-the full midplane deflection in Å on the xy grid of the volume, and
-`{filename}_deformation.json`, which holds the parameters, the seed, the
-origin voxel, the number of rigid bodies, and for each tilt the fraction of
-the bend it imaged. With `deformation_picks_dir` naming a directory of
-copick `.ndjson` picks, such as the output directory of
-`specter build tomogram`, each pick file is written again per tilt under
-`{filename}_picks/tilt_NNN/`, with positions displaced and orientations
-turned by the bend.
+A bent series also writes its ground truth; see
+[Bending the specimen](#bending-the-specimen).
 
 ## Chaining with `specter build tomogram`
 
@@ -195,6 +179,105 @@ For several tomograms, `specter build tomogram --n_tomograms N` writes
 `output_dir/0001/`, `0002/` and so on (see
 [Multiple tomograms](build-tomogram.md#multiple-tomograms)), and
 `specter simulate tiltseries --volume_path ...` runs once per subdirectory.
+
+## Bending the specimen
+
+Irradiation releases the stress a vitrified film is frozen with, and the
+film bends out of its plane during the first few e⁻/Å² of exposure (Brilot
+et al. 2012). A tilt series records the specimen many times, so its early
+tilts see the bend part-way through and the later ones see all of it, each
+from its own angle. `deformation_model` simulates this. The bend is defined
+once, in the frame of the specimen, and every tilt images the specimen as
+far as it had bent when that tilt was recorded.
+[Specimen deformation](../concepts/specimen-deformation.md) gives the model.
+
+A bent series is two commands: a specimen built wide enough for the tilt
+range, and the series with a deformation model.
+
+```bash
+--8<-- "docs-includes/cli-guides/tilt_series-deformation-command.txt"
+```
+
+The specimen is built with `max_tilt_angle` so that the volume holds all the
+material a tilted view passes through (see
+[Building for a tilt series](build-tomogram.md#building-for-a-tilt-series)).
+A volume that is only as wide as the field is extended by mirroring its
+edges, and the mirrored flanks are not bent: at high tilt the outer columns
+of each image then show unbent material beside the bent field.
+
+| Field | Meaning |
+|---|---|
+| `deformation_model` | `dome`: a film over a circular support hole, clamped at its rim. `random`: a smooth random deflection with no support geometry, for a cell or a lamella. `none` (default): a rigid specimen. |
+| `deformation_height` | Scale of the bend in Å: the dome's central deflection, or the RMS of the random deflection. Required with a model. Brilot et al. (2012) measured 150–250 Å over holey carbon; Naydenova et al. (2020) measured below 1 Å on gold foil with narrow holes. |
+| `deformation_hole_radius` | `dome`: radius of the support hole in Å (default 6000, a 1.2 µm hole). |
+| `deformation_hole_offset` | `dome`: centre of the hole relative to the centre of the volume, `x,y` in Å. It decides whether the field sees the crown of the dome, its flank or its rim. |
+| `deformation_correlation_length` | `random`: length over which the deflection decorrelates, in Å (default 10000). |
+| `deformation_burst_dose` | Exposure in e⁻/Å² over which the bend develops (default 2). |
+| `deformation_labels` | Label volume whose objects move as rigid bodies instead of straining with the film. Default: the `_protein_labels.mrc` that `specter build tomogram` writes beside the volume. |
+| `deformation_picks_dir` | Directory of copick `.ndjson` picks, written again per tilt as the bend moved them. |
+
+The figures below come from the commands above at 13 tilts, imaged once
+rigid and once bent from the same seed and without shot noise, so that the
+difference between the two runs is the bend alone.
+
+![The deflection of the midplane over the volume, the fraction of the bend each tilt imaged against exposure, and the displacement of the picks per tilt.](../assets/images/cli-guides/tilt_series-deformation.png){ width="900" style="display:block;margin:1.2em auto;" }
+///caption
+Left: the deflection `{filename}_deflection.mrc` over the whole volume, with
+the field of view dashed. The volume is wider than the 1.2 µm hole across
+the tilt axis, and the film over the support stays flat. Centre: the
+fraction of the bend each tilt imaged, against the exposure accumulated at
+the middle of that tilt. Right: how far the picks inside the field moved,
+per tilt, about 140 Å upwards and 15 Å sideways at the median once the bend
+is complete. The bend lifts the specimen; the lateral motion is the slope of
+the film acting on material above and below its midplane.
+///
+
+A vertical displacement is invisible at 0° and appears as a lateral shift
+in a tilted view, of about the displacement times the sine of the tilt
+angle. Measured by correlating patches of the bent tilts against the rigid
+ones, the image moves by a median of 51 Å at −60°, where the series had
+reached half of its bend, 4 Å at 0°, and 68 Å at +60°, up to 171 Å near the
+crown of the dome:
+
+```{ .text .output }
+--8<-- "docs-includes/cli-guides/tilt_series-deformation-shifts.txt"
+```
+
+![The bent tilts at −60°, 0° and +60°, with arrows showing how far each patch moved against the rigid series.](../assets/images/cli-guides/tilt_series-deformation-tilts.png){ width="900" style="display:block;margin:1.2em auto;" }
+///caption
+The bent series at −60°, 0° and +60°, low-pass filtered to 25 Å, with the
+shift of each 800 Å patch against the rigid series drawn at four times its
+length. The −60° tilt was recorded first and saw 0.53 of the bend. At high
+tilt the outer patches lie over the support, where the film is flat.
+///
+
+### Ground truth
+
+A bent series writes, beside its tilts:
+
+- `{filename}_deflection.mrc`: the full midplane deflection in Å, on the xy
+  grid of the volume.
+- `{filename}_deformation.json`: the parameters, the seed, the origin voxel,
+  the number of rigid bodies, the kinematics in words, and for each tilt its
+  angle, the exposure at its middle and the fraction of the bend it imaged.
+- `{filename}_picks/tilt_NNN/`: with `deformation_picks_dir` set, each pick
+  file again per tilt, with positions displaced and orientations turned as
+  that tilt imaged them.
+
+The record of the run above begins:
+
+```{ .json .output }
+--8<-- "docs-includes/cli-guides/tilt_series-deformation-json.txt"
+```
+
+A bend adds to the cost of a series. On one NVIDIA L40, imaging a
+field-sized volume of this specimen at 13 tilts took 4.0 min bent against
+2.6 min rigid.
+
+From Python, the same bend is a `specter.settings.Deformation` passed to
+`TiltSeries(deformation=...)`, with an optional `rigid_bodies` label volume;
+`TiltSeries.displaced` and `TiltSeries.rotation` give where any specimen
+point is, and how it is turned, at each tilt.
 
 ## Advanced options
 
@@ -314,6 +397,11 @@ the engines beneath them.
 
 ## References
 
+- Brilot, A. F., Chen, J. Z., Cheng, A., Pan, J., Harrison, S. C., Potter,
+  C. S., Carragher, B., Henderson, R., & Grigorieff, N. (2012). Beam-induced
+  motion of vitrified specimen on holey carbon film. *Journal of Structural
+  Biology*, 177(3), 630–637.
+  [doi:10.1016/j.jsb.2012.02.003](https://doi.org/10.1016/j.jsb.2012.02.003)
 - Chan, H., Cherukara, M. J., Narayanan, B., Loeffler, T. D., Benmore, C.,
   Gray, S. K., & Sankaranarayanan, S. K. R. S. (2019). Machine learning
   coarse grained models for water. *Nature Communications*, 10(1), 379.
@@ -330,6 +418,9 @@ the engines beneath them.
   visualization of three-dimensional image data using IMOD. *Journal of
   Structural Biology*, 116(1), 71–76.
   [doi:10.1006/jsbi.1996.0013](https://doi.org/10.1006/jsbi.1996.0013)
+- Naydenova, K., Jia, P., & Russo, C. J. (2020). Cryo-EM with sub–1 Å
+  specimen movement. *Science*, 370(6513), 223–226.
+  [doi:10.1126/science.abb7927](https://doi.org/10.1126/science.abb7927)
 - Peck, A., Yu, Y., Paraan, M., Kimanius, D., Ermel, U. H., Hutchings, J.,
   et al. (2026). AreTomoLive: automated reconstruction of comprehensively
   corrected and denoised cryo-electron tomograms in real time and at high

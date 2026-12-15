@@ -499,29 +499,73 @@ def _save_deformation_truth(
             out = root / f"tilt_{i:03d}" / source.name
             out.parent.mkdir(parents=True, exist_ok=True)
             with open(out, "w") as f:
-                for row in rows:
-                    f.write(json.dumps(_deform_pick(series, row, i, origin)) + "\n")
+                for row in _deform_picks(series, rows, i, origin):
+                    f.write(json.dumps(row) + "\n")
     console.print(
         f"  [green]✓[/green] {root}/ ({len(sources)} pick files x {len(series)} tilts)"
     )
 
 
-def _deform_pick(series: TiltSeries, row: dict, i: int, origin: torch.Tensor) -> dict:
-    """One copick row as tilt `i` imaged it."""
+def _deform_picks(
+    series: TiltSeries, rows: list[dict], i: int, origin: torch.Tensor
+) -> list[dict]:
+    """
+    Copick rows as tilt `i` imaged them.
 
-    def point(p: dict) -> torch.Tensor:
-        return torch.tensor([p["x"], p["y"], p["z"]], dtype=torch.float64) - origin
+    Every location and path point of the file is moved in one call to
+    `TiltSeries.displaced`, and every orientation turned in one call to
+    `TiltSeries.rotation`, evaluated at the row's location.
 
-    def moved(p: torch.Tensor) -> dict:
-        x, y, z = (series.displaced(p, i) + origin).tolist()
-        return {"x": x, "y": y, "z": z}
+    Parameters
+    ----------
+    series : TiltSeries
+        The bent series.
+    rows : list of dict
+        Copick pick rows, with ``location`` and optionally ``path`` and
+        ``xyz_rotation_matrix``, in Angstrom from the volume's corner.
+    i : int
+        The tilt.
+    origin : torch.Tensor
+        ``(3,)`` position of the rotation centre in the rows' frame.
 
-    row = dict(row)
-    at = point(row["location"])
-    row["location"] = moved(at)
-    if "path" in row:
-        row["path"] = [moved(point(p)) for p in row["path"]]
-    if "xyz_rotation_matrix" in row:
-        rotation = torch.tensor(row["xyz_rotation_matrix"], dtype=torch.float64)
-        row["xyz_rotation_matrix"] = (series.rotation(at, i) @ rotation).tolist()
-    return row
+    Returns
+    -------
+    list of dict
+        Copies of `rows` with moved locations and paths and turned
+        orientations.
+    """
+    if not rows:
+        return []
+
+    def xyz(p: dict) -> list[float]:
+        return [p["x"], p["y"], p["z"]]
+
+    at = torch.tensor([xyz(r["location"]) for r in rows], dtype=torch.float64)
+    at = at - origin
+    path_points = [xyz(p) for r in rows for p in r.get("path", [])]
+    points = at
+    if path_points:
+        path = torch.tensor(path_points, dtype=torch.float64) - origin
+        points = torch.cat([at, path])
+    moved = (series.displaced(points, i) + origin).tolist()
+    has_rotation = ["xyz_rotation_matrix" in r for r in rows]
+    turns = series.rotation(at, i) if any(has_rotation) else None
+
+    out = []
+    k = len(rows)
+    for n, row in enumerate(rows):
+        row = dict(row)
+        x, y, z = moved[n]
+        row["location"] = {"x": x, "y": y, "z": z}
+        if "path" in row:
+            new_path = []
+            for _ in row["path"]:
+                px, py, pz = moved[k]
+                new_path.append({"x": px, "y": py, "z": pz})
+                k += 1
+            row["path"] = new_path
+        if has_rotation[n]:
+            rotation = torch.tensor(row["xyz_rotation_matrix"], dtype=torch.float64)
+            row["xyz_rotation_matrix"] = (turns[n] @ rotation).tolist()
+        out.append(row)
+    return out

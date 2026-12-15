@@ -20,8 +20,9 @@ and every tilt views it from its own angle at the stage it had reached
 when that tilt was recorded.
 
 !!! example "In code"
-    [Generate a tilt series](../user-guide/tilt-series.md) lists the
-    command-line fields that set a deformation.
+    [Bending the specimen](../user-guide/tilt-series.md#bending-the-specimen)
+    runs a bent tilt series from the command line, with the fields that set
+    the deformation and the ground truth the run writes.
 
 !!! info "Source"
     `specter.settings.Deformation` (the parameters),

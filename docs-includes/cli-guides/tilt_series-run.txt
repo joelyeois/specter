@@ -8,37 +8,37 @@ Carbon film: 2s
 ─────────────────────────────────   Placement ──────────────────────────────────
   Placement: 5s
 ──────────────────────────   Generation & compositing ──────────────────────────
-  Generation & compositing: 11s
+  Generation & compositing: 10s
 ───────────────────────────   Region classification ────────────────────────────
   Region classification: 0s
-──────────────────────────────   Shell labelling ───────────────────────────────
-  Shell labelling: 0s
 Membranes (6/6 instance(s) placed): 16s
 ────────────────────────────────── Filaments ───────────────────────────────────
 Filaments (815 monomer instance(s), 5 microtubule(s)): 0s
 ──────────────────────────── Loading PDB structures ────────────────────────────
-Loaded 26 PDB structure(s): 0s
+Loaded 26 PDB structure(s): 2s
 ─────────────────────────────── Cytosol species ────────────────────────────────
   Target packing (cytosol): 2s
   Target rendering (cytosol): 0s
-  Filler packing (cytosol): 7s
+  Filler packing (cytosol): 6s
   Filler rendering (cytosol): 3s
-Cytosol species: 14s
+Cytosol species: 13s
 ──────────────────────────────── Lumen species ─────────────────────────────────
-  Filler packing (lumen): 2s
+  Filler packing (lumen): 1s
   Filler rendering (lumen): 0s
 Lumen species: 2s
+─────────────────────────── Membrane shell labelling ───────────────────────────
+Membrane shell labelling: 0s
   Membrane instances: 6/6 placed
   Transmembrane: 184 placed
   Filaments: 815 monomer instance(s) placed (1 species)
   Microtubules: 5 tube(s), 4719 dimer instance(s) placed
   Carbon film: generated
   Cytosol: 90 target(s), 19969 filler placed
-  Lumen: 0 target(s), 191 filler placed
+  Lumen: 0 target(s), 201 filler placed
   Occupancy: 37.8% of volume
 ──────────────────────────────────── Saving ────────────────────────────────────
 
-Total time: 55s
+Total time: 50s
 ───────────── Loading specimen volume from tomograms/tomogram.mrc ──────────────
   Volume shape: (300, 1200, 1200)  (Z, Y, X)
 ────────────────────────── Preparing the tilt series ───────────────────────────
@@ -48,4 +48,4 @@ Total time: 55s
   ✓ tiltseries/tilt_series.mrcs
   ✓ tiltseries/tilt_series.star
 
-Total time: 12m 49s
+Total time: 5m 28s

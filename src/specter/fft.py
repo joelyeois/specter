@@ -6,7 +6,7 @@ and the Fourier shell correlation.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Sequence
+from typing import Sequence, cast
 
 import numpy as np
 import torch
@@ -901,6 +901,61 @@ def _radial_rfft3(v: torch.Tensor) -> torch.Tensor:
 _RADIAL_ENVELOPE_MAX_ELEMENTS = 1 << 22
 
 
+class _RadialWeight:
+    """
+    A radial envelope tabulated over a half-spectrum's ``|k|``, read back per block.
+
+    The envelope is a function of ``|k|`` alone, so it is tabulated once on a
+    fine radial grid and read back by linear interpolation rather than
+    evaluated on every voxel of every slab. That matters for the frame sum,
+    which is a loop over frames each gathering a per-frequency weight: on a
+    600 x 1200^2 canvas evaluating it per slab cost 2.4x the whole forward
+    pass. 4096 points over the corner frequency is a spacing of ~2e-4 1/A
+    against an envelope whose scale of variation is ~1e-2. The weight of a
+    voxel depends on its own frequency only, so any block of the spectrum is
+    weighted exactly as it is inside the whole.
+    """
+
+    n_table = 4096
+
+    def __init__(
+        self,
+        shape: Sequence[int],
+        pixel_size: float,
+        envelope: Callable[[torch.Tensor], torch.Tensor],
+        device: torch.device,
+    ) -> None:
+        nz, ny, nx = shape
+        self.kz = torch.fft.fftfreq(nz, d=pixel_size, device=device)
+        ky = torch.fft.fftfreq(ny, d=pixel_size, device=device)
+        kx = torch.fft.rfftfreq(nx, d=pixel_size, device=device)
+        self.kyx = ky[:, None] ** 2 + kx[None, :] ** 2
+        self.k_max = float(
+            torch.sqrt(
+                self.kz.abs().max() ** 2 + ky.abs().max() ** 2 + kx.abs().max() ** 2
+            )
+        )
+        k_table = torch.linspace(0.0, self.k_max, self.n_table, device=device)
+        self.table = envelope(k_table)
+
+    def __call__(self, z0: int, z1: int, y0: int, y1: int) -> torch.Tensor:
+        """The ``(z1 - z0, y1 - y0, X // 2 + 1)`` weight of one block."""
+        n_table = self.n_table
+        # These are private scratch arrays. Reuse their storage as their
+        # previous values die, preserving the existing operation order and
+        # the same 4096-point table and interpolation arithmetic.
+        pos = torch.sqrt(self.kz[z0:z1, None, None] ** 2 + self.kyx[None, y0:y1])
+        pos.div_(self.k_max).mul_(n_table - 1).clamp_(0, n_table - 1)
+        lo = pos.floor()
+        i0 = lo.long()
+        frac = pos.sub_(lo)
+        del lo
+        i1 = (i0 + 1).clamp_(max=n_table - 1)
+        weight = self.table[i0]
+        weight.lerp_(self.table[i1], frac)
+        return weight
+
+
 def _multiply_radial_envelope(
     spectrum: torch.Tensor,
     out: torch.Tensor,
@@ -916,46 +971,18 @@ def _multiply_radial_envelope(
     transfer function the slab's envelope is multiplied by first.
     """
     nz, ny, nx = shape
-    dev = spectrum.device
     slab = max(1, min(nz, _RADIAL_ENVELOPE_MAX_ELEMENTS // (ny * (nx // 2 + 1))))
-    kz = torch.fft.fftfreq(nz, d=pixel_size, device=dev)
-    ky = torch.fft.fftfreq(ny, d=pixel_size, device=dev)
-    kx = torch.fft.rfftfreq(nx, d=pixel_size, device=dev)
-    kyx = ky[:, None] ** 2 + kx[None, :] ** 2
-    # The envelope is a function of |k| alone, so it is tabulated once on a
-    # fine radial grid and read back by linear interpolation rather than
-    # evaluated on every voxel of every slab. That matters for the frame sum,
-    # which is a loop over frames each gathering a per-frequency weight: on a
-    # 600 x 1200^2 canvas evaluating it per slab cost 2.4x the whole forward
-    # pass. 4096 points over the corner frequency is a spacing of ~2e-4 1/A
-    # against an envelope whose scale of variation is ~1e-2.
-    k_max = float(
-        torch.sqrt(kz.abs().max() ** 2 + ky.abs().max() ** 2 + kx.abs().max() ** 2)
-    )
-    n_table = 4096
-    k_table = torch.linspace(0.0, k_max, n_table, device=dev)
-    env_table = envelope(k_table)
+    radial = _RadialWeight(shape, pixel_size, envelope, spectrum.device)
     for z0 in range(0, nz, slab):
         z1 = min(nz, z0 + slab)
-        # These are private scratch arrays. Reuse their storage as their
-        # previous values die, preserving the existing operation order and
-        # the same 4096-point table and interpolation arithmetic.
-        pos = torch.sqrt(kz[z0:z1, None, None] ** 2 + kyx[None])
-        pos.div_(k_max).mul_(n_table - 1).clamp_(0, n_table - 1)
-        lo = pos.floor()
-        i0 = lo.long()
-        frac = pos.sub_(lo)
-        del lo
-        i1 = (i0 + 1).clamp_(max=n_table - 1)
-        weight = env_table[i0]
-        weight.lerp_(env_table[i1], frac)
+        weight = radial(z0, z1, 0, ny)
         if factor is not None:
             weight = factor(z0, z1).mul_(weight)
         if out is spectrum:
             spectrum[z0:z1] *= weight
         else:
             torch.mul(spectrum[z0:z1], weight, out=out[z0:z1])
-        del pos, frac, i0, i1, weight
+        del weight
 
 
 def _radial_irfft3_into(spectrum: torch.Tensor, v: torch.Tensor) -> None:
@@ -994,6 +1021,15 @@ class RadialSpectrum:
     Resident memory is the half-spectrum, about the volume's own size in
     complex64, plus a second half-spectrum of scratch allocated on the first
     :meth:`filter_into`, which the separable inverse transform overwrites.
+
+    The spectrum, the scratch and the destination need not share a device
+    (:meth:`place`). The transform then runs on the compute device a block
+    at a time: the inverse along Z a y-chunk of complete z-lines at a time,
+    read from the spectrum and written to the scratch, then the inverse
+    along (Y, X) a z-slab at a time, read from the scratch and written to
+    the destination. Device memory beyond the tensors placed there stays at
+    the size of one block, and each block is the same batch of independent
+    transforms as when everything is resident.
     """
 
     def __init__(self, v: torch.Tensor, pixel_size: float) -> None:
@@ -1004,22 +1040,54 @@ class RadialSpectrum:
         self.pixel_size = pixel_size
         self.spectrum = _radial_rfft3(v)
         self._work: torch.Tensor | None = None
+        self._work_device: torch.device | None = None
 
     @property
     def device(self) -> torch.device:
-        """Where the spectrum, and every filtered copy, lives."""
+        """Where the spectrum lives."""
         return self.spectrum.device
 
+    @property
+    def work_device(self) -> torch.device:
+        """Where the scratch half-spectrum lives, or will be allocated."""
+        return self.device if self._work_device is None else self._work_device
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes of one half-spectrum: the spectrum, or its scratch."""
+        return self.spectrum.nbytes
+
     def to(self, device: torch.device | str) -> RadialSpectrum:
-        """Move the spectrum to `device`, in place, returning ``self``."""
+        """Move the spectrum, and the scratch with it, to `device`, in place."""
         self.spectrum = self.spectrum.to(device)
         self._work = None
+        self._work_device = None
+        return self
+
+    def place(
+        self, device: torch.device | str, work_device: torch.device | str
+    ) -> RadialSpectrum:
+        """
+        Put the spectrum on `device` and its scratch on `work_device`, in place.
+
+        Scratch already allocated is released when it moves and allocated
+        again on the next :meth:`filter_into`, since its contents are not
+        kept between calls.
+        """
+        device, work_device = torch.device(device), torch.device(work_device)
+        if self.spectrum.device != device:
+            self.spectrum = self.spectrum.to(device)
+        if self._work is not None and self._work.device != work_device:
+            self._work = None
+        self._work_device = work_device
         return self
 
     def filter_into(
         self,
         out: torch.Tensor,
         envelope: Callable[[torch.Tensor], torch.Tensor],
+        add: torch.Tensor | None = None,
+        device: torch.device | str | None = None,
     ) -> torch.Tensor:
         """
         Write the volume filtered by `envelope` into `out`.
@@ -1027,21 +1095,150 @@ class RadialSpectrum:
         Parameters
         ----------
         out : torch.Tensor
-            Real ``(Z, Y, X)`` destination on :attr:`device`.
+            Real ``(Z, Y, X)`` destination, on any device.
         envelope : callable
             As for :func:`apply_radial_envelope_`.
+        add : torch.Tensor, optional
+            A real ``(Z, Y, X)`` volume, on any device, added to the filtered
+            one before it is written. Default None.
+        device : torch.device or str, optional
+            Where the transforms run. Default the device of `out`.
 
         Returns
         -------
         torch.Tensor
             `out`.
         """
-        if tuple(out.shape) != self.shape or out.device != self.device:
-            raise ValueError("out must match the spectrum's volume shape and device")
+        if tuple(out.shape) != self.shape:
+            raise ValueError("out must match the spectrum's volume shape")
+        if add is not None and tuple(add.shape) != self.shape:
+            raise ValueError("add must match the spectrum's volume shape")
+        dev = out.device if device is None else torch.device(device)
         if self._work is None:
-            self._work = torch.empty_like(self.spectrum)
-        _multiply_radial_envelope(
-            self.spectrum, self._work, self.shape, self.pixel_size, envelope
-        )
-        _radial_irfft3_into(self._work, out)
+            self._work = torch.empty(
+                self.spectrum.shape, dtype=self.spectrum.dtype, device=self.work_device
+            )
+        devices = {self.spectrum.device, self._work.device, out.device, dev}
+        if add is not None:
+            devices.add(add.device)
+        if len(devices) == 1:
+            _multiply_radial_envelope(
+                self.spectrum, self._work, self.shape, self.pixel_size, envelope
+            )
+            _radial_irfft3_into(self._work, out)
+            if add is not None:
+                out.add_(add)
+            return out
+        self._streamed_filter_into(out, envelope, add, dev)
         return out
+
+    def _streamed_filter_into(
+        self,
+        out: torch.Tensor,
+        envelope: Callable[[torch.Tensor], torch.Tensor],
+        add: torch.Tensor | None,
+        dev: torch.device,
+    ) -> None:
+        """:meth:`filter_into` across devices, a block at a time on `dev`."""
+        nz, ny, nx = self.shape
+        nkx = nx // 2 + 1
+        work = cast(torch.Tensor, self._work)
+        slab, ychunk = _radial_chunks(nz, ny, nkx)
+        radial = _RadialWeight(self.shape, self.pixel_size, envelope, dev)
+        staged = _Staged(dev)
+        for y0 in range(0, ny, ychunk):
+            y1 = min(ny, y0 + ychunk)
+            # A copy even on `dev`: the block is weighted in place.
+            block = staged.upload(self.spectrum[:, y0:y1], copy=True)
+            # In z-slabs, so that the weight's scratch stays within the
+            # envelope budget where the chunk is a small volume's whole.
+            wslab = max(
+                1, min(nz, _RADIAL_ENVELOPE_MAX_ELEMENTS // max(1, (y1 - y0) * nkx))
+            )
+            for z0 in range(0, nz, wslab):
+                z1 = min(nz, z0 + wslab)
+                block[z0:z1] *= radial(z0, z1, y0, y1)
+            staged.download(torch.fft.ifft(block, dim=0), work[:, y0:y1])
+            del block
+        staged.flush()
+        for z0 in range(0, nz, slab):
+            z1 = min(nz, z0 + slab)
+            plane = torch.fft.irfft2(staged.upload(work[z0:z1]), s=(ny, nx))
+            if add is not None:
+                plane.add_(staged.upload(add[z0:z1]))
+            staged.download(plane, out[z0:z1])
+            del plane
+        staged.flush()
+
+
+class _Staged:
+    """
+    Copies between host blocks and `dev` through reused pinned buffers.
+
+    A pageable host block, and a strided one most of all, crosses at a third
+    of the rate a pinned one does (6 against 18 GiB/s measured on an L40 for
+    a y-chunk of a half-spectrum), so each is copied into a pinned buffer on
+    the host first. Two buffers alternate in each direction, so that filling
+    one on the host overlaps the transfer of the other.
+    """
+
+    def __init__(self, dev: torch.device) -> None:
+        self.dev = dev
+        self.pinned = dev.type == "cuda"
+        self._buffers: dict[tuple[str, int], torch.Tensor] = {}
+        self._events: dict[tuple[str, int], torch.cuda.Event] = {}
+        self._pending: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
+        self._turn = {"up": 0, "down": 0}
+
+    def _slot(
+        self, way: str, like: torch.Tensor
+    ) -> tuple[torch.Tensor, tuple[str, int]]:
+        i = self._turn[way]
+        self._turn[way] = 1 - i
+        key = (way, i)
+        event = self._events.get(key)
+        if event is not None:
+            event.synchronize()
+        if way == "down" and i in self._pending:
+            buffer, dst = self._pending.pop(i)
+            dst.copy_(buffer)
+        buf = self._buffers.get(key)
+        n = like.numel()
+        if buf is None or buf.numel() < n or buf.dtype != like.dtype:
+            buf = torch.empty(n, dtype=like.dtype, pin_memory=True)
+            self._buffers[key] = buf
+        return buf[:n].view(like.shape), key
+
+    def _record(self, key: tuple[str, int]) -> None:
+        event = torch.cuda.Event()
+        event.record()
+        self._events[key] = event
+
+    def upload(self, src: torch.Tensor, copy: bool = False) -> torch.Tensor:
+        """`src` on `dev`; a copy of it if `copy`, else possibly `src` itself."""
+        if src.device == self.dev:
+            return src.clone() if copy else src
+        if not (self.pinned and src.device.type == "cpu"):
+            return src.to(self.dev, copy=True)
+        buffer, key = self._slot("up", src)
+        buffer.copy_(src)
+        moved = buffer.to(self.dev, non_blocking=True)
+        self._record(key)
+        return moved
+
+    def download(self, src: torch.Tensor, dst: torch.Tensor) -> None:
+        """Write `src`, on `dev`, into `dst`, possibly once a later call is made."""
+        if dst.device == src.device or not (self.pinned and dst.device.type == "cpu"):
+            dst.copy_(src)
+            return
+        buffer, key = self._slot("down", src)
+        buffer.copy_(src, non_blocking=True)
+        self._record(key)
+        self._pending[key[1]] = (buffer, dst)
+
+    def flush(self) -> None:
+        """Complete every pending download."""
+        for i in list(self._pending):
+            self._events[("down", i)].synchronize()
+            buffer, dst = self._pending.pop(i)
+            dst.copy_(buffer)

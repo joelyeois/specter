@@ -319,6 +319,18 @@ class _TiltSolvent:
         return self.fit(ice[None])
 
 
+# How `TiltSeries._residents` names its fields to the user.
+_RESIDENT_NAMES = {
+    "volume": "volume",
+    "absorption": "absorption field",
+    "_tilt_dry": "dry specimen",
+    "work": "damage-spectrum scratch",
+    "_solvent": "solvent remainder",
+    "spectrum": "damage spectrum",
+    "series": "per-tilt solvent",
+}
+
+
 # Vacuum slices above and below a volume read through a cubic B-spline: the
 # coefficients decay by 0.27 per voxel past a face, to 3e-5 after eight.
 _SPLINE_MARGIN = 8
@@ -731,7 +743,15 @@ class TiltSeries:
             keep_pad=True,
         )
         self.scattering.interpolation = interpolation
-        self._warned_on_host = False
+        # Placement (see `place`): how many of `_residents` are on the
+        # compute device, and a cap on the device bytes they may take
+        # together, None for what the device has free.
+        self._kept: int | None = None
+        self._kept_device: torch.device | None = None
+        self._reported: int | None = None
+        self._homes: dict[str, torch.device] = {}
+        self._compute: torch.device = self.volume.device
+        self._device_budget: int | None = None
 
     def __len__(self) -> int:
         return len(self.poses)
@@ -746,12 +766,16 @@ class TiltSeries:
             return
         assert self._solvent_series is not None
         with torch.no_grad():
-            solvent = self._solvent_series.render(dose).to(self.volume.device)
+            solvent = self._solvent_series.render(dose)
             if self._tilt_dry is None:
-                self._solvent = solvent
+                self._solvent = solvent.to(self._home("_solvent"))
                 self._rendered = None
             else:
-                torch.add(self._tilt_dry, solvent, out=self.volume)
+                solvent = solvent.to(self.volume.device)
+                if self._tilt_dry.device == self.volume.device:
+                    torch.add(self._tilt_dry, solvent, out=self.volume)
+                else:
+                    self.volume.copy_(self._tilt_dry).add_(solvent)
                 if self._cubic:
                     rotations.cubic_bspline_coefficients_(self.volume)
             del solvent
@@ -765,13 +789,15 @@ class TiltSeries:
         spectrum = cast(RadialSpectrum, self._spectrum)
         envelope = self.exposure.damage_envelope(dose, pre_exposure, self.voltage)
         with torch.no_grad():
-            try:
-                spectrum.filter_into(self.volume[0], envelope)
-            except torch.cuda.OutOfMemoryError:
-                self._to_host()
-                spectrum.filter_into(self.volume[0], envelope)
-            if self._solvent is not None:
-                self.volume.add_(self._solvent)
+            # The transforms run on the compute device. Whichever of the
+            # spectrum, its scratch, the remainder and the volume are on the
+            # host are streamed through it a block at a time.
+            spectrum.filter_into(
+                self.volume[0],
+                envelope,
+                add=None if self._solvent is None else self._solvent[0],
+                device=self._compute,
+            )
             if self._cubic:
                 rotations.cubic_bspline_coefficients_(self.volume)
         self._rendered = key
@@ -780,65 +806,172 @@ class TiltSeries:
     # Placement                                                            #
     # ------------------------------------------------------------------ #
 
-    def _paired(self) -> list[str]:
-        names = ["volume"]
-        for n in ("absorption", "_solvent", "_tilt_dry"):
-            if getattr(self, n) is not None:
-                names.append(n)
-        return names
+    def _residents(self) -> list[tuple[str, int]]:
+        """
+        The series' volume-sized fields and their sizes in bytes, in the order
+        they are kept on the compute device: the first leave it last.
+
+        The propagator reads the volume and the absorption every slice, and
+        streaming either from the host fetches a bounding box of each tilted
+        slice, most of the volume at high tilt. The rest are read once per
+        tilt, by the render, and streamed a block at a time when they are not
+        resident: the spectrum and the remainder cost one volume of transfer
+        each, the scratch two, and the per-tilt solvent a render on the host.
+        """
+        size = self.volume.nbytes
+        ranked = [("volume", size)]
+        if self.absorption is not None:
+            ranked.append(("absorption", size))
+        if self._tilt_dry is not None:
+            ranked.append(("_tilt_dry", size))
+        spectrum = self._spectrum
+        if spectrum is not None:
+            ranked.append(("work", spectrum.nbytes))
+        if self._solvent is not None or (
+            self._solvent_series is not None and self._tilt_dry is None
+        ):
+            ranked.append(("_solvent", size))
+        if spectrum is not None:
+            ranked.append(("spectrum", spectrum.nbytes))
+        series = self._solvent_series
+        if series is not None:
+            # Its spectrum and scratch, the free fraction, and the render's
+            # unpadded ice and padded copy.
+            ranked.append(("series", 2 * series.spectrum.nbytes + 3 * size))
+        return ranked
+
+    def _field_device(self, name: str) -> torch.device | None:
+        if name == "work":
+            return cast(RadialSpectrum, self._spectrum).work_device
+        if name == "spectrum":
+            return cast(RadialSpectrum, self._spectrum).device
+        if name == "series":
+            return cast(_TiltSolvent, self._solvent_series).device
+        t = getattr(self, name)
+        return None if t is None else t.device
+
+    def _move(self, name: str, device: torch.device) -> None:
+        if self._field_device(name) in (None, device):
+            return
+        spectrum = self._spectrum
+        if name == "work":
+            assert spectrum is not None
+            spectrum.place(spectrum.device, device)
+        elif name == "spectrum":
+            assert spectrum is not None
+            spectrum.place(device, spectrum.work_device)
+        elif name == "series":
+            cast(_TiltSolvent, self._solvent_series).to(device)
+        else:
+            setattr(self, name, getattr(self, name).to(device))
+
+    def _home(self, name: str) -> torch.device:
+        """Where `name` is placed: the compute device, or the host."""
+        return self._homes.get(name, self.volume.device)
+
+    def _workspace(self) -> int:
+        """Device bytes to leave free beside the resident fields."""
+        s = self.scattering
+        canvas = s.padded_nxy if s.pad_fft else s.nxy
+        fine = canvas * self.propagation.oversample
+        # Wave, transmission, propagator and FFT buffers on the fine grid,
+        # the sampled slices and their cubic fetches on the canvas, and the
+        # render's blocks, with room for the allocator's fragmentation.
+        return (1 << 30) + 16 * 8 * fine * fine
+
+    def _fit(self, ranked: list[tuple[str, int]], device: torch.device) -> int:
+        """How many of `ranked`, in order, fit on `device` together."""
+        held = sum(n for name, n in ranked if self._field_device(name) == device)
+        free, _ = torch.cuda.mem_get_info(device)
+        cached = torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(
+            device
+        )
+        available = free + cached + held - self._workspace()
+        if self._device_budget is not None:
+            available = min(available, self._device_budget)
+        kept, total = 0, 0
+        for _, n in ranked:
+            total += n
+            if total > available:
+                break
+            kept += 1
+        return kept
 
     def place(self, device: torch.device | str) -> None:
         """
-        Move the volume and every field paired with it onto `device`, or
-        keep them all on the host, streamed per slice, if they do not fit.
+        Put as many of the volume and the fields paired with it on `device` as
+        fit there, in the order of `_residents`, and keep the rest on the
+        host, streamed from it per tilt.
         """
         device = torch.device(device)
-        names = self._paired()
-        spectrum = self._spectrum
-        settled = all(getattr(self, n).device == device for n in names) and (
-            spectrum is None or spectrum.device == device
-        )
-        if not settled:
+        if device.type == "cuda" and device.index is None:
+            device = torch.device("cuda", torch.cuda.current_device())
+        self._compute = device
+        ranked = self._residents()
+        if device.type != "cuda":
+            kept = len(ranked)
+        else:
+            if self._kept is None or self._kept_device != device:
+                self._kept = self._fit(ranked, device)
+                self._kept_device = device
+            kept = self._kept
+        host = torch.device("cpu")
+        homes = {
+            name: device if i < kept else host for i, (name, _) in enumerate(ranked)
+        }
+        # Off the device first, so that what comes on finds the room.
+        for name, _ in reversed(ranked):
+            if homes[name] == host:
+                self._move(name, host)
+        for i, (name, _) in enumerate(ranked):
+            if homes[name] != device:
+                continue
             try:
-                moved = [getattr(self, n).to(device) for n in names]
-                moved_spectrum = (
-                    None if spectrum is None else spectrum.spectrum.to(device)
-                )
+                self._move(name, device)
             except torch.cuda.OutOfMemoryError:
-                self._to_host()
-            else:
-                for n, t in zip(names, moved, strict=True):
-                    setattr(self, n, t)
-                if spectrum is not None and moved_spectrum is not None:
-                    spectrum.spectrum = moved_spectrum
-                    spectrum._work = None
-        series = self._solvent_series
-        if series is not None and series.device != self.volume.device:
-            try:
-                series.to(self.volume.device)
-            except torch.cuda.OutOfMemoryError:
-                series.to("cpu")
+                self._kept = i
+                for later, _ in ranked[i:]:
+                    homes[later] = host
+                    self._move(later, host)
                 torch.cuda.empty_cache()
+                break
+        self._homes = homes
+        if device.type == "cuda" and self._kept is not None:
+            self._report_host(ranked)
         # The propagator runs on the compute device whether or not the volume
         # fitted there: off the device it fetches geometry-bounded blocks
         # per z-chunk, so device memory stays bounded by the query geometry.
         self.scattering.to(device)
 
-    def _to_host(self) -> None:
-        for n in self._paired():
-            setattr(self, n, getattr(self, n).cpu())
-        if self._spectrum is not None:
-            self._spectrum.to("cpu")
-        if self._solvent_series is not None:
-            self._solvent_series.to("cpu")
+    def _evict(self) -> bool:
+        """Take one more field off the device; False if none is left on it."""
+        if not self._kept:
+            return False
+        self._kept -= 1
         torch.cuda.empty_cache()
-        if not self._warned_on_host:
+        return True
+
+    def _report_host(self, ranked: list[tuple[str, int]]) -> None:
+        kept = cast(int, self._kept)
+        if kept == self._reported:
+            return
+        self._reported = kept
+        on_host = [_RESIDENT_NAMES[name] for name, _ in ranked[kept:]]
+        if not on_host:
+            return
+        if kept < 1 + (self.absorption is not None):
             warnings.warn(
-                "the specimen volume and the fields paired with it do not fit "
-                "on the device together; streaming them from the host.",
-                stacklevel=3,
+                f"the tilt series' {', '.join(on_host)} do not fit on the "
+                "device; streaming them from the host. The propagator then "
+                "copies a bounding box of each tilted slice to the device, "
+                "which is many times slower.",
+                stacklevel=4,
             )
-            self._warned_on_host = True
+        else:
+            logger.info(
+                f"Tilt series: {', '.join(on_host)} kept on the host and "
+                "streamed through the device per tilt"
+            )
 
     # ------------------------------------------------------------------ #
     # Deformation                                                          #
@@ -945,7 +1078,22 @@ class TiltSeries:
             With the defocus referenced to the tilted column's midplane.
         """
         device = torch.device(device) if device is not None else self.volume.device
-        self.place(device)
+        while True:
+            self.place(device)
+            try:
+                wave = self._propagate(i, series, device, slice_batchsize)
+                break
+            except torch.cuda.OutOfMemoryError:
+                # Nothing drawn at random has happened yet, and a partial
+                # render is redone, so the tilt is retried as it was.
+                if not self._evict():
+                    raise
+        return wave
+
+    def _propagate(
+        self, i: int, series: int, device: torch.device, slice_batchsize: int
+    ) -> ExitWave:
+        """Render tilt `i`'s volume and propagate it, wherever it is placed."""
         if self._solvent_series is not None:
             self._render_solvent(float(self.doses[i]))
         if self._spectrum is not None:

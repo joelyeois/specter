@@ -145,7 +145,8 @@ def test_paired_field_oom_falls_back_without_changing_wave(monkeypatch):
     monkeypatch.setattr(torch.Tensor, "to", fail_field)
     with pytest.warns(UserWarning, match="streaming them from the host"):
         actual = waves(streamed, device="cuda")
-    assert streamed.volume.device.type == "cpu"
+    # Only the field that did not fit leaves the device.
+    assert streamed.volume.device.type == "cuda"
     assert streamed.absorption.device.type == "cpu"
     torch.testing.assert_close(actual, reference, rtol=1e-4, atol=1e-4)
 

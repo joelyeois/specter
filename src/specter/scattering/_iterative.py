@@ -493,6 +493,9 @@ class IterativeScattering(DeviceModule):
         slice_sample : torch.Tensor
             Real-valued slice, shape (B, roi_size, roi_size).
         """
+        # Geometry follows the field, which may be host-resident while its
+        # pair is on the compute device.
+        theta_matrix = theta_matrix.to(V.device)
         nz_new, rotator, is_identity = self._resolve_tilt_setup(V, theta_matrix)
         device = self.device
         y_start, x_start = self._roi_start(V, roi_size=roi_size)
@@ -731,8 +734,8 @@ class IterativeScattering(DeviceModule):
             raise ValueError(
                 "elastic and absorption fields must be real and same-shaped"
             )
-        if V.device != source.device or V.dtype != source.dtype:
-            raise ValueError("paired fields must share device and dtype")
+        if V.dtype != source.dtype:
+            raise ValueError("paired fields must share a dtype")
         # Match forward(): geometry follows host-resident fields when slices
         # are streamed to a different compute device.
         theta_matrix = theta_matrix.to(V.device)
@@ -1121,6 +1124,9 @@ class IterativeScattering(DeviceModule):
         for 300 keV electrons through typical cryo-ET ice thicknesses at
         5 Å/px).
         """
+        # Geometry follows the field, which may be host-resident while its
+        # pair is on the compute device.
+        theta_matrix = theta_matrix.to(V.device)
         nz_new, rotator, is_identity = self._resolve_tilt_setup(V, theta_matrix)
         device = self.device
         y_start, x_start = self._roi_start(V)

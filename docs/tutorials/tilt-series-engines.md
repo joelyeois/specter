@@ -187,8 +187,12 @@ its own:
   ([Radiation damage and the solvent](dose-damage.md)).
 - **Deformation.** A `Deformation` bends the volume as the series accumulates
   dose ([Specimen deformation](../concepts/specimen-deformation.md)).
-- **Placement.** A volume that does not fit on the device stays on the host,
-  and the engine fetches the block each slice needs.
+- **Placement.** The fields the object holds are placed on the device as far
+  as they fit, the volume and its absorption field first. The render's fields
+  stay on the host otherwise and are streamed through the device per tilt. A
+  volume that does not fit stays on the host, and the engine fetches the block
+  each slice needs
+  ([Specimens larger than the device](../user-guide/performance.md#specimens-larger-than-the-device)).
 
 A loop that needs one of them alongside a stage of its own can take the
 object's exit wave, `series.scatter(i).array`, and continue by hand from the

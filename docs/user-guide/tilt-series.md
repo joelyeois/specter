@@ -31,8 +31,8 @@ specter simulate tiltseries \
 `tiltseries/tilt_series.mrcs` and `tiltseries/tilt_series.star`.
 
 **Requirements.** The shipped specimen is 1500 × 6000 × 6000 Å at 5 Å/voxel
-(300 × 1200 × 1200 voxels). On one GPU the build takes 55 s and the 41 tilts
-12 min 49 s, and the tomogram with its label volumes occupies 4.3 GB on disk.
+(300 × 1200 × 1200 voxels). On one GPU the build takes 50 s and the 41 tilts
+5 min 28 s, and the tomogram with its label volumes occupies 4.3 GB on disk.
 A CUDA GPU is recommended; the default `device = "cuda"` falls back to the
 CPU with a warning, and the run is then slower. The build fetches 26
 structures from the PDB on first use and needs a Monomer Library for complete

@@ -161,11 +161,52 @@ Three settings trade accuracy or memory against time:
 |---|---|
 | `pad_fft = false` | Saves 5–9% per tilt and darkens the edges of the high tilts; a uniform slab at 60° images 16% off flat there. |
 | `interpolation = "linear"` | Takes about 0.6 of the time per tilt of the default `"cubic"`, and keeps 0.52 of the power of exact sampling at a period of 2.5 voxels where cubic keeps 0.90. |
-| `dose_envelope_target = "specimen"` | Holds the specimen's contrast as its 3D spectrum: four resident volumes instead of one, and an inverse transform per tilt (0.03 s on a GPU at 200 × 576 × 576 voxels). |
+| `dose_envelope_target = "specimen"` | Holds the specimen's contrast as its 3D spectrum: four resident volumes instead of one, and an inverse transform per tilt (0.03 s on a GPU at 200 × 576 × 576 voxels). See [Specimens larger than the device](#specimens-larger-than-the-device). |
 
-The shipped tomogram at 5 Å (300 × 1200 × 1200 voxels) builds in 55 s, and its
-41-tilt series takes 12 min 49 s on one GPU; see
+The shipped tomogram at 5 Å (300 × 1200 × 1200 voxels) builds in 50 s, and its
+41-tilt series takes 5 min 28 s on one GPU; see
 [Generate a tilt series](tilt-series.md).
+
+### Specimens larger than the device
+
+A damaged specimen in ice with `absorption_model = "inelastic_mfp"` holds five
+fields the size of the padded volume: the volume, its absorption field, the
+specimen's half-spectrum, the scratch half-spectrum of its inverse transform,
+and the solvent remainder that each tilt's damaged specimen is added to. The
+propagator reads the first two at every slice. The other three are read once
+per tilt, when that tilt's damaged volume is rendered.
+
+The fields are placed on the device in that order of use, as many as fit
+beside a reserve for the propagation. The rest stay in host memory. The
+spectrum leaves the device first, then the solvent remainder, then the scratch.
+A field in host memory is streamed through the device in blocks of about 2²²
+elements, so the inverse transform still runs on the device. Its cost per
+tilt is one transfer of the field, or two for the scratch. An out-of-memory
+error during a tilt moves the next field to the host and repeats the tilt.
+The images do not depend on the placement: each block is the same batch of
+transforms as in the resident computation, and the exit waves are identical
+to the bit.
+
+The following times per tilt are for the settings of a thick cellular
+specimen: multislice with `oversample = 2`, `pad_fft`, cubic interpolation,
+GD ice, `inelastic_mfp` absorption, and the dose envelope on the specimen. The
+field is 1200 px at 3.4 Å per voxel and the tilts span ±60°. The specimen is
+padded to the tilt range, so a deeper input volume is also wider in X.
+
+| Padded volume (Z × Y × X) | Field size | On the device | 0° | −3° | 60° |
+|---|---|---|---|---|---|
+| 416 × 1280 × 3110 | 6.2 GiB | all five | 9.9 s | 5.8 s | 23.9 s |
+| 656 × 1280 × 3526 | 11.0 GiB | volume, absorption, scratch | 15.0 s | 12.1 s | 34.4 s |
+| 916 × 1280 × 3976 | 17.4 GiB | volume, absorption | 23.4 s | 20.0 s | 44.1 s |
+
+The first tilt includes placing the fields on the device, 4–5 s. Without
+streaming, the 656-slice specimen moved every field to the host once they no
+longer fitted together. Its tilts then took 34 s at 0° and 165 s at −3°. The
+propagator copies to the device the bounding box of each tilted slice of a
+host-resident volume. That box spans much of the volume at high tilt, so the
+time grows with the tilt angle. This remains the behaviour when the volume and
+its absorption field do not fit on the device together, and a warning is
+issued.
 
 ## Tomogram specimens
 

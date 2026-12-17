@@ -139,10 +139,17 @@ differ by one count on about 0.01% of the pixels, and two runs on one GPU and
 on four differ by the same.
 
 Eight micrographs of `configs/micrograph.toml` (4096 px, 500 Å of ice) took
-390 s to generate on one GPU and 181 s on four. A micrograph is assembled in
-host memory, so the processes share the host's cores and its memory
-bandwidth, and the speedup is smaller than for a tilt series
-([Several GPUs](#several-gpus)).
+the following times to generate:
+
+| 1 GPU | 2 GPUs | 4 GPUs |
+|---|---|---|
+| 349–390 s | 183 s | 181 s |
+
+Two GPUs halve the time and four take no less than two. A micrograph is
+assembled in host memory, and the processes share the host's cores and its
+memory bandwidth, so beyond two GPUs the host and not the devices sets the
+time. A tilt series, propagated from a volume resident on each device, scales
+further ([Several GPUs](#several-gpus)).
 
 ### Cost of an ice profile
 

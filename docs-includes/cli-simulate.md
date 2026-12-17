@@ -303,7 +303,7 @@ specter simulate micrograph [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0. |
+| `--device` | `TEXT` | `cuda` | Device to use: cpu \| cuda \| cuda:0 \| 0,1,2,3. A comma-separated list of GPUs shares the micrographs among them, one worker process each; each micrograph is the one a single device makes. |
 | `--seed` | `INTEGER` | _none_ | RNG seed for CTF, dose, ice, crowding, pose and noise sampling. Auto-generated and logged if unset. |
 
 **Output & job tracking**{ #specter-simulate-micrograph-output-job-tracking }

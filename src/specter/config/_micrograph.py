@@ -461,7 +461,12 @@ class MicrographConfig:
 
     # --- Compute ---
     device: str = setting(
-        "cuda", help="Device to use: cpu | cuda | cuda:0."
+        "cuda",
+        help=(
+            "Device to use: cpu | cuda | cuda:0 | 0,1,2,3. A comma-separated "
+            "list of GPUs shares the micrographs among them, one worker "
+            "process each; each micrograph is the one a single device makes."
+        ),
     )  # falls back to CPU when none is available
 
     # --- Reproducibility ---

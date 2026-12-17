@@ -58,7 +58,7 @@ n_micrographs = 1
 normalize_micrographs = false
 
 [compute]
-device = "cuda"                  # cpu | cuda | cuda:0 -- "cuda" falls back to the CPU with
+device = "cuda"                  # cpu | cuda | cuda:0 | 0,1,2,3 -- "cuda" falls back to the CPU with
                                  # a warning when none is available; "cuda:0" does not
 # seed = 0                       # RNG seed; auto-generated and logged if unset
 

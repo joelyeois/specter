@@ -126,15 +126,23 @@ canvas, which perturbs the result at the level of float rounding. The setting
 affects specimen construction only; the multislice propagation has its own
 chunking, which is not a config field.
 
-### One device per run
+### Micrographs on several GPUs
 
-`specter simulate micrograph` runs on one device. Each micrograph needs its own
-ice and crowding drawn between forward passes (`Field.draw`), and a single
-micrograph at `micrograph_size` is already the unit of work that fills a GPU,
-so there is no batch to divide among devices. Several micrographs are
-generated faster by running one invocation per device. A tilt series can be
-divided among devices; see
-[Several GPUs](#several-gpus).
+`device = "0,1,2,3"` divides the micrographs of a run among the listed GPUs.
+A single micrograph is not divided: it needs its own ice and crowding drawn
+between forward passes (`Field.draw`), and at `micrograph_size` it is already
+the unit of work that fills a GPU. Each GPU runs in a process of its own and
+takes the next micrograph not yet started. A micrograph is drawn from the
+run's seed and its index, so the result does not depend on which GPU makes it,
+to the run-to-run variation of the simulation itself: two runs on one GPU
+differ by one count on about 0.01% of the pixels, and two runs on one GPU and
+on four differ by the same.
+
+Eight micrographs of `configs/micrograph.toml` (4096 px, 500 Å of ice) took
+390 s to generate on one GPU and 181 s on four. A micrograph is assembled in
+host memory, so the processes share the host's cores and its memory
+bandwidth, and the speedup is smaller than for a tilt series
+([Several GPUs](#several-gpus)).
 
 ### Cost of an ice profile
 

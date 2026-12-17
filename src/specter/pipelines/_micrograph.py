@@ -4,10 +4,10 @@ An importable function behind `specter simulate micrograph`, callable from
 `specter.cli`, from plain Python, or from a notebook, with identical
 behavior.
 
-Single-device only (unlike `run_particle_stack`): each micrograph is its own
-specimen draw (`Field.draw`), and a single micrograph is already the unit of
-GPU-memory-bound work at `micrograph_size` resolution, so there is no
-batching to shard the way particle stacks batch many small boxes together.
+Each micrograph is its own specimen draw (`Field.draw`), seeded by its index,
+and a single micrograph already fills a GPU at `micrograph_size`, so several
+devices share the micrographs among them, one worker process each, rather
+than a batch (`_common._map_on_devices`).
 """
 
 from __future__ import annotations
@@ -15,7 +15,8 @@ from __future__ import annotations
 import logging
 import os
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from typing import Any, cast
 
 import torch
 
@@ -27,7 +28,7 @@ from specter.imaging import CTF, Exposure, Field, Structure
 from specter.imaging._data import sample_uniform
 from specter.imaging._stages import read_dose_weights
 from specter.io import create_micrograph_starfile, read_orientations, write_mrc
-from specter.devices import resolve_available_device
+from specter.devices import parse_device, resolve_available_device
 from specter.settings import (
     Crowding,
     Ice,
@@ -35,10 +36,12 @@ from specter.settings import (
     Propagation,
     bundle_from_config,
 )
-from specter.progress import console, section, track
+from specter.progress import console, section
 
 from ._common import (
     _Microscope,
+    _distinct_gpus,
+    _map_on_devices,
     _absorption_alpha,
     _ice_model,
     _n_frames,
@@ -107,7 +110,9 @@ def run_micrograph(config: MicrographConfig) -> None:
         per micrograph from the ranges given in ``config``.
     """
     validate_config(config)
-    device = resolve_available_device(config.device)
+    devices = list(parse_device(resolve_available_device(config.device)).devices)
+    _distinct_gpus(devices, "run_micrograph", config.device)
+    device = devices[0]
 
     specter.set_verbosity(logging.INFO)
     t_start = time.perf_counter()
@@ -251,59 +256,39 @@ def run_micrograph(config: MicrographConfig) -> None:
         # --- Generating images ---
         # A fresh specimen (ice/crowding) for every micrograph, each drawn from
         # its own seed, then the i-th CTF.
-        section(f"Generating {n} micrograph(s) on {device}")
-        images: list[torch.Tensor] = []
-        exitwaves: list[torch.Tensor] | None = [] if config.save_exitwaves else None
-        clean_exitwaves: list[torch.Tensor] | None = (
-            [] if config.save_clean_exitwaves else None
+        section(f"Generating {n} micrograph(s) on {', '.join(devices)}")
+        imager = _MicrographImager(
+            field,
+            microscope,
+            ctf,
+            exposure,
+            coincidence_radius,
+            propagation,
+            config.voltage,
+            run_seed,
+            config.objective_aperture,
+            config.save_exitwaves,
+            config.save_clean_exitwaves,
         )
-
-        for i in track(range(n), description="Generating micrographs"):
-            one = slice(i, i + 1)
-            with torch.no_grad():
-                beam = dict(
-                    voltage=config.voltage,
-                    ids=torch.tensor([i]),
-                    exposure=exposure[one],
-                    device=device,
-                    **propagation,
-                )
-                if clean_exitwaves is None:
-                    # Built and propagated a slab at a time where it can be,
-                    # so the field's volume never exists whole.
-                    sample = None
-                    waves = field.scatter(
-                        seed=run_seed,
-                        index=i,
-                        objective_aperture=config.objective_aperture,
-                        **beam,
-                    )
-                else:
-                    sample = field.draw(
-                        voltage=config.voltage,
-                        exposure=exposure[one],
-                        seed=run_seed,
-                        index=i,
-                        keep_dry=True,
-                        objective_aperture=config.objective_aperture,
-                        device=device,
-                        **propagation,
-                    )
-                    waves = sample.scatter(**beam)
-                    clean_exitwaves.append(
-                        sample.clean().scatter(**beam).pixels().cpu()
-                    )
-                if exitwaves is not None:
-                    exitwaves.append(waves.pixels().cpu())
-                image = microscope.image(
-                    waves,
-                    ctf[one],
-                    exposure[one],
-                    coincidence_radius=coincidence_radius[one],
-                    seed=run_seed,
-                )
-                del sample, waves
-            images.append(image.array.cpu())
+        if len(devices) > 1 and field.icemaker is not None:
+            # On the host, so that it pickles into each worker as shared
+            # memory; each worker moves its copy to its own device.
+            field.icemaker.to("cpu")
+            torch.cuda.empty_cache()
+        outputs = _map_on_devices(
+            [imager] * len(devices), devices, n, "Generating micrographs"
+        )
+        images = [cast(torch.Tensor, image) for image, _, _ in outputs]
+        exitwaves = (
+            [cast(torch.Tensor, w) for _, w, _ in outputs]
+            if config.save_exitwaves
+            else None
+        )
+        clean_exitwaves = (
+            [cast(torch.Tensor, c) for _, _, c in outputs]
+            if config.save_clean_exitwaves
+            else None
+        )
 
         images_t = torch.concat(images, dim=0)
         exitwaves_t = torch.concat(exitwaves, dim=0) if exitwaves is not None else None
@@ -363,3 +348,76 @@ def run_micrograph(config: MicrographConfig) -> None:
             )
 
     _print_total_time(t_start)
+
+
+@dataclass
+class _MicrographImager:
+    """
+    Micrograph `i`'s image, and its exit waves when kept, on the host.
+
+    A fresh specimen (ice and crowding) drawn from the run's seed and the
+    micrograph's index, imaged under the micrograph's CTF, so the result does
+    not depend on the device. An object rather than a closure, so that it
+    pickles into the workers of a multi-device run.
+    """
+
+    field: Field
+    microscope: _Microscope
+    ctf: CTF
+    exposure: Exposure
+    coincidence_radius: torch.Tensor
+    propagation: dict[str, Any]
+    voltage: float
+    seed: int
+    objective_aperture: float | None
+    save_exitwaves: bool
+    save_clean_exitwaves: bool
+
+    def __call__(
+        self, i: int, device: str
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        field = self.field
+        if field.icemaker is not None:
+            # A no-op once there, as it is from the first micrograph on.
+            field.icemaker.to(device)
+        one = slice(i, i + 1)
+        beam = dict(
+            voltage=self.voltage,
+            ids=torch.tensor([i]),
+            exposure=self.exposure[one],
+            device=device,
+            **self.propagation,
+        )
+        clean = None
+        if not self.save_clean_exitwaves:
+            # Built and propagated a slab at a time where it can be, so the
+            # field's volume never exists whole.
+            waves = field.scatter(
+                seed=self.seed,
+                index=i,
+                objective_aperture=self.objective_aperture,
+                **beam,
+            )
+        else:
+            sample = field.draw(
+                voltage=self.voltage,
+                exposure=self.exposure[one],
+                seed=self.seed,
+                index=i,
+                keep_dry=True,
+                objective_aperture=self.objective_aperture,
+                device=device,
+                **self.propagation,
+            )
+            waves = sample.scatter(**beam)
+            clean = sample.clean().scatter(**beam).pixels().cpu()
+            del sample
+        exitwave = waves.pixels().cpu() if self.save_exitwaves else None
+        image = self.microscope.image(
+            waves,
+            self.ctf[one],
+            self.exposure[one],
+            coincidence_radius=self.coincidence_radius[one],
+            seed=self.seed,
+        )
+        return image.array.cpu(), exitwave, clean

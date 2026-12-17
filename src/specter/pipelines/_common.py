@@ -4,8 +4,12 @@ and exit-wave output."""
 
 from __future__ import annotations
 
+import multiprocessing
 import os
+import queue
 import time
+import traceback
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Iterator
@@ -14,7 +18,7 @@ import torch
 
 import specter
 from specter.arrays import center_crop
-from specter.progress import console, format_elapsed
+from specter.progress import console, format_elapsed, track
 from specter.config import (
     default_output_dir,
     ensure_project_root,
@@ -527,3 +531,139 @@ def _save_exitwave_pair(
     console.print(f"  [green]✓[/green] {mag_path}")
     write_mrc(phase_path, ew.angle(), pixel_size)
     console.print(f"  [green]✓[/green] {phase_path}")
+
+
+# One item's outputs, on the host; None for one not collected.
+_ItemResult = tuple[torch.Tensor | None, ...]
+
+
+def _item_worker(
+    job: Callable[[int, str], _ItemResult],
+    device: str,
+    pending: Any,
+    done: Any,
+    threads: int,
+) -> None:
+    """
+    Run `job` on `device` for each index `pending` hands out, until None.
+
+    Module-level so it survives pickling into a spawned process. Each result,
+    or the traceback of the error that ended the worker, goes to `done`.
+    """
+    torch.set_num_threads(threads)
+    torch.cuda.set_device(torch.device(device))
+    try:
+        with torch.no_grad():
+            while (i := pending.get()) is not None:
+                # As arrays, which pickle by value: a tensor crosses as a
+                # handle to this process's memory, gone once it exits.
+                outputs = tuple(
+                    None if t is None else t.numpy() for t in job(i, device)
+                )
+                done.put((i, outputs, None))
+    except BaseException:  # reported to the parent, then re-raised
+        done.put((-1, None, traceback.format_exc()))
+        raise
+
+
+def _map_on_devices(
+    jobs: Sequence[Callable[[int, str], _ItemResult]],
+    devices: Sequence[str],
+    n: int,
+    description: str,
+) -> list[_ItemResult]:
+    """
+    ``jobs[k](i, devices[k])`` for every index ``i < n``, in index order.
+
+    For a run of independent items, each seeded by its own index (the tilts
+    of a series, the micrographs of a run), so that an item's outputs do not
+    depend on the device or the order the items are taken in. With one
+    device the items run in this process. With several each device gets a
+    spawned process and its own job, and each process takes the next item
+    not yet started until none is left, so that slower items even out.
+    Processes rather than threads: an item is many small kernels launched
+    from Python, and threads sharing one interpreter took a 41-tilt series
+    from 271 s on one L40 only to 149 s on two and 170 s on four.
+
+    Parameters
+    ----------
+    jobs : sequence of callable
+        One per device: ``(i, device) -> outputs``, a tuple of host tensors
+        or None. Picklable when there are several devices, and holding no
+        device tensors then.
+    devices : sequence of str
+        The compute devices; several must be distinct GPUs.
+    n : int
+        Items.
+    description : str
+        Label of the progress bar.
+
+    Returns
+    -------
+    list of tuple
+        Each item's outputs.
+    """
+    results: list[_ItemResult | None] = [None] * n
+    if len(devices) == 1:
+        with torch.no_grad():
+            for i in track(range(n), description=description):
+                results[i] = jobs[0](i, devices[0])
+        return [r for r in results if r is not None]
+
+    ctx = multiprocessing.get_context("spawn")
+    pending = ctx.Queue()
+    done = ctx.Queue()
+    for i in range(n):
+        pending.put(i)
+    for _ in devices:
+        pending.put(None)
+    threads = max(1, (os.cpu_count() or 1) // len(devices))
+    workers = [
+        ctx.Process(
+            target=_item_worker,
+            args=(job, device, pending, done, threads),
+            daemon=True,
+        )
+        for job, device in zip(jobs, devices, strict=True)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        for _ in track(range(n), description=description):
+            # Polled, so that a worker that dies without reporting is noticed.
+            while True:
+                try:
+                    i, outputs, error = done.get(timeout=5.0)
+                    break
+                except queue.Empty:
+                    dead = [
+                        (d, w.exitcode)
+                        for d, w in zip(devices, workers, strict=True)
+                        if w.exitcode not in (None, 0)
+                    ]
+                    if dead:
+                        detail = ", ".join(f"{d} (exit {c})" for d, c in dead)
+                        raise RuntimeError(f"worker(s) failed: {detail}") from None
+            if error is not None:
+                raise RuntimeError(f"a worker failed:\n{error}")
+            results[i] = tuple(
+                None if a is None else torch.from_numpy(a) for a in outputs
+            )
+        for worker in workers:
+            worker.join()
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+    return [r for r in results if r is not None]
+
+
+def _distinct_gpus(devices: Sequence[str], command: str, device: str) -> None:
+    """Refuse a device list that is not distinct GPUs."""
+    if len(devices) > 1 and any(not d.startswith("cuda") for d in devices):
+        raise ValueError(
+            f"{command}: device={device!r} lists several devices; a list may "
+            "name GPUs only (e.g. '0,1,2,3')."
+        )
+    if len(set(devices)) != len(devices):
+        raise ValueError(f"{command}: device={device!r} names a GPU twice.")

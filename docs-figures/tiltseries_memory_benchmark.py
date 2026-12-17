@@ -54,7 +54,7 @@ def main() -> None:
     import torch  # noqa: E402
     from specter.cli._cli import cli  # noqa: E402
     from specter.imaging import ExitWave, Image, TiltSeries  # noqa: E402
-    from specter.pipelines import _tiltseries as pipeline  # noqa: E402
+    from specter.pipelines import _common as pipeline  # noqa: E402
 
     torch.set_num_threads(4)
     torch.cuda.set_device(args.device)
@@ -107,6 +107,8 @@ def main() -> None:
     # Each stage's arguments per tilt, so a paired run repeats the CLI's chain.
     calls = {"apply_ctf": {}, "intensity": {}, "detect": {}}
     shapes = {"images": [], "exitwaves": []}
+    # Generation is bracketed through the progress bar of the loop that
+    # images the tilts, `_common._map_on_devices`.
     track = pipeline.track
     scatter = TiltSeries.scatter
     apply_ctf = ExitWave.apply_ctf

@@ -255,8 +255,9 @@ Each of these adds host memory at micrograph scale; see
 
 ## Compute
 
-The command runs on one device (`cpu`, `cuda` or `cuda:0`). Several
-micrographs are generated faster by running one invocation per device. The
+The command runs on one device (`cpu`, `cuda` or `cuda:0`), or divides its
+micrographs among several GPUs (`0,1,2,3`); see
+[Micrographs on several GPUs](performance.md#micrographs-on-several-gpus). The
 specimen is built and propagated one z-slab at a time, so device memory does
 not grow with the depth of the ice, and `crowd_chunk_size` is best left at
 its default of 1. [Performance and memory](performance.md#micrographs)

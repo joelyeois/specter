@@ -13,12 +13,8 @@ import dataclasses
 import json
 import logging
 import os
-import multiprocessing
-import queue
 import time
-import traceback
 from collections.abc import Callable
-from typing import Any, cast
 from pathlib import Path
 
 import torch
@@ -45,9 +41,11 @@ from specter.settings import (
     TiltGeometry,
     bundle_from_config,
 )
-from specter.progress import console, section, track
+from specter.progress import console, section
 from ._common import (
     _Microscope,
+    _distinct_gpus,
+    _map_on_devices,
     _absorption_alpha,
     _mm_to_angstrom,
     _normalize_images,
@@ -202,15 +200,7 @@ def run_tilt_series(
 
     specter.set_verbosity(logging.INFO)
     devices = parse_device(resolve_available_device(config.device))
-    if devices.is_multi and any(not d.startswith("cuda") for d in devices.devices):
-        raise ValueError(
-            f"run_tilt_series: device={config.device!r} lists several devices; "
-            "a list may name GPUs only (e.g. '0,1,2,3')."
-        )
-    if len(set(devices.devices)) != len(devices.devices):
-        raise ValueError(
-            f"run_tilt_series: device={config.device!r} names a GPU twice."
-        )
+    _distinct_gpus(devices.devices, "run_tilt_series", config.device)
     device_target = devices.primary
 
     t_start = time.perf_counter()
@@ -326,6 +316,7 @@ def run_tilt_series(
         for image, exitwave in _image_tilts(
             series, list(devices.devices), config.n_tilts, image_tilt
         ):
+            assert image is not None
             images_list.append(image)
             if exitwave is not None:
                 exitwaves_list.append(exitwave)
@@ -612,42 +603,18 @@ class _TiltImager:
         return image.array.cpu(), exitwave
 
 
-_TiltResult = tuple[torch.Tensor, torch.Tensor | None]
+_TiltResult = tuple[torch.Tensor | None, ...]
 
 
-def _tilt_worker(
-    series: TiltSeries,
-    device: str,
-    image_tilt: Callable[[TiltSeries, int, str], _TiltResult],
-    pending: Any,
-    done: Any,
-    threads: int,
-) -> None:
-    """
-    Image the tilts `pending` hands out on `device` until it hands out None.
+@dataclasses.dataclass
+class _SeriesJob:
+    """``image_tilt(series, i, device)``, as `_map_on_devices` calls a job."""
 
-    Module-level so it survives pickling into a spawned process. Each result,
-    or the traceback of the error that ended the worker, goes to `done`.
-    """
-    torch.set_num_threads(threads)
-    torch.cuda.set_device(torch.device(device))
-    try:
-        with torch.no_grad():
-            while (i := pending.get()) is not None:
-                image, exitwave = image_tilt(series, i, device)
-                # As arrays, which pickle by value: a tensor crosses as a
-                # handle to this process's memory, gone once it exits.
-                done.put(
-                    (
-                        i,
-                        image.numpy(),
-                        None if exitwave is None else exitwave.numpy(),
-                        None,
-                    )
-                )
-    except BaseException:  # reported to the parent, then re-raised
-        done.put((-1, None, None, traceback.format_exc()))
-        raise
+    series: TiltSeries
+    image_tilt: Callable[[TiltSeries, int, str], _TiltResult]
+
+    def __call__(self, i: int, device: str) -> _TiltResult:
+        return self.image_tilt(self.series, i, device)
 
 
 def _image_tilts(
@@ -659,15 +626,11 @@ def _image_tilts(
     """
     Every tilt's ``image_tilt(series, i, device)``, in tilt order.
 
-    With several devices each gets a spawned process and a replica of the
-    series (`TiltSeries._replica`), and each process takes the next tilt not
-    yet started until none is left, so that the slower high tilts even out.
-    Processes rather than threads: a tilt is many small kernels launched from
-    Python, and threads sharing one interpreter took a 41-tilt series from
-    271 s on one L40 only to 149 s on two and 170 s on four. The tilts are
-    independent: each is rendered for its own exposure and its noise is
-    drawn from the run's seed and its index, so a tilt's image does not
-    depend on the device or the order the tilts are taken in.
+    With several devices each process images its tilts with a replica of the
+    series (`TiltSeries._replica`), which shares the fields it only reads
+    and renders its own volume (`_map_on_devices`). Each tilt is rendered for
+    its own exposure and its noise drawn from the run's seed and its index,
+    so its image does not depend on the device that makes it.
 
     Parameters
     ----------
@@ -686,64 +649,13 @@ def _image_tilts(
     list of tuple
         One ``(image, exit wave or None)`` per tilt.
     """
-    results: list[_TiltResult | None] = [None] * n_tilts
     if len(devices) == 1:
-        with torch.no_grad():
-            for i in track(range(n_tilts), description="Generating tilt series"):
-                results[i] = image_tilt(series, i, devices[0])
-        return cast(list[_TiltResult], results)
-
-    # On the host, so that the replicas pickle as shared memory rather than
-    # as device memory; each process places its own on its device.
-    series.place("cpu")
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    ctx = multiprocessing.get_context("spawn")
-    pending = ctx.Queue()
-    done = ctx.Queue()
-    for i in range(n_tilts):
-        pending.put(i)
-    for _ in devices:
-        pending.put(None)
-    threads = max(1, (os.cpu_count() or 1) // len(devices))
-    workers = [
-        ctx.Process(
-            target=_tilt_worker,
-            args=(series._replica(), device, image_tilt, pending, done, threads),
-            daemon=True,
-        )
-        for device in devices
-    ]
-    for worker in workers:
-        worker.start()
-    try:
-        for _ in track(range(n_tilts), description="Generating tilt series"):
-            # Polled, so that a worker that dies without reporting is noticed.
-            while True:
-                try:
-                    i, image, exitwave, error = done.get(timeout=5.0)
-                    break
-                except queue.Empty:
-                    dead = [
-                        (d, w.exitcode)
-                        for d, w in zip(devices, workers, strict=True)
-                        if w.exitcode not in (None, 0)
-                    ]
-                    if dead:
-                        detail = ", ".join(f"{d} (exit {c})" for d, c in dead)
-                        raise RuntimeError(
-                            f"run_tilt_series: worker(s) failed: {detail}"
-                        ) from None
-            if error is not None:
-                raise RuntimeError(f"run_tilt_series: a worker failed:\n{error}")
-            results[i] = (
-                torch.from_numpy(image),
-                None if exitwave is None else torch.from_numpy(exitwave),
-            )
-        for worker in workers:
-            worker.join()
-    finally:
-        for worker in workers:
-            if worker.is_alive():
-                worker.terminate()
-    return cast(list[_TiltResult], results)
+        jobs = [_SeriesJob(series, image_tilt)]
+    else:
+        # On the host, so that the replicas pickle as shared memory rather
+        # than as device memory; each process places its own on its device.
+        series.place("cpu")
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        jobs = [_SeriesJob(series._replica(), image_tilt) for _ in devices]
+    return _map_on_devices(jobs, devices, n_tilts, "Generating tilt series")

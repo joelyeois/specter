@@ -1043,3 +1043,45 @@ def test_a_gpu_tilt_series_blends_its_ice_on_the_device(
     )
     run_tilt_series(config)
     assert calls
+
+
+@pytest.mark.skipif(torch.cuda.device_count() < 2, reason="needs two GPUs")
+@pytest.mark.parametrize("save_clean", [False, True])
+def test_run_micrograph_on_two_gpus_writes_what_one_does(
+    tmp_path: Path, save_clean: bool
+) -> None:
+    """
+    Each micrograph is drawn from the run's seed and its index, so sharing
+    them between two GPUs writes the micrographs one GPU does, whichever GPU
+    draws which. Not to the bit: two runs on one GPU already differ, by
+    2e-6 in the exit waves and one count on 0.008% of the pixels (measured),
+    and two GPUs against one differ by the same.
+    """
+
+    def run(device: str) -> dict[str, np.ndarray]:
+        out = tmp_path / device.replace(",", "_").replace(":", "")
+        run_micrograph(
+            MicrographConfig(
+                pdb_source=_PDB_FIXTURE,
+                n_pixels=24,
+                micrograph_size=64,
+                pixel_size=3.0,
+                n_micrographs=3,
+                ice_model="gd",
+                ice_thickness=150.0,
+                save_exitwaves=True,
+                save_clean_exitwaves=save_clean,
+                seed=4,
+                device=device,
+                output_dir=str(out),
+            )
+        )
+        return {p.name: mrcfile.read(p).copy() for p in sorted(out.glob("*.mrcs"))}
+
+    one, two = run("cuda:0"), run("0,1")
+    assert one.keys() == two.keys() and len(one) >= 3
+    for name in one:
+        if "exitwave" in name:
+            np.testing.assert_allclose(two[name], one[name], rtol=0, atol=2e-5)
+        else:
+            assert np.mean(one[name] != two[name]) <= 1e-3, name

@@ -566,6 +566,7 @@ def _deform_picks(
                 k += 1
             row["path"] = new_path
         if has_rotation[n]:
+            assert turns is not None  # computed whenever any row has a rotation
             rotation = torch.tensor(row["xyz_rotation_matrix"], dtype=torch.float64)
             row["xyz_rotation_matrix"] = (turns[n] @ rotation).tolist()
         out.append(row)

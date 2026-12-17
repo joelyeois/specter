@@ -72,7 +72,10 @@ def _splitmix64(x: torch.Tensor) -> torch.Tensor:
 
 
 def _electron_hash(
-    frame_key: int, pixel: torch.Tensor, rank: torch.Tensor, stream: int
+    frame_key: int | torch.Tensor,
+    pixel: torch.Tensor,
+    rank: torch.Tensor,
+    stream: int,
 ) -> torch.Tensor:
     """
     A 64-bit hash of each electron's identity in its frame.
@@ -768,17 +771,17 @@ class Detector(DeviceModule):
         # depends on how many electrons arrive. A slight randomization of the
         # cell size mimics detector variation, and a random shift keeps the
         # grid from "locking" onto specific pixels.
-        sizes, shifts, counts = [], [], []
+        sizes, shifts, frame_counts = [], [], []
         for g in generators:
             size = cell_size_nominal * (
                 1 + 0.05 * torch.randn(1, device=device, generator=g)
             ).clamp(0.8, 1.2)
             shifts.append((torch.rand(2, device=device, generator=g) - 0.5) * size)
             sizes.append(size)
-            counts.append(torch.poisson(lambda_map, generator=g))
+            frame_counts.append(torch.poisson(lambda_map, generator=g))
         cell_size = torch.cat(sizes)
         shift = torch.stack(shifts)
-        counts = torch.stack(counts)
+        counts = torch.stack(frame_counts)
 
         # pixels that received electrons, frame by frame in row-major order
         fi, iy, ix = torch.nonzero(counts, as_tuple=True)

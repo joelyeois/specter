@@ -62,9 +62,9 @@ def test_ghostbuster_loads_and_preprocesses_images(mrc_file: Path) -> None:
     the sign-flip + dose-scaling preprocessing formula."""
     dose_per_angstrom = 2.0
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=dose_per_angstrom,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=dose_per_angstrom,
         propagation=Propagation(scattering_model="projection"),
     )
 
@@ -84,9 +84,9 @@ def test_ghostbuster_loads_and_preprocesses_images(mrc_file: Path) -> None:
 def test_ghostbuster_counts_stack_is_used_as_is(mrc_file: Path) -> None:
     """image_units='counts' skips the sign flip and the dose mapping."""
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         image_units="counts",
         propagation=Propagation(scattering_model="projection"),
     )
@@ -114,9 +114,9 @@ def test_particle_stack_conversion_preserves_rows_and_source(
     with mrcfile.new(path, overwrite=True) as mrc:
         mrc.set_data(raw)
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=path,
-        dose_per_angstrom=3.25,
+        cs_path="fake.cs",
+        images_path=path,
+        dose=3.25,
         halfset=halfset,  # type: ignore[arg-type]
         propagation=Propagation(scattering_model="projection"),
     )
@@ -164,9 +164,9 @@ def test_ghostbuster_alpha_overrides_cs(
     the forward model; unset, the .cs value is used. 0.0 is a real override,
     not a falsy "unset"."""
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         alpha=alpha,
         propagation=Propagation(scattering_model="projection"),
     )
@@ -177,9 +177,9 @@ def test_ghostbuster_alpha_out_of_range_rejected(mrc_file: Path) -> None:
     """An alpha outside [0, 1] is refused before anything is loaded."""
     with pytest.raises(ValueError, match="alpha"):
         Ghostbuster(
-            cs_file="fake.cs",
-            mrc_file=str(mrc_file),
-            dose_per_angstrom=2.0,
+            cs_path="fake.cs",
+            images_path=str(mrc_file),
+            dose=2.0,
             alpha=1.5,
         )
 
@@ -198,9 +198,9 @@ def _volume_file(tmp_path: Path, data: np.ndarray) -> Path:
 
 def _starting_volume(mrc_file: Path, **kwargs) -> torch.Tensor:
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         propagation=Propagation(scattering_model="projection"),
         **kwargs,
     )
@@ -287,7 +287,7 @@ def test_tomogram_ghostbuster_angles_path(
         voxel_size=2.0,
         voltage=300.0,
         ctf_params=tomo_ctf_params,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         angles=[-20.0, 0.0, 20.0],
         lr=0.1,
         epochs=1,
@@ -311,7 +311,7 @@ def test_tomogram_ghostbuster_quaternions_path(
         voxel_size=2.0,
         voltage=300.0,
         ctf_params=tomo_ctf_params,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         quaternions=quats,
         lr=0.1,
         propagation=Propagation(scattering_model="projection"),
@@ -330,7 +330,7 @@ def test_tomogram_ghostbuster_maps_a_normalised_series_with_per_tilt_dose(
         voxel_size=2.0,
         voltage=300.0,
         ctf_params=tomo_ctf_params,
-        dose_per_angstrom=dose,
+        dose_per_tilt=dose,
         angles=[-20.0, 0.0, 20.0],
         image_units="normalized",
         propagation=Propagation(scattering_model="projection"),
@@ -348,7 +348,7 @@ def test_tomogram_ghostbuster_refuses_to_flip_counts(
             voxel_size=2.0,
             voltage=300.0,
             ctf_params=tomo_ctf_params,
-            dose_per_angstrom=1.0,
+            dose_per_tilt=1.0,
             angles=[-20.0, 0.0, 20.0],
             flip_contrast=True,
         )
@@ -370,7 +370,7 @@ def test_tomogram_test_run_bins_counts_by_sum_and_potential_by_mean(
         voxel_size=2.0,
         voltage=300.0,
         ctf_params=tomo_ctf_params,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         angles=[-20.0, 0.0, 20.0],
         V_init=V_init,
         propagation=Propagation(scattering_model="projection"),
@@ -396,7 +396,7 @@ def test_tomogram_ghostbuster_forwards_reconstructor_settings(
         voxel_size=2.0,
         voltage=300.0,
         ctf_params=tomo_ctf_params,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         angles=[-20.0, 0.0, 20.0],
         propagation=Propagation(scattering_model="projection"),
         checkpoint_chunks=4,
@@ -417,7 +417,7 @@ def test_tomogram_ghostbuster_forwards_reconstructor_settings(
             voxel_size=2.0,
             voltage=300.0,
             ctf_params=tomo_ctf_params,
-            dose_per_angstrom=1.0,
+            dose_per_tilt=1.0,
             angles=[-20.0, 0.0, 20.0],
             kmask=torch.ones(2, 2, 2),
         )
@@ -432,7 +432,7 @@ def test_tomogram_ghostbuster_rejects_both_angles_and_quaternions(
             voxel_size=2.0,
             voltage=300.0,
             ctf_params=tomo_ctf_params,
-            dose_per_angstrom=1.0,
+            dose_per_tilt=1.0,
             angles=[0.0, 10.0, 20.0],
             quaternions=torch.zeros(3, 4),
         )
@@ -447,7 +447,7 @@ def test_tomogram_ghostbuster_requires_angles_or_quaternions(
             voxel_size=2.0,
             voltage=300.0,
             ctf_params=tomo_ctf_params,
-            dose_per_angstrom=1.0,
+            dose_per_tilt=1.0,
         )
 
 
@@ -489,9 +489,9 @@ def test_ghostbuster_refuses_a_stack_the_cs_file_says_is_not_in_row_order(
 
     with pytest.raises(ValueError, match="not in row order"):
         Ghostbuster(
-            cs_file="fake.cs",
-            mrc_file=str(mrc_file),
-            dose_per_angstrom=2.0,
+            cs_path="fake.cs",
+            images_path=str(mrc_file),
+            dose=2.0,
             propagation=Propagation(scattering_model="projection"),
         )
 
@@ -505,9 +505,9 @@ def test_ghostbuster_reads_such_a_stack_in_place_when_asked(
     monkeypatch.setattr(_cryosparc, "Dataset", _dataset_with_blobs(rotated))
 
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         address_by_blob_idx=True,
         propagation=Propagation(scattering_model="projection"),
     )
@@ -535,9 +535,9 @@ def test_ghostbuster_trusts_row_order_when_there_is_nothing_to_check(
     monkeypatch.setattr(_cryosparc, "Dataset", _NoBlobs)
 
     gb = Ghostbuster(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         propagation=Propagation(scattering_model="projection"),
     )
 
@@ -562,9 +562,9 @@ def test_ghostbuster_refuses_particles_spread_over_several_stack_files(
 
     monkeypatch.setattr(_cryosparc, "Dataset", _TwoStacks)
     common = dict(
-        cs_file="fake.cs",
-        mrc_file=str(mrc_file),
-        dose_per_angstrom=2.0,
+        cs_path="fake.cs",
+        images_path=str(mrc_file),
+        dose=2.0,
         propagation=Propagation(scattering_model="projection"),
     )
 
@@ -610,9 +610,9 @@ def test_a_stack_stored_either_way_round_preprocesses_the_same(
     def load(sign: float, path: Path) -> torch.Tensor:
         monkeypatch.setattr(_cryosparc, "Dataset", _dataset_with_sign(sign))
         return Ghostbuster(
-            cs_file="fake.cs",
-            mrc_file=str(path),
-            dose_per_angstrom=2.0,
+            cs_path="fake.cs",
+            images_path=str(path),
+            dose=2.0,
             propagation=Propagation(scattering_model="projection"),
         )._images
 
@@ -628,9 +628,9 @@ def test_counts_recorded_as_inverted_are_refused(
     monkeypatch.setattr(_cryosparc, "Dataset", _dataset_with_sign(-1.0))
     with pytest.raises(ValueError, match="blob/sign"):
         Ghostbuster(
-            cs_file="fake.cs",
-            mrc_file=str(mrc_file),
-            dose_per_angstrom=2.0,
+            cs_path="fake.cs",
+            images_path=str(mrc_file),
+            dose=2.0,
             image_units="counts",
             propagation=Propagation(scattering_model="projection"),
         )

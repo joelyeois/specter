@@ -79,7 +79,7 @@ def tr_kwargs(
         translations=torch.zeros(3, 2),
         ctf_params=tilt_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
     )
 
 
@@ -106,7 +106,7 @@ def test_forward_predicts_counts_in_proportion_to_each_tilts_dose(
     """The forward model scales with the tilt's own dose per pixel."""
     kwargs = dict(tr_kwargs, propagation=Propagation(scattering_model="projection"))
     unit = TomogramReconstructor(**kwargs)
-    kwargs["dose_per_angstrom"] = torch.tensor([1.0, 3.0, 1.0])
+    kwargs["dose_per_tilt"] = torch.tensor([1.0, 3.0, 1.0])
     dosed = TomogramReconstructor(**kwargs)
     pixel_area = tr_kwargs["voxel_size"] ** 2
     assert torch.allclose(unit.forward(1) * 3.0, dosed.forward(1))
@@ -115,7 +115,7 @@ def test_forward_predicts_counts_in_proportion_to_each_tilts_dose(
 
 
 def test_dose_must_have_one_entry_per_tilt(tr_kwargs: dict) -> None:
-    kwargs = dict(tr_kwargs, dose_per_angstrom=torch.tensor([1.0, 2.0]))
+    kwargs = dict(tr_kwargs, dose_per_tilt=torch.tensor([1.0, 2.0]))
     with pytest.raises(ValueError, match="one per tilt"):
         TomogramReconstructor(**kwargs)
 
@@ -261,7 +261,7 @@ def _band_model(
         translations=torch.zeros(n, 2),
         ctf_params={"dfu": torch.full((n,), defocus), "cs": torch.full((n,), cs)},
         voltage=300.0,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         tilt=TiltGeometry(tilt_axis="y"),
         propagation=Propagation(scattering_model=model, alpha=0.1),
     )
@@ -359,7 +359,7 @@ def _series_kwargs(angles: torch.Tensor, axis: str = "y") -> dict:
         translations=torch.zeros(n, 2),
         ctf_params={"dfu": torch.full((n,), 8000.0), "cs": torch.full((n,), 2.7e7)},
         voltage=300.0,
-        dose_per_angstrom=5.0,
+        dose_per_tilt=5.0,
         tilt=TiltGeometry(tilt_axis=axis),
     )
 
@@ -678,7 +678,7 @@ def _slanted_series(
         ),
         ctf_params={"dfu": torch.full((5,), 2500.0), "cs": torch.full((5,), 2.7e7)},
         voltage=300.0,
-        dose_per_angstrom=5.0,
+        dose_per_tilt=5.0,
         image_size=n,
     )
     shape = TomogramReconstructor.covering_shape(n, nz, quaternions)

@@ -207,7 +207,7 @@ class ConvergedSolver:
         self.device = model.V.device
         self.n_particles = len(images)
         self.n = int(model.V.shape[-1])
-        self.level = float(model.dose_per_angstrom * model.voxel_size**2)
+        self.level = float(model.dose * model.voxel_size**2)
         if batchsize != "auto" and (
             not isinstance(batchsize, int)
             or isinstance(batchsize, bool)

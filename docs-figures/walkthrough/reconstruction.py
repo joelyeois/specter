@@ -85,7 +85,7 @@ def reconstruct(idx: torch.Tensor, epochs: int) -> tuple[Reconstructor, Snapshot
         translations=poses.shifts[idx],
         ctf_params=ctf[idx].params,
         voltage=300.0,
-        dose_per_angstrom=20.0,
+        dose=20.0,
         lr=0.1,
         kmask=ball3d(128, 128),  # keep the map inside the Nyquist sphere
     )

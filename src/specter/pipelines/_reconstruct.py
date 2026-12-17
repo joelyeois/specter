@@ -7,9 +7,8 @@ and fitting a `Reconstructor`. What this module adds is the three things that
 turn that class into a command:
 
 - **Config-to-constructor translation.** Every `ReconstructionConfig` field
-  except the output/job/device ones is a `Ghostbuster` keyword argument, under
-  the same name but for the three in `_GHOSTBUSTER_NAMES`, so the mapping is
-  mechanical and stays that way.
+  except the output/job/device ones is a `Ghostbuster` keyword argument under
+  the same name, so the mapping is mechanical and stays that way.
 - **Device parsing.** The rest of the CLI spells devices as strings
   (`"cuda:1"`, `"0,1"`); `Ghostbuster.run` wants a GPU index, a list of them,
   or `"cpu"`. `DeviceSpec.ghostbuster_target` draws exactly that distinction
@@ -83,20 +82,9 @@ _NON_GHOSTBUSTER_FIELDS = frozenset(
         # Propagation fields; collapsed into one `propagation` argument below.
         "scattering_model",
         "ews_curvature_sign",
-        "klim",
         "rotate_mode",
     }
 )
-
-
-#: Config fields `Ghostbuster` takes under another name. The config spells
-#: these inputs as `specter simulate particles` and `specter match particles`
-#: do; the driver keeps the argument names its Python callers already use.
-_GHOSTBUSTER_NAMES = {
-    "cs_path": "cs_file",
-    "images_path": "mrc_file",
-    "dose": "dose_per_angstrom",
-}
 
 
 def _ghostbuster_kwargs(config: ReconstructionConfig) -> dict[str, Any]:
@@ -111,15 +99,14 @@ def _ghostbuster_kwargs(config: ReconstructionConfig) -> dict[str, Any]:
     Returns
     -------
     dict
-        Every field that names a `Ghostbuster` argument, under that argument's
-        name (`_GHOSTBUSTER_NAMES`), except
+        Every field that names a `Ghostbuster` argument, verbatim, except
         `cryosparc_ref`: a ``"<A>,<B>"`` pair is collapsed to the reference
         for this config's halfset, since `Ghostbuster` takes one volume.
         `run_dir` is deliberately absent: the caller supplies it, either
         directly or via `specter.jobs.Job.create`.
     """
     kwargs = {
-        _GHOSTBUSTER_NAMES.get(f.name, f.name): getattr(config, f.name)
+        f.name: getattr(config, f.name)
         for f in dataclasses.fields(config)
         if f.name not in _NON_GHOSTBUSTER_FIELDS
     }

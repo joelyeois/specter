@@ -81,7 +81,7 @@ _BUNDLED_FIELDS = {
     ("TiltSeriesConfig", "Ice", "ice_"): ['cache_dir', 'model', 'motion_variance', 'relax_steps'],
     ("TiltSeriesConfig", "TiltGeometry", ""): ['tilt_axis'],
     ("TiltSeriesConfig", "Propagation", ""): ['absorption_model', 'alpha', 'inelastic_mfp_solvent', 'inelastic_mfp_specimen', 'klim', 'oversample', 'pad_fft', 'scattering_model'],
-    ("ReconstructionConfig", "Propagation", ""): ['alpha', 'ews_curvature_sign', 'klim', 'rotate_mode', 'scattering_model'],
+    ("ReconstructionConfig", "Propagation", ""): ['alpha', 'ews_curvature_sign', 'rotate_mode', 'scattering_model'],
 }  # fmt: skip
 
 

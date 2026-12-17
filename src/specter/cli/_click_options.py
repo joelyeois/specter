@@ -42,7 +42,23 @@ CONTEXT_SETTINGS = {
     "token_normalize_func": _normalize_token,
     # A blank line between the paragraphs of a command's description, which
     # rich-click otherwise runs together.
-    "rich_help_config": click.RichHelpConfiguration(text_paragraph_linebreaks="\n\n"),
+    "rich_help_config": click.RichHelpConfiguration(
+        text_paragraph_linebreaks="\n\n",
+        # A flag's accepted values go at the end of its description, not in a
+        # column of their own. The longest choice list in a panel sets that
+        # column's width, and in an 80-column terminal it left so little room
+        # that the flag names themselves were cut short
+        # (`--lpp_laser_polarization_...`).
+        options_table_column_types=["required", "opt_long", "opt_short", "help"],
+        options_table_help_sections=[
+            "help",
+            "deprecated",
+            "envvar",
+            "metavar",
+            "default",
+            "required",
+        ],
+    ),
 }
 
 #: Field name -> the string ``--help`` shows in place of the real default.

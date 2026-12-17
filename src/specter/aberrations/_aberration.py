@@ -130,7 +130,7 @@ class Aberration(DeviceModule):
     passed to :meth:`forward` via the ``ctf_params`` dict, since they
     genuinely vary per particle. ``bfactor`` is the one exception: it's
     usually a single calibration value applied uniformly across a batch, so
-    it gets the same constructor-level convenience as ``dose_per_angstrom``
+    it gets the same constructor-level convenience as ``dose``
     one level up, rather than requiring a hand-built per-particle tensor.
 
     References

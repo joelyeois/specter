@@ -196,13 +196,11 @@ common to every job type:
   exited belongs to a run that was killed.
 - **`specter_commit`** is `git rev-parse --short HEAD` at run time, or
   `"unknown"` outside a git checkout.
-- **`params`** holds every config field of the run. A gold-standard
-  reconstruction records the config fields under their own names
-  (`cs_path`, `images_path`, `dose`). A single-half reconstruction
-  (`--halfset A`, `B` or `all`) records the arguments of `Ghostbuster`,
-  which spells those three `cs_file`, `mrc_file` and `dose_per_angstrom`,
-  so `specter jobs diff` between the two kinds of run lists them as
-  differences. A reconstruction also logs its results, such as the loss
+- **`params`** holds every config field of the run. A job recorded before
+  `Ghostbuster` took its inputs as `cs_path`, `images_path` and `dose`
+  spells those three `cs_file`, `mrc_file` and `dose_per_angstrom`, so
+  `specter jobs diff` against such a job lists them as differences. A
+  reconstruction also logs its results, such as the loss
   history and the per-epoch resolutions; see
   [Reconstruct a volume](reconstruction.md#outputs). A value that JSON
   cannot hold is converted: a 0-dimensional tensor becomes a number, a

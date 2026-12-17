@@ -38,9 +38,9 @@ def main():
         config_data = tomllib.load(f)
     kwargs = {k: v for section in config_data.values() for k, v in section.items()}
     kwargs.update(
-        cs_file=a.cs_file,
-        mrc_file=a.mrc_file,
-        dose_per_angstrom=a.dose,
+        cs_path=a.cs_file,
+        images_path=a.mrc_file,
+        dose=a.dose,
         halfset="A",
         epochs=1,
         num_workers=0,

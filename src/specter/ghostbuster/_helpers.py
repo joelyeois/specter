@@ -102,7 +102,7 @@ def _images_to_counts(
     image_units : {"normalized", "counts"}
         What the values of ``images`` mean.
     dose_per_pixel : float or torch.Tensor
-        Expected electrons per pixel, ``dose_per_angstrom * voxel_size**2``:
+        Expected electrons per pixel, ``dose * voxel_size**2``:
         a scalar, or a tensor broadcasting against ``images`` for a dose that
         differs per image. Unused for counts.
     flip_contrast : bool

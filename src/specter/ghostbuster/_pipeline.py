@@ -50,9 +50,9 @@ class Ghostbuster(_GhostbusterBase):
         with Job("ghostbuster", "my-project") as job:
             gb = job.create(
                 Ghostbuster,
-                cs_file="particles.cs",
-                mrc_file="stack.mrcs",
-                dose_per_angstrom=40.0,
+                cs_path="particles.cs",
+                images_path="stack.mrcs",
+                dose=40.0,
                 lr=0.1,
                 symmetry="I1",
                 epochs=5,
@@ -61,11 +61,11 @@ class Ghostbuster(_GhostbusterBase):
 
     Parameters
     ----------
-    cs_file : str or Path
+    cs_path : str or Path
         Path to a CryoSPARC ``.cs`` file.
-    mrc_file : str or Path
+    images_path : str or Path
         Path to the particle stack ``.mrc``/``.mrcs`` file.
-    dose_per_angstrom : float
+    dose : float
         Total electron dose (fluence) per image in e⁻/Å².
     alpha : float, optional
         Amplitude contrast ratio in ``[0, 1]``, overriding the ``.cs`` file's
@@ -157,7 +157,7 @@ class Ghostbuster(_GhostbusterBase):
         image is brought to its recorded polarity by its data sign
         (``blob/sign``, taken as -1, inverted contrast, when the ``.cs`` file
         records none) and mapped back to counts as ``sqrt(N) * x + N``, with
-        ``N = dose_per_angstrom * pixel_size**2``.
+        ``N = dose * pixel_size**2``.
         ``"counts"`` is electrons per pixel, used as is, such as a specter
         stack written with ``normalize_particles=False``.
 
@@ -179,9 +179,9 @@ class Ghostbuster(_GhostbusterBase):
 
     def __init__(
         self,
-        cs_file: str | Path,
-        mrc_file: str | Path,
-        dose_per_angstrom: float,
+        cs_path: str | Path,
+        images_path: str | Path,
+        dose: float,
         address_by_blob_idx: bool = False,
         alpha: float | None = None,
         lr: float | None = None,
@@ -227,20 +227,20 @@ class Ghostbuster(_GhostbusterBase):
             scale,
             anisomag,
             indices,
-        ) = self._load_particle_parameters(cs_file, halfset, n_particles)
+        ) = self._load_particle_parameters(cs_path, halfset, n_particles)
         images = self._load_particle_images(
-            cs_file, indices, mrc_file, address_by_blob_idx
+            cs_path, indices, images_path, address_by_blob_idx
         )
 
         voxel_size = float(
             pixel_size.item() if hasattr(pixel_size, "item") else pixel_size
         )
-        dose_per_pixel = dose_per_angstrom * voxel_size**2
+        dose_per_pixel = dose * voxel_size**2
         # Into the polarity the microscope recorded: each image times its
         # data sign, blob/sign in the .cs file. A normalized stack that
         # records none is taken to be inverted, as RELION and CryoSPARC write
         # them; counts carry their physical polarity.
-        signs = self._image_signs(cs_file, indices, image_units)
+        signs = self._image_signs(cs_path, indices, image_units)
         if not images.is_floating_point():
             images = images.float()
         if image_units == "normalized":
@@ -304,12 +304,12 @@ class Ghostbuster(_GhostbusterBase):
         self.precision = precision
         self.num_workers = num_workers
         self.n_particles = n_particles
-        self.dose_per_angstrom = dose_per_angstrom
+        self.dose = dose
         self.run_dir = Path(run_dir) if run_dir is not None else None
 
     @staticmethod
     def _load_particle_parameters(
-        cs_file: str | Path,
+        cs_path: str | Path,
         halfset: Literal["A", "B", "all"],
         n_particles: int | None,
     ) -> tuple[
@@ -326,7 +326,7 @@ class Ghostbuster(_GhostbusterBase):
         """Extract poses, CTF parameters, and particle indices from a .cs file."""
         from ..io import extract_parameters_from_csfile
 
-        console.print(f"Loading particle parameters from {Path(cs_file).name} ...")
+        console.print(f"Loading particle parameters from {Path(cs_path).name} ...")
         (
             voltage,
             pixel_size,
@@ -339,7 +339,7 @@ class Ghostbuster(_GhostbusterBase):
             indices,
             _split,
         ) = extract_parameters_from_csfile(
-            str(cs_file), halfset=halfset, n_particles=n_particles
+            str(cs_path), halfset=halfset, n_particles=n_particles
         )
         n_loaded = len(rotations)
         voltage_val = float(voltage.item() if hasattr(voltage, "item") else voltage)
@@ -363,7 +363,7 @@ class Ghostbuster(_GhostbusterBase):
 
     @staticmethod
     def _image_signs(
-        cs_file: str | Path, indices: torch.Tensor, image_units: str
+        cs_path: str | Path, indices: torch.Tensor, image_units: str
     ) -> torch.Tensor:
         """
         Each selected image's data sign, from the ``.cs`` file's ``blob/sign``.
@@ -377,10 +377,10 @@ class Ghostbuster(_GhostbusterBase):
 
         rows = [int(i) for i in indices.flatten().tolist()]
         assumed = -1.0 if image_units == "normalized" else 1.0
-        signs = image_signs(cs_file, rows, assumed=assumed)
+        signs = image_signs(cs_path, rows, assumed=assumed)
         if image_units == "counts" and bool((signs < 0).any()):
             raise ValueError(
-                f"{Path(cs_file).name} records a data sign of -1 (blob/sign) for a "
+                f"{Path(cs_path).name} records a data sign of -1 (blob/sign) for a "
                 "stack given as image_units='counts': counts carry the polarity "
                 "they were recorded in, so they cannot be stored inverted. Check "
                 "image_units, or the sign the .cs file was written with."
@@ -389,9 +389,9 @@ class Ghostbuster(_GhostbusterBase):
 
     @staticmethod
     def _load_particle_images(
-        cs_file: str | Path,
+        cs_path: str | Path,
         indices: torch.Tensor,
-        mrc_file: str | Path,
+        images_path: str | Path,
         address_by_blob_idx: bool,
     ) -> torch.Tensor:
         """
@@ -412,27 +412,27 @@ class Ghostbuster(_GhostbusterBase):
         rows = [int(i) for i in indices.flatten().tolist()]
 
         if address_by_blob_idx:
-            refs = particle_image_refs(cs_file, stack_path=mrc_file)
+            refs = particle_image_refs(cs_path, stack_path=images_path)
             console.print(
-                f"Loading particle stack from {Path(mrc_file).name} "
+                f"Loading particle stack from {Path(images_path).name} "
                 "at the .cs file's blob/idx ..."
             )
             images = read_particle_images([refs[i] for i in rows])
         else:
-            conflict = row_order_conflict(cs_file, rows)
+            conflict = row_order_conflict(cs_path, rows)
             if conflict is not None:
                 row, idx, stack = conflict
                 raise ValueError(
-                    f"{Path(cs_file).name} says its images are not in row order: "
+                    f"{Path(cs_path).name} says its images are not in row order: "
                     f"row {row} is slice {idx} of {stack}, not slice {row}. Reading "
-                    f"{Path(mrc_file).name} by row would pair every pose with "
-                    "another particle's image. Point mrc_file at a stack written in "
+                    f"{Path(images_path).name} by row would pair every pose with "
+                    "another particle's image. Point images_path at a stack written in "
                     "this file's row order (`specter.io.write_row_ordered_csfile` writes one), "
                     "or pass address_by_blob_idx to read this one where the .cs "
                     "says the images are."
                 )
-            console.print(f"Loading particle stack from {Path(mrc_file).name} ...")
-            with mrcfile.mmap(str(mrc_file)) as mrc:
+            console.print(f"Loading particle stack from {Path(images_path).name} ...")
+            with mrcfile.mmap(str(images_path)) as mrc:
                 # Integer-list indexing already makes a writable, owned copy,
                 # independent of the mmap. A second copy doubles load scratch.
                 images = torch.as_tensor(mrc.data[rows])
@@ -525,7 +525,7 @@ class Ghostbuster(_GhostbusterBase):
             self._translations,
             self._ctf_params,
             self._voltage,
-            self.dose_per_angstrom,
+            self.dose,
             anisomag=self._anisomag,
             scale=self._scale,
             defocus_offset=torch.tensor(self.defocus_offset),

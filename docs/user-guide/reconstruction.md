@@ -176,10 +176,10 @@ annotate the unmasked crossing.
 | `--image_units` | `normalized` | `counts` for a stack already in electrons per pixel. See [Image units](#image-units). |
 
 The Adam stage is further controlled by `--lr` (0.1, the learning rate of the
-volume), `--scheduler` (`LambdaLR`) and `--lr_decay` (0.1). Three settings
+volume), `--scheduler` (`LambdaLR`) and `--lr_decay` (0.1). Two settings
 alter the forward model: `--alpha` overrides the amplitude contrast recorded
-in the `.cs` file, `--bfactor` applies an isotropic B-factor envelope in Å²,
-and `--klim` band-limits the simulated images to a fraction of Nyquist.
+in the `.cs` file, and `--bfactor` applies an isotropic B-factor envelope in
+Å².
 
 ## Image units
 

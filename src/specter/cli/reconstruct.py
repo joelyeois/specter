@@ -60,7 +60,6 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
             "ews_curvature_sign",
             "alpha",
             "bfactor",
-            "klim",
             "rotate_mode",
         ],
     ),

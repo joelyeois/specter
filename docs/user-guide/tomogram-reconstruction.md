@@ -184,8 +184,7 @@ frame at `M r`.
 
 The reconstructed potential is relative to the specimen's mean. A uniform
 slab shifts the phase of the whole wave and leaves no contrast, so the mean
-is not determined. With `--dose_per_tilt` unset (the default; `dose_per_angstrom` in the Python
-API) each tilt's dose is read off its own mean counts, which needs no dose calibration and
+is not determined. With `dose_per_tilt` unset (the default) each tilt's dose is read off its own mean counts, which needs no dose calibration and
 makes the empty space around the volume stand for more of the same specimen
 rather than for vacuum. Experimental images whose illumination is uneven
 should be flat-fielded first, each divided by a heavily smoothed copy of

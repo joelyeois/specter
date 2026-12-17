@@ -76,7 +76,7 @@ class Reconstructor(_BaseReconstructor):
         ``None`` (default) is 1 for every particle.
     voltage : float
         Electron beam accelerating voltage in kV.
-    dose_per_angstrom : float
+    dose : float
         Total electron dose (fluence) per image in e⁻/Å².
     defocus_offset : torch.Tensor, optional
         Offset added to the per-particle defocus, in Å. None creates a fresh
@@ -157,7 +157,7 @@ class Reconstructor(_BaseReconstructor):
         translations: torch.Tensor,
         ctf_params: dict[str, torch.Tensor],
         voltage: float,
-        dose_per_angstrom: float,
+        dose: float,
         anisomag: torch.Tensor | None = None,
         defocus_offset: torch.Tensor | None = None,
         bfactor: float | torch.Tensor | None = None,
@@ -232,7 +232,7 @@ class Reconstructor(_BaseReconstructor):
         self._load_fsc_and_refs(fsc_ref, fsc_mask, cryosparc_ref)
 
         # model parameters
-        self.dose_per_angstrom = dose_per_angstrom
+        self.dose = dose
         self.voxel_size = voxel_size
         self.voltage = voltage
         self._register_volume(V, lr)
@@ -530,7 +530,7 @@ class Reconstructor(_BaseReconstructor):
         anisomag = None if self.anisomag is None else self.anisomag[idx]
         return (
             waves.intensity(cc=None)
-            .detect(Exposure(self.dose_per_angstrom), noise=None, anisomag=anisomag)
+            .detect(Exposure(self.dose), noise=None, anisomag=anisomag)
             .array
         )
 
@@ -628,7 +628,7 @@ class Reconstructor(_BaseReconstructor):
         split a batch (``micro_batchsize``).
         """
         scale = self.scale[idx]  # (B,)
-        level = self.dose_per_angstrom * self.voxel_size**2
+        level = self.dose * self.voxel_size**2
         out = level + scale[:, None, None] * (out - level)
         return mse_loss(out, images)
 

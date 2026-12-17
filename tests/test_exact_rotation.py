@@ -354,7 +354,7 @@ def _reconstructor(**kwargs: object):
         translations=torch.zeros(2, 2),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         **kwargs,
     )
 

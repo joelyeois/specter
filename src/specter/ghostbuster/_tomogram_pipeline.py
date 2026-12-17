@@ -42,7 +42,7 @@ class TomogramGhostbuster(_GhostbusterBase):
     By default the volume is made wide enough to hold every ray that
     reaches the detector (``extend``), the forward model is Rytov sampled on
     each tilt's Ewald surface, and the reconstructed potential is relative
-    to the specimen's mean (``dose_per_angstrom=None``). A model that follows
+    to the specimen's mean (``dose_per_tilt=None``). A model that follows
     the defocus through the specimen's depth needs the hand of that depth,
     ``defocus_hand``, which differs between datasets. A tilt series does
     not determine its tomogram on its own; set ``tv_weight`` or
@@ -50,7 +50,7 @@ class TomogramGhostbuster(_GhostbusterBase):
     weight by fitting one half of the dose and scoring the other.
 
     The forward model is noiseless and predicts electron counts per pixel,
-    ``dose_per_angstrom * voxel_size² * |CTF(exitwave)|²``, as the particle
+    ``dose_per_tilt * voxel_size² * |CTF(exitwave)|²``, as the particle
     pipeline's does. ``image_units`` says what the tilt series holds: counts
     (the default, and what a motion-corrected tilt series and a simulated
     one, detected by :meth:`~specter.imaging.Image.detect`, hold) are used
@@ -69,7 +69,7 @@ class TomogramGhostbuster(_GhostbusterBase):
     ctf_params : dict[str, torch.Tensor]
         Per-tilt CTF parameters; each value must have leading dimension
         ``N_tilts``.
-    dose_per_angstrom : float or torch.Tensor, optional
+    dose_per_tilt : float or torch.Tensor, optional
         Electron dose (fluence) per tilt image in e⁻/Å². Scalar, or a 1-D
         tensor of length ``N_tilts`` for a dose that differs per tilt.
         ``None`` (the default) takes each tilt's mean counts per unit area,
@@ -199,7 +199,7 @@ class TomogramGhostbuster(_GhostbusterBase):
         voxel_size: float,
         voltage: float,
         ctf_params: dict[str, Any],
-        dose_per_angstrom: float | torch.Tensor | None = None,
+        dose_per_tilt: float | torch.Tensor | None = None,
         angles: Sequence[float] | torch.Tensor | None = None,
         quaternions: torch.Tensor | None = None,
         translations: torch.Tensor | None = None,
@@ -263,17 +263,17 @@ class TomogramGhostbuster(_GhostbusterBase):
             )
         images = self._load_tilt_series(tilt_series)
         n_tilts, H, W = images.shape
-        if dose_per_angstrom is None:
+        if dose_per_tilt is None:
             if image_units != "counts":
                 raise ValueError(
-                    "dose_per_angstrom=None reads each tilt's dose off its mean "
+                    "dose_per_tilt=None reads each tilt's dose off its mean "
                     "counts, so it needs image_units='counts'"
                 )
-            dose_per_angstrom = images.float().mean(dim=(-2, -1)) / voxel_size**2
-        dose = torch.as_tensor(dose_per_angstrom, dtype=torch.float32).flatten()
+            dose_per_tilt = images.float().mean(dim=(-2, -1)) / voxel_size**2
+        dose = torch.as_tensor(dose_per_tilt, dtype=torch.float32).flatten()
         if dose.numel() not in (1, n_tilts):
             raise ValueError(
-                f"dose_per_angstrom has {dose.numel()} entries; expected 1 or "
+                f"dose_per_tilt has {dose.numel()} entries; expected 1 or "
                 f"one per tilt ({n_tilts})"
             )
         if flip_contrast is None:

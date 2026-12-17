@@ -117,7 +117,6 @@ specter reconstruct particles [OPTIONS]
 | `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Sign of the Ewald-sphere curvature. The correct sign follows from the instrument's image geometry, not from a software convention, so try both on a new dataset: the wrong one costs resolution wherever the curvature matters. |
 | `--alpha` | `FLOAT` | _none_ | Amplitude contrast ratio for the forward model, overriding the .cs file's ctf/amp_contrast. Unset uses the .cs file's value. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2 damping high-resolution signal in the forward model. |
-| `--klim` | `FLOAT` | _none_ | Bandlimit applied to the simulated images, as a fraction of Nyquist in (0, 1]. Unset keeps the full band. |
 | `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
 
 ## `specter reconstruct tomogram` { #specter-reconstruct-tomogram }

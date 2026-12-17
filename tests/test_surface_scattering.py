@@ -225,7 +225,7 @@ def _reconstructor(rotate_mode: str, **kwargs: object) -> Reconstructor:
         translations=torch.tensor([[1.5, -3.0]]),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(scattering_model="rytov", rotate_mode=rotate_mode),
         **kwargs,
     )

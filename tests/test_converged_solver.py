@@ -63,7 +63,7 @@ def _problem(
         translations=torch.zeros(n_particles, 2),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=50.0,
+        dose=50.0,
         scale=0.8 + 0.4 * torch.rand(n_particles),
         propagation=Propagation(
             scattering_model=scattering_model, rotate_mode=rotate_mode

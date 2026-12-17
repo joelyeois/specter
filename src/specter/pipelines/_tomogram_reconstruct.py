@@ -207,7 +207,7 @@ def run_tomogram_reconstruction(config: TomogramReconstructionConfig) -> None:
             voxel_size=data["voxel"],
             voltage=config.voltage,
             ctf_params=data["ctf"],
-            dose_per_angstrom=config.dose_per_tilt,
+            dose_per_tilt=config.dose_per_tilt,
             quaternions=data["quaternions"],
             translations=data["translations"],
             nz=nz,

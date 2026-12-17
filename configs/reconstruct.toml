@@ -105,4 +105,3 @@ ews_curvature_sign = "negative"   # matches CryoSPARC
                                   # carry pose gradients, so lr_R and lr_T keep the pairing
 # alpha = 0.1        # amplitude contrast; unset reads the .cs file's ctf/amp_contrast
 # bfactor = 100.0    # Angstrom^2 envelope damping high-resolution signal
-# klim = 0.8         # bandlimit of the simulated images, as a fraction of Nyquist in (0, 1]

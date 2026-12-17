@@ -58,7 +58,7 @@ def _build_reconstructor(tiny_volume, ctf_params, aberration_backend, lpp_params
         translations=torch.tensor([[0.0, 0.0]]),
         ctf_params=ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.1, scattering_model="projection"),
         optics=Optics(aberration_backend=aberration_backend, lpp_params=lpp_params),
     )
@@ -104,7 +104,7 @@ def test_reconstructor_lpp_params_with_legacy_backend_raises(tiny_volume):
             translations=torch.tensor([[0.0, 0.0]]),
             ctf_params={"dfu": torch.tensor([5000.0]), "cs": torch.tensor([2.7])},
             voltage=300.0,
-            dose_per_angstrom=2.0,
+            dose=2.0,
             propagation=Propagation(scattering_model="projection"),
             optics=Optics(lpp_params=_LPP_PARAMS),
         )
@@ -136,7 +136,7 @@ def _build_tomogram_reconstructor(
         translations=torch.zeros(3, 2),
         ctf_params=ctf_params,
         voltage=300.0,
-        dose_per_angstrom=1.0,
+        dose_per_tilt=1.0,
         propagation=Propagation(scattering_model="projection"),
         optics=Optics(aberration_backend=aberration_backend, lpp_params=lpp_params),
     )
@@ -173,7 +173,7 @@ def test_tomogram_reconstructor_lpp_params_with_legacy_backend_raises(
             translations=torch.zeros(3, 2),
             ctf_params={"dfu": torch.full((3,), 5000.0), "cs": torch.full((3,), 2.7)},
             voltage=300.0,
-            dose_per_angstrom=1.0,
+            dose_per_tilt=1.0,
             propagation=Propagation(scattering_model="projection"),
             optics=Optics(lpp_params=_LPP_PARAMS),
         )

@@ -48,7 +48,7 @@ def _inputs(n_particles: int = 4, box: int = 16):
             "cs": torch.full((n_particles,), 2.7e7),
         },
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         alpha=0.1,
     )
 
@@ -68,7 +68,7 @@ def _simulate(
         Specimen(inputs["volume"], inputs["voxel_size"]),
         poses[idx],
         CTF(inputs["ctf_params"])[idx],
-        Exposure(inputs["dose_per_angstrom"]),
+        Exposure(inputs["dose"]),
         voltage=inputs["voltage"],
         batch_size=len(idx),
         scatter=dict(
@@ -92,7 +92,7 @@ def _inverse(
         translations=inputs["translations"],
         ctf_params=inputs["ctf_params"],
         voltage=inputs["voltage"],
-        dose_per_angstrom=inputs["dose_per_angstrom"],
+        dose=inputs["dose"],
         **kwargs,
         propagation=Propagation(
             alpha=inputs["alpha"],
@@ -305,7 +305,7 @@ def test_tilt_forward_matches_between_simulator_and_inverse(
         translations=torch.zeros(1, 2),
         ctf_params={k: v.clone() for k, v in ctf_params.items()},
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose_per_tilt=2.0,
         propagation=propagation,
     )
 
@@ -396,7 +396,7 @@ def test_simulated_tilt_series_reconstructs_back_to_its_volume() -> None:
         translations=torch.zeros(n_tilts, 2),
         ctf_params={k: v.expand(n_tilts).clone() for k, v in ctf_params.items()},
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose_per_tilt=2.0,
         lr=5e-2,
         propagation=Propagation(scattering_model="multislice", alpha=0.1),
     )

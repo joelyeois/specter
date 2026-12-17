@@ -292,7 +292,7 @@ PARTICLES = CommandSpec(
         # --- aberrations ------------------------------------------------
         Flag("astigmatism", "1000.0"),
         Flag("astigmatism_angle", "45.0", context=["--astigmatism", "1000.0"]),
-        Flag("phaseshift", "1.0"),
+        Flag("phase_shift_rad", "1.0"),
         Flag("tiltx", "0.005"),
         Flag("tilty", "0.005"),
         Flag("trefoil1", "1e7"),

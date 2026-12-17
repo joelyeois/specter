@@ -70,6 +70,7 @@ device = "cpu"
 accumulator_device = "cpu"
 render_workers = 1
 render_chunk_size = 64
+seed = 11
 
 [output]
 output_dir = "tomograms"
@@ -78,4 +79,3 @@ filename = "tomogram"
 [advanced]
 pdb_cache_dir = "~/.cache/specter/pdb"
 bead_roughness = [0.0, 0.2]
-seed = 11

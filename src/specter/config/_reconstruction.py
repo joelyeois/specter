@@ -28,9 +28,7 @@ class ReconstructionConfig:
     these fields and fits it. Every field maps one-to-one onto a `Ghostbuster`
     constructor argument, except the output/job fields, which decide where the
     run writes, and `test_run`/`bin_factor`, which pick `test_run()` over
-    `run()`. Three inputs are spelled as the other commands spell them and
-    reach `Ghostbuster` under its own names: `cs_path` (`cs_file`),
-    `images_path` (`mrc_file`) and `dose` (`dose_per_angstrom`).
+    `run()`.
 
     One of `Ghostbuster`'s arguments has no field here: `lpp_params`, a nested
     table of laser-phase-plate settings, has no spelling a config field or a
@@ -456,16 +454,6 @@ class ReconstructionConfig:
         help=(
             "Isotropic B-factor envelope in Angstrom^2 damping "
             "high-resolution signal in the forward model."
-        ),
-        check="non_negative",
-    )
-    # Fraction of Nyquist, as in the simulator: Propagation rejects a value
-    # outside (0, 1].
-    klim: float | None = setting(
-        None,
-        help=(
-            "Bandlimit applied to the simulated images, as a fraction of "
-            "Nyquist in (0, 1]. Unset keeps the full band."
         ),
         check="non_negative",
     )

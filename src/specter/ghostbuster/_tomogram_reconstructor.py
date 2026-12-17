@@ -63,7 +63,7 @@ class TomogramReconstructor(_BaseReconstructor):
 
     The reconstructed potential is relative to the specimen's mean: a
     uniform slab shifts the phase of the whole wave and leaves no contrast.
-    With ``dose_per_angstrom`` set to each tilt's mean counts per unit area,
+    With ``dose_per_tilt`` set to each tilt's mean counts per unit area,
     the volume is the potential's departure from that mean, and the empty
     space beside it stands for more of the same specimen rather than vacuum.
 
@@ -90,11 +90,11 @@ class TomogramReconstructor(_BaseReconstructor):
         Per-tilt CTF parameters; each value has leading dimension ``N_tilts``.
     voltage : float
         Electron beam accelerating voltage in kV.
-    dose_per_angstrom : float or torch.Tensor
+    dose_per_tilt : float or torch.Tensor
         Electron dose (fluence) per tilt image in e⁻/Å². Scalar, or a 1-D
         tensor of length ``N_tilts`` giving a separate dose for each tilt, as
         `Exposure.tilt_series` holds it. The forward model predicts electron
-        counts per pixel, ``dose_per_angstrom * voxel_size**2 * |CTF(psi)|²``,
+        counts per pixel, ``dose_per_tilt * voxel_size**2 * |CTF(psi)|²``,
         and the loss divides each tilt's squared residual by that tilt's
         expected counts per pixel, its Poisson variance.
     tilt : TiltGeometry, optional
@@ -181,7 +181,7 @@ class TomogramReconstructor(_BaseReconstructor):
         translations: torch.Tensor,
         ctf_params: dict[str, torch.Tensor],
         voltage: float,
-        dose_per_angstrom: float | torch.Tensor,
+        dose_per_tilt: float | torch.Tensor,
         tilt: TiltGeometry = TiltGeometry(),
         lr: float | None = None,
         use_fov_mask: bool = True,
@@ -282,14 +282,14 @@ class TomogramReconstructor(_BaseReconstructor):
         # Expected electrons per pixel for each tilt, the scale of the
         # predicted counts and the Poisson variance the loss divides by.
         n_tilts = len(quaternions)
-        dose = torch.as_tensor(dose_per_angstrom, dtype=torch.float32).flatten()
+        dose = torch.as_tensor(dose_per_tilt, dtype=torch.float32).flatten()
         if dose.numel() not in (1, n_tilts):
             raise ValueError(
-                f"dose_per_angstrom has {dose.numel()} entries; expected 1 or "
+                f"dose_per_tilt has {dose.numel()} entries; expected 1 or "
                 f"one per tilt ({n_tilts})"
             )
         if not bool((dose > 0).all()):
-            raise ValueError("dose_per_angstrom must be positive")
+            raise ValueError("dose_per_tilt must be positive")
         self.register_buffer(
             "dose_per_pixel", dose.expand(n_tilts).clone() * voxel_size**2
         )

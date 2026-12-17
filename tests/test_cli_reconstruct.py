@@ -191,10 +191,7 @@ def test_every_config_field_is_forwarded_or_deliberately_held_back() -> None:
     fields the pipeline consumes itself. There is no third category, and a
     field that fell into one would be accepted by the CLI and then ignored.
     """
-    from specter.pipelines._reconstruct import (
-        _GHOSTBUSTER_NAMES,
-        _NON_GHOSTBUSTER_FIELDS,
-    )
+    from specter.pipelines._reconstruct import _NON_GHOSTBUSTER_FIELDS
     from specter.settings import Propagation
 
     config = ReconstructionConfig(cs_path="a.cs", images_path="b.mrc", dose=1)
@@ -207,12 +204,7 @@ def test_every_config_field_is_forwarded_or_deliberately_held_back() -> None:
     assert propagation_fields - {"alpha"} <= _NON_GHOSTBUSTER_FIELDS
     assert "alpha" in kwargs
     assert isinstance(kwargs["propagation"], Propagation)
-    # Three inputs reach Ghostbuster under its own argument names.
-    forwarded = {field for field in all_fields - _NON_GHOSTBUSTER_FIELDS}
-    renamed = {_GHOSTBUSTER_NAMES.get(field, field) for field in forwarded}
-    assert renamed == set(kwargs) - {"propagation"}
-    assert kwargs["cs_file"] == "a.cs" and kwargs["mrc_file"] == "b.mrc"
-    assert kwargs["dose_per_angstrom"] == 1
+    assert all_fields == (set(kwargs) - {"propagation"}) | _NON_GHOSTBUSTER_FIELDS
 
 
 @pytest.mark.parametrize("alpha", [None, 0.0, 0.25])
@@ -355,7 +347,7 @@ def test_run_reconstruction_writes_a_numbered_job_directory(
 
     job = json.loads((job_dir / "job.json").read_text())
     assert job["project"] is None
-    assert job["params"]["dose_per_angstrom"] == 40.0
+    assert job["params"]["dose"] == 40.0
     # results_summary()'s hparams (voxel_size etc.) and metrics, folded in
     # rather than written to their own file.
     assert job["params"]["results"]["voxel_size"]
@@ -424,7 +416,7 @@ def test_run_reconstruction_halfsets_share_one_job(
 
     job = json.loads((job_dir / "job.json").read_text())
     assert job["status"] == "complete"
-    assert job["params"]["dose_per_angstrom"] == 40.0
+    assert job["params"]["dose"] == 40.0
     # Fields job.create's Ghostbuster-argument introspection can't see on its
     # own (test_run isn't a Ghostbuster constructor arg) still land in
     # job.json, logged separately by run_reconstruction.

@@ -90,7 +90,7 @@ def gb_kwargs(
         translations=torch.tensor([[0.0, 0.0]]),
         ctf_params=full_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
     )
 
 
@@ -192,7 +192,7 @@ def test_higher_order_aberration_changes_output(
         quaternions=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
         translations=torch.tensor([[0.0, 0.0]]),
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.0, scattering_model="projection"),
     )
     without = {"dfu": torch.tensor([5000.0]), "cs": torch.tensor([2.7])}
@@ -214,7 +214,7 @@ def test_bfactor_damps_ghostbuster_output(tiny_volume: torch.Tensor) -> None:
         quaternions=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
         translations=torch.tensor([[0.0, 0.0]]),
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.0, scattering_model="projection"),
     )
     params_no_b = {"dfu": torch.tensor([5000.0]), "cs": torch.tensor([2.7])}
@@ -237,7 +237,7 @@ def test_bfactor_kwarg_matches_ctf_params_bfactor(tiny_volume: torch.Tensor) -> 
         quaternions=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
         translations=torch.tensor([[0.0, 0.0]]),
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.0, scattering_model="projection"),
     )
     params = {"dfu": torch.tensor([5000.0]), "cs": torch.tensor([2.7])}
@@ -258,7 +258,7 @@ def test_bfactor_kwarg_overrides_ctf_params_bfactor(tiny_volume: torch.Tensor) -
         quaternions=torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
         translations=torch.tensor([[0.0, 0.0]]),
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.0, scattering_model="projection"),
     )
     params = {
@@ -304,7 +304,7 @@ def test_scale_multiplies_the_signal_about_the_flat_level(gb_kwargs: dict) -> No
     idx = torch.tensor([0, 1])
     out = model.forward(idx).detach()
     images = out + torch.randn_like(out)
-    level = model.dose_per_angstrom * model.voxel_size**2
+    level = model.dose * model.voxel_size**2
     expected = level + torch.tensor([0.5, 1.5])[:, None, None] * (out - level)
     loss = model._compute_loss(out, images, idx)
     assert torch.allclose(loss, ((expected - images) ** 2).mean(), rtol=1e-5)
@@ -360,7 +360,7 @@ def test_configure_optimizers_all_schedulers(
         translations=torch.zeros(n_particles, 2),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         lr=0.1,
         scheduler=scheduler,
         propagation=Propagation(scattering_model="projection"),
@@ -384,7 +384,7 @@ def test_configure_optimizers_unknown_scheduler_raises(
         translations=torch.zeros(1, 2),
         ctf_params=full_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         lr=0.1,
         scheduler="BogusScheduler",
         propagation=Propagation(scattering_model="projection"),
@@ -411,7 +411,7 @@ def test_kmask_zeros_high_frequencies(
         translations=torch.zeros(1, 2),
         ctf_params=full_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         lr=0.1,
         kmask=ball3d(n, n // 2),
         propagation=Propagation(scattering_model="projection"),
@@ -447,7 +447,7 @@ def test_run_dir_writes_expected_artifacts(
         translations=torch.zeros(n_particles, 2),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         lr=0.1,
         symmetry="C2",
         kmask=ball3d(n, n),
@@ -496,7 +496,7 @@ def test_on_train_epoch_end_applies_symmetry(
         translations=torch.zeros(1, 2),
         ctf_params=full_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         symmetry="C2",
         symmetry_mode="real",
         symmetry_batchsize=4,
@@ -538,7 +538,7 @@ def test_fsc_ref_and_cryosparc_ref_load_from_file(
         translations=torch.zeros(1, 2),
         ctf_params=full_ctf_params,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         fsc_ref=ref_path,
         cryosparc_ref=cs_path,
         propagation=Propagation(scattering_model="projection"),
@@ -567,7 +567,7 @@ def _binding_kwargs(tiny_volume: torch.Tensor, ctf: dict) -> dict:
         translations=torch.tensor([[0.0, 0.0]]),
         ctf_params=ctf,
         voltage=300.0,
-        dose_per_angstrom=2.0,
+        dose=2.0,
         propagation=Propagation(alpha=0.1, scattering_model="multislice"),
         lr=1e-2,
         lr_R=1e-3,

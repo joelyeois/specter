@@ -109,6 +109,11 @@ def test_surface_tells_the_ewald_signs_apart() -> None:
 
 
 def test_surface_gradients_match_finite_differences() -> None:
+    # Seeded: the poses, shifts and directions come off the global stream,
+    # which a parallel run leaves in any state. About 1 draw in 30 gives a
+    # shift derivative some 100 times smaller than usual (2e-7 against 2e-5),
+    # where the transform's own error (3e-10) exceeds the relative tolerance.
+    torch.manual_seed(0)
     volume = _compact_object(13, torch.float64).requires_grad_()
     quaternions = roma.random_unitquat(3, dtype=torch.float64)
     shifts = torch.randn(3, 2, dtype=torch.float64).requires_grad_()

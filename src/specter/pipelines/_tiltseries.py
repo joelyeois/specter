@@ -13,7 +13,12 @@ import dataclasses
 import json
 import logging
 import os
+import multiprocessing
+import queue
 import time
+import traceback
+from collections.abc import Callable
+from typing import Any, cast
 from pathlib import Path
 
 import torch
@@ -197,11 +202,14 @@ def run_tilt_series(
 
     specter.set_verbosity(logging.INFO)
     devices = parse_device(resolve_available_device(config.device))
-    if devices.is_multi:
+    if devices.is_multi and any(not d.startswith("cuda") for d in devices.devices):
         raise ValueError(
-            "run_tilt_series: multi-device strings (e.g. '0,1,2') aren't "
-            "supported -- a tilt series is generated as a single volume, not "
-            "batched across particles. Pass a single device, e.g. 'cuda:0'."
+            f"run_tilt_series: device={config.device!r} lists several devices; "
+            "a list may name GPUs only (e.g. '0,1,2,3')."
+        )
+    if len(set(devices.devices)) != len(devices.devices):
+        raise ValueError(
+            f"run_tilt_series: device={config.device!r} names a GPU twice."
         )
     device_target = devices.primary
 
@@ -302,23 +310,25 @@ def run_tilt_series(
 
     with _tracked_output_dir(config, "tiltseries") as output_dir:
         # --- Generating ---
-        section(f"Generating tilt series on {device_target}")
+        where = ", ".join(devices.devices)
+        section(f"Generating tilt series on {where}")
+
+        image_tilt = _TiltImager(
+            microscope,
+            ctf,
+            exposure,
+            config.coincidence_radius,
+            run_seed,
+            config.save_exitwaves,
+        )
         images_list: list[torch.Tensor] = []
         exitwaves_list: list[torch.Tensor] = []
-        with torch.no_grad():
-            for i in track(range(config.n_tilts), description="Generating tilt series"):
-                one = slice(i, i + 1)
-                waves = series.scatter(i, device=device_target)
-                if config.save_exitwaves:
-                    exitwaves_list.append(waves.pixels().cpu())
-                image = microscope.image(
-                    waves,
-                    ctf,
-                    exposure[one],
-                    coincidence_radius=config.coincidence_radius,
-                    seed=run_seed,
-                )
-                images_list.append(image.array.cpu())
+        for image, exitwave in _image_tilts(
+            series, list(devices.devices), config.n_tilts, image_tilt
+        ):
+            images_list.append(image)
+            if exitwave is not None:
+                exitwaves_list.append(exitwave)
         images = torch.cat(images_list)  # (n_tilts, H, W)
         exitwaves = torch.cat(exitwaves_list) if config.save_exitwaves else None
 
@@ -569,3 +579,171 @@ def _deform_picks(
             row["xyz_rotation_matrix"] = (turns[n] @ rotation).tolist()
         out.append(row)
     return out
+
+
+@dataclasses.dataclass
+class _TiltImager:
+    """
+    One tilt's detected image, and its exit wave when kept, on the host.
+
+    An object rather than a closure, so that it pickles into the processes
+    of a multi-device run with the series.
+    """
+
+    microscope: _Microscope
+    ctf: CTF
+    exposure: Exposure
+    coincidence_radius: torch.Tensor | float
+    seed: int | None
+    save_exitwaves: bool
+
+    def __call__(
+        self, series: TiltSeries, i: int, device: str
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        waves = series.scatter(i, device=device)
+        exitwave = waves.pixels().cpu() if self.save_exitwaves else None
+        image = self.microscope.image(
+            waves,
+            self.ctf,
+            self.exposure[i : i + 1],
+            coincidence_radius=self.coincidence_radius,
+            seed=self.seed,
+        )
+        return image.array.cpu(), exitwave
+
+
+_TiltResult = tuple[torch.Tensor, torch.Tensor | None]
+
+
+def _tilt_worker(
+    series: TiltSeries,
+    device: str,
+    image_tilt: Callable[[TiltSeries, int, str], _TiltResult],
+    pending: Any,
+    done: Any,
+    threads: int,
+) -> None:
+    """
+    Image the tilts `pending` hands out on `device` until it hands out None.
+
+    Module-level so it survives pickling into a spawned process. Each result,
+    or the traceback of the error that ended the worker, goes to `done`.
+    """
+    torch.set_num_threads(threads)
+    torch.cuda.set_device(torch.device(device))
+    try:
+        with torch.no_grad():
+            while (i := pending.get()) is not None:
+                image, exitwave = image_tilt(series, i, device)
+                # As arrays, which pickle by value: a tensor crosses as a
+                # handle to this process's memory, gone once it exits.
+                done.put(
+                    (
+                        i,
+                        image.numpy(),
+                        None if exitwave is None else exitwave.numpy(),
+                        None,
+                    )
+                )
+    except BaseException:  # reported to the parent, then re-raised
+        done.put((-1, None, None, traceback.format_exc()))
+        raise
+
+
+def _image_tilts(
+    series: TiltSeries,
+    devices: list[str],
+    n_tilts: int,
+    image_tilt: Callable[[TiltSeries, int, str], _TiltResult],
+) -> list[_TiltResult]:
+    """
+    Every tilt's ``image_tilt(series, i, device)``, in tilt order.
+
+    With several devices each gets a spawned process and a replica of the
+    series (`TiltSeries._replica`), and each process takes the next tilt not
+    yet started until none is left, so that the slower high tilts even out.
+    Processes rather than threads: a tilt is many small kernels launched from
+    Python, and threads sharing one interpreter took a 41-tilt series from
+    271 s on one L40 only to 149 s on two and 170 s on four. The tilts are
+    independent: each is rendered for its own exposure and its noise is
+    drawn from the run's seed and its index, so a tilt's image does not
+    depend on the device or the order the tilts are taken in.
+
+    Parameters
+    ----------
+    series : TiltSeries
+        The prepared series.
+    devices : list of str
+        The compute devices.
+    n_tilts : int
+        Tilts to image.
+    image_tilt : callable
+        ``(series, i, device) -> (image, exit wave or None)``, on the host;
+        picklable when there are several devices.
+
+    Returns
+    -------
+    list of tuple
+        One ``(image, exit wave or None)`` per tilt.
+    """
+    results: list[_TiltResult | None] = [None] * n_tilts
+    if len(devices) == 1:
+        with torch.no_grad():
+            for i in track(range(n_tilts), description="Generating tilt series"):
+                results[i] = image_tilt(series, i, devices[0])
+        return cast(list[_TiltResult], results)
+
+    # On the host, so that the replicas pickle as shared memory rather than
+    # as device memory; each process places its own on its device.
+    series.place("cpu")
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    ctx = multiprocessing.get_context("spawn")
+    pending = ctx.Queue()
+    done = ctx.Queue()
+    for i in range(n_tilts):
+        pending.put(i)
+    for _ in devices:
+        pending.put(None)
+    threads = max(1, (os.cpu_count() or 1) // len(devices))
+    workers = [
+        ctx.Process(
+            target=_tilt_worker,
+            args=(series._replica(), device, image_tilt, pending, done, threads),
+            daemon=True,
+        )
+        for device in devices
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        for _ in track(range(n_tilts), description="Generating tilt series"):
+            # Polled, so that a worker that dies without reporting is noticed.
+            while True:
+                try:
+                    i, image, exitwave, error = done.get(timeout=5.0)
+                    break
+                except queue.Empty:
+                    dead = [
+                        (d, w.exitcode)
+                        for d, w in zip(devices, workers, strict=True)
+                        if w.exitcode not in (None, 0)
+                    ]
+                    if dead:
+                        detail = ", ".join(f"{d} (exit {c})" for d, c in dead)
+                        raise RuntimeError(
+                            f"run_tilt_series: worker(s) failed: {detail}"
+                        ) from None
+            if error is not None:
+                raise RuntimeError(f"run_tilt_series: a worker failed:\n{error}")
+            results[i] = (
+                torch.from_numpy(image),
+                None if exitwave is None else torch.from_numpy(exitwave),
+            )
+        for worker in workers:
+            worker.join()
+    finally:
+        for worker in workers:
+            if worker.is_alive():
+                worker.terminate()
+    return cast(list[_TiltResult], results)

@@ -129,3 +129,58 @@ def test_an_oom_mid_render_moves_one_more_field_off_and_retries(monkeypatch) -> 
     assert series._homes["spectrum"].type == "cpu"
     assert series._homes["_solvent"].type == "cuda"
     assert torch.equal(got, want)
+
+
+def _scatter_tilt(series: TiltSeries, i: int, device: str):
+    return series.scatter(i, device=device).array.cpu(), None
+
+
+@pytest.mark.parametrize(
+    "devices",
+    [
+        ["cuda:0", "cuda:0", "cuda:0"],
+        pytest.param(
+            ["cuda:0", "cuda:1"],
+            marks=pytest.mark.skipif(
+                torch.cuda.device_count() < 2, reason="needs two GPUs"
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("motion_variance", [None, 0.38])
+def test_tilts_shared_among_devices_image_what_one_device_does(
+    devices: list[str], motion_variance: float | None
+) -> None:
+    """
+    Each device images the tilts it takes with a replica of the series, which
+    renders its own volume and shares the fields it only reads: the stack is
+    the one device's to the bit, whichever device takes which tilt. Three
+    replicas on one device exercise the sharing without a second GPU.
+    """
+    from specter.pipelines._tiltseries import _image_tilts
+
+    n = 5
+    doses = torch.linspace(2.0, 4.0, n) if motion_variance else 3.0
+
+    def series() -> TiltSeries:
+        volume = torch.zeros(1, 24, 64, 64)
+        volume[:, 8:16, 20:44, 20:44] = 3.0
+        with limited_cpu_threads(1):
+            return Sample.from_volume(volume, 2.0).tilt_series(
+                Poses.tilt_series(torch.linspace(-60.0, 60.0, n), axis="y"),
+                Exposure.tilt_series(doses, n, n_frames=4),
+                voltage=300.0,
+                micrograph_size=48,
+                ice=Ice(model="random", motion_variance=motion_variance),
+                damaged=True,
+                interpolation="cubic",
+                seed=5,
+                propagation=MULTISLICE_MFP,
+            )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        want = _image_tilts(series(), ["cuda:0"], n, _scatter_tilt)
+        got = _image_tilts(series(), devices, n, _scatter_tilt)
+    for (a, _), (b, _) in zip(got, want, strict=True):
+        assert torch.equal(a, b)

@@ -128,12 +128,13 @@ chunking, which is not a config field.
 
 ### One device per run
 
-`specter simulate micrograph` and `specter simulate tiltseries` run on one
-device. Each micrograph needs its own ice and crowding drawn between forward
-passes (`Field.draw`), and a single micrograph at `micrograph_size` is already
-the unit of work that fills a GPU, so there is no batch to divide among
-devices. Several micrographs are generated faster by running one invocation
-per device.
+`specter simulate micrograph` runs on one device. Each micrograph needs its own
+ice and crowding drawn between forward passes (`Field.draw`), and a single
+micrograph at `micrograph_size` is already the unit of work that fills a GPU,
+so there is no batch to divide among devices. Several micrographs are
+generated faster by running one invocation per device. A tilt series can be
+divided among devices; see
+[Several GPUs](#several-gpus).
 
 ### Cost of an ice profile
 
@@ -166,6 +167,35 @@ Three settings trade accuracy or memory against time:
 The shipped tomogram at 5 Å (300 × 1200 × 1200 voxels) builds in 50 s, and its
 41-tilt series takes 5 min 28 s on one GPU; see
 [Generate a tilt series](tilt-series.md).
+
+### Several GPUs
+
+`device = "0,1,2,3"` divides a tilt series among the listed GPUs. The series is
+prepared once, on the first of them. Each GPU then runs in a process of its
+own with a replica of the series, which shares the fields it only reads
+through host shared memory and renders its own volume for each exposure. The
+processes take the next tilt not yet started until none remain, so that the
+slower high tilts are spread among them. Every tilt is rendered for its own
+exposure and its noise is drawn from the run's seed and the tilt's index, so
+the series is identical to the bit to the one a single GPU makes. The fields
+are placed on each GPU as for one
+([Specimens larger than the device](#specimens-larger-than-the-device)), so
+every GPU needs room for the volume and its absorption field.
+
+The generation phase, which follows the preparation and is the part that is
+divided, took:
+
+| Specimen | 1 GPU | 2 GPUs | 4 GPUs |
+|---|---|---|---|
+| Shipped tomogram, 300 × 1200 × 1200 at 5 Å, 41 tilts | 270 s | 151 s | 85 s |
+| 640 × 1280 × 3086 at 3.4 Å, damaged, 21 tilts | 464 s | | 160 s |
+
+The second specimen uses the settings of the table in the next section. The
+four-GPU runs fall short of a fourfold speedup by the start of the processes
+and the copy of the fields into shared memory. Threads in one process scale
+worse: a tilt launches many small kernels from Python, which one interpreter
+serialises, and four GPUs took 170 s on the shipped tomogram against 149 s for
+two.
 
 ### Specimens larger than the device
 

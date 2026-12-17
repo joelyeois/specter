@@ -326,7 +326,8 @@ point is, and how it is turned, at each tilt.
   `"cubic"` (default) is a cubic B-spline and `"linear"` is trilinear. See
   [Specimen deformation](../concepts/specimen-deformation.md#sampling-the-bent-specimen).
 
-The command runs on one device.
+`device = "0,1,2,3"` divides the tilts among several GPUs and gives the same
+series as one ([Several GPUs](performance.md#several-gpus)).
 [Performance and memory](performance.md#tilt-series) gives the cost of
 `pad_fft`, `interpolation` and specimen damage, and what the command holds in
 memory.

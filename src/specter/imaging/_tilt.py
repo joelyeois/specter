@@ -14,6 +14,7 @@ wave, which the lens and camera stages image like any other.
 from __future__ import annotations
 
 import contextlib
+import copy
 import math
 import warnings
 from collections.abc import Callable
@@ -317,6 +318,51 @@ class _TiltSolvent:
         else:
             ice.mul_(self.free[0])
         return self.fit(ice[None])
+
+
+@dataclass(frozen=True)
+class _SolventFit:
+    """
+    A tilt's ice fitted to its series' volume as the series' own fields were:
+    padded for the tilt range, given the spline's (and the bend's) vacuum
+    margin, and low-passed by the objective aperture when there is one.
+
+    An object rather than a closure, so that a series pickles into a process
+    of its own (`TiltSeries._replica`).
+    """
+
+    micrograph_size: int
+    quaternions: torch.Tensor
+    edge_margin: int
+    taper_width: int
+    z_taper_width: int
+    pad_volume: bool
+    canvas_nxy: int
+    lift: int
+    voxel_size: float
+    voltage: float
+    objective_aperture: float | None
+
+    def __call__(self, v: torch.Tensor) -> torch.Tensor:
+        fitted, _ = fit_volume_to_tilt(
+            v,
+            self.micrograph_size,
+            self.quaternions,
+            self.edge_margin,
+            self.taper_width,
+            self.z_taper_width,
+            self.pad_volume,
+            log=False,
+            canvas_nxy=self.canvas_nxy,
+        )
+        if self.lift:
+            fitted = torch.nn.functional.pad(fitted, (0, 0, 0, 0, self.lift, self.lift))
+        if self.objective_aperture is None:
+            return fitted
+        with torch.no_grad():
+            return aperture_lowpass_isotropic(
+                fitted, self.voxel_size, self.objective_aperture, self.voltage
+            )
 
 
 # How `TiltSeries._residents` names its fields to the user.
@@ -682,7 +728,19 @@ class TiltSeries:
                 exposure.n_frames or 1,
                 exposure.weights,
                 exposure.weights_max_frequency,
-                lambda v: lowpass(fit(v, log=False)),
+                _SolventFit(
+                    micrograph_size,
+                    poses.quaternions,
+                    edge_margin,
+                    tilt.taper_width,
+                    tilt.z_taper_width,
+                    pad_volume,
+                    canvas_nxy,
+                    lift,
+                    voxel_size,
+                    voltage,
+                    objective_aperture,
+                ),
                 displaced_mean,
             )
             del free, captured
@@ -752,6 +810,7 @@ class TiltSeries:
         self._homes: dict[str, torch.device] = {}
         self._compute: torch.device = self.volume.device
         self._device_budget: int | None = None
+        self._volume_shared = False
 
     def __len__(self) -> int:
         return len(self.poses)
@@ -851,6 +910,13 @@ class TiltSeries:
         return None if t is None else t.device
 
     def _move(self, name: str, device: torch.device) -> None:
+        if name == "volume" and self._volume_shared:
+            # A replica's volume is rendered into: its own buffer, where it
+            # is placed, never the tensor it shares with its source.
+            shared = self.volume
+            self.volume = torch.empty(shared.shape, dtype=shared.dtype, device=device)
+            self._volume_shared = False
+            return
         if self._field_device(name) in (None, device):
             return
         spectrum = self._spectrum
@@ -942,6 +1008,45 @@ class TiltSeries:
         # fitted there: off the device it fetches geometry-bounded blocks
         # per z-chunk, so device memory stays bounded by the query geometry.
         self.scattering.to(device)
+
+    def _replica(self) -> TiltSeries:
+        """
+        A copy of the series to image other tilts with on another device.
+
+        The copy shares every field it only reads (the absorption, the
+        spectra, the solvent remainder, the dry specimen and the geometry), so
+        a field both keep on the host is held once. It owns what changes per
+        tilt: the volume each tilt is rendered into when the series renders
+        one, its propagator, the spectra's scratch and its placement. Placing
+        it on a device copies the shared fields that fit there.
+
+        Returns
+        -------
+        TiltSeries
+            Imaging every tilt as this series does.
+        """
+        twin = copy.copy(self)
+        twin.scattering = copy.deepcopy(self.scattering)
+        if self._spectrum is not None:
+            twin._spectrum = copy.copy(self._spectrum)
+            twin._spectrum._work = None
+            twin._spectrum._work_device = None
+        series = self._solvent_series
+        if series is not None:
+            twin._solvent_series = copy.copy(series)
+            twin._solvent_series.spectrum = copy.copy(series.spectrum)
+            twin._solvent_series.spectrum._work = None
+            twin._solvent_series.spectrum._work_device = None
+            if self._tilt_dry is None:
+                twin._solvent = None
+        twin._volume_shared = self._spectrum is not None or self._tilt_dry is not None
+        twin._rendered = None
+        twin._solvent_dose = None
+        twin._kept = None
+        twin._kept_device = None
+        twin._reported = None
+        twin._homes = {}
+        return twin
 
     def _evict(self) -> bool:
         """Take one more field off the device; False if none is left on it."""

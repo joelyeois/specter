@@ -10,6 +10,58 @@ EPYC 7763 (128 threads) and 503 GB of RAM. Absolute times are specific to that
 hardware. The scaling with box size, voxel size and cell size is the part that
 transfers to other machines.
 
+## Measured run times
+
+Each row is a complete command, from process start to exit, including model
+loading and the writing of every output, with the structure and ice caches
+already populated. Times are the mean of three runs on one otherwise idle
+GPU, after one untimed run. The device peak is the sampled `nvidia-smi` total
+for the process, which includes the CUDA context and the allocator's cache;
+the host peak is the maximum resident set size.
+
+| Command | Workload | Wall time | Device peak | Host peak |
+|---|---|---|---|---|
+| `simulate particles` | `configs/particle.toml`, 100 particles of 256 px at 1 Å | 21 s | 3.5 GiB | 1.8 GiB |
+| `simulate particles` | 100 particles of 512 px at 0.731 Å in 1250 Å of ice (1709 slices), crowded, damaged, with inelastic absorption and a 40-frame detector | 185 s | 16.5 GiB | 2.5 GiB |
+| `simulate particles` | the same, with `slice_thickness = 2.924` | 117 s | 16.5 GiB | 2.5 GiB |
+| `simulate micrograph` | `configs/micrograph.toml`, 4096 px, 500 Å of ice | 55 s | 15.4 GiB | 4.6 GiB |
+| `simulate tiltseries` | `configs/tiltseries.toml`, 61 tilts of a 300 × 1200 × 1200 tomogram at 5 Å | 321 s | 15.5 GiB | 15.1 GiB |
+| `build tomogram` | the `configs/tomogram.toml` scene over 1500 × 6000 × 6000 Å at 10 Å | 44 s | 4.3 GiB | 4.4 GiB |
+| `build tomogram` | the same at 5 Å | 73 s | 9.5 GiB | 4.6 GiB |
+| `build tomogram` | the same at 2 Å (one run) | 410 s | 9.1 GiB | 94.2 GiB |
+
+The second particle row is the EMPIAR-11377 dataset twin
+([Simulate a dataset twin](dataset-twin.md)), with poses and defoci read from
+the experimental particles.
+
+### Comparison with Parakeet
+
+The same 100 particles were simulated with Parakeet 0.6.8 (Parkhurst et al.
+2021) at the same poses, defoci, pixel size, box and ice thickness, with its
+ice, radiation-damage, zero-loss inelastic and detector DQE models enabled,
+one particle at a time on one GPU, and the sample rebuilt in every run. Three
+runs on separate days took 269 to 274 s, at 0.5 GiB of device memory and
+0.5 GiB of host memory.
+
+| Program | Slice thickness | Wall time |
+|---|---|---|
+| SPECTER | 0.731 Å, one voxel (the default) | 185 s |
+| SPECTER | 2.924 Å | 117 s |
+| Parakeet 0.6.8 | 3 Å (its default) | 269–274 s |
+
+At its default slice thickness SPECTER propagates four times as many slices
+as Parakeet and completes the run in 0.68 of the time; at a comparable slice
+thickness it takes 0.43 of the time. The 2.924 Å slices change the twin's
+noise-free images by 1.1% of their contrast (see
+[Slice thickness](../concepts/scattering/multislice.md#slice-thickness-slice_thickness)). The two programs model
+the acquisition differently, so the comparison is of the time each takes for
+its own model of the same particles. SPECTER's model of this row includes
+explicit water molecules, neighbouring copies of the particle, specimen damage
+by the accumulated dose, absorption from inelastic mean free paths and
+coincidence loss over 40 detector frames. Memory favours Parakeet: SPECTER
+holds a 2048² propagation grid (the padded box at twofold oversampling) and
+the template's posed fields.
+
 ## Particle stacks
 
 ### Batch size
@@ -87,7 +139,9 @@ propagated as soon as it is complete (`Field.scatter`). Peak device memory is
 therefore a few slab canvases and the propagating wave. The host holds the ice
 tiles within reach of the current slab and not the volume, which at
 500 × 4096 × 4096 voxels would be 33.5 GB in float32. The exit wave equals the
-one the assembled volume gives.
+one the assembled volume gives. A micrograph of `configs/micrograph.toml`
+takes 55 s at a peak of 15.4 GiB of device memory and 4.6 GiB of host memory
+([Measured run times](#measured-run-times)).
 
 The following settings act on the whole volume: saving the clean exit waves,
 the dose envelope on the specimen (`dose_envelope` with
@@ -170,6 +224,15 @@ detected one, so a caller keeps only what it needs. `TiltSeries.scatter`
 propagates the padded volume itself and not a copy of it. The
 [tilt-series memory comparison](../assets/tiltseries-memory/README.md) gives
 the measured GPU memory, timings, and matching image and Fourier figures.
+
+The ice is drawn one layer of tiles at a time. The random draws of every tile
+(the library configuration, the centre of its crop and its rotation) are
+made first, in a fixed order, so the molecules do not depend on the layering.
+A layer's molecules are generated when the first slab that reads them is
+blended, and released after the last. For the shipped 61-tilt series of a 5 Å tomogram,
+whose ice holds 1.8 × 10⁹ water molecules, the host peak is 15 GiB; generating
+every molecule at once holds 88 GiB. Seam relaxation (`relax_steps > 0`)
+couples the whole canvas and still generates it at once.
 
 Three settings trade accuracy or memory against time:
 
@@ -494,6 +557,12 @@ the damage and solvent-exposure filters that the probes share with
   Gray, S. K., & Sankaranarayanan, S. K. R. S. (2019). Machine learning
   coarse grained models for water. *Nature Communications*, 10(1), 379.
   [doi:10.1038/s41467-018-08222-6](https://doi.org/10.1038/s41467-018-08222-6)
+- Parkhurst, J. M., Dumoux, M., Basham, M., Clare, D., Siebert, C. A.,
+  Varslot, T., Kirkland, A., Naismith, J. H., & Evans, G. (2021). Parakeet: a
+  digital twin software pipeline to assess the impact of experimental
+  parameters on tomographic reconstructions for cryo-electron tomography.
+  *Open Biology*, 11(10), 210160.
+  [doi:10.1098/rsob.210160](https://doi.org/10.1098/rsob.210160)
 - Verlet, L. (1967). Computer "experiments" on classical fluids. I.
   Thermodynamical properties of Lennard-Jones molecules. *Physical Review*,
   159(1), 98–103.

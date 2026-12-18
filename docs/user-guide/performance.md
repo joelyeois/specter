@@ -193,17 +193,20 @@ differ by one count on about 0.01% of the pixels, and two runs on one GPU and
 on four differ by the same.
 
 Eight micrographs of `configs/micrograph.toml` (4096 px, 500 Å of ice) took
-the following times to generate:
+the following times, for the whole command:
 
 | 1 GPU | 2 GPUs | 4 GPUs |
 |---|---|---|
-| 349–390 s | 183 s | 181 s |
+| 362 s | 198 s | 111–122 s |
 
-Two GPUs halve the time and four take no less than two. A micrograph is
-assembled in host memory, and the processes share the host's cores and its
-memory bandwidth, so beyond two GPUs the host and not the devices sets the
-time. A tilt series, propagated from a volume resident on each device, scales
-further ([Several GPUs](#several-gpus)).
+A micrograph takes 44 s on any number of GPUs, and the host load stays below
+a fifth of its threads, so the GPUs do not contend for the host. The time
+follows the number of micrographs each GPU makes, plus two fixed costs: about
+14 s outside generation (process start, the template, the ice library and the
+output), and 7–13 s for each worker process to start before its first
+micrograph. Eight micrographs on four GPUs are two per GPU, so these fixed
+costs are about a fifth of the time; a run with more micrographs per GPU
+approaches a speedup equal to the number of GPUs.
 
 ### Cost of an ice profile
 

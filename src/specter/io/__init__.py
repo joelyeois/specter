@@ -2,6 +2,7 @@ from ._common import ParticleParameters
 from ._convert import convert_csfile_to_starfile
 from ._cryosparc import (
     extract_parameters_from_csfile,
+    particle_ctf_groups,
     particle_data_signs,
     particle_stack_references,
 )
@@ -25,6 +26,7 @@ from ._relion import (
 
 __all__ = [
     "ParticleParameters",
+    "particle_ctf_groups",
     "load_dose_weights",
     "read_mrc",
     "write_mrc",

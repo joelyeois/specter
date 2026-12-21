@@ -395,6 +395,45 @@ specter reconstruct particles --config reconstruct.toml \
 A run that sets any of the three keeps the Adam result and skips the
 converged solve. [Limitations](#limitations) states what has been validated.
 
+### Astigmatism, defocus and Cs per micrograph
+
+`--ctf_groups` names the unit that shares one transfer-function correction:
+`micrograph` reads `location/micrograph_uid`, then `location/micrograph_path`,
+then `motion/path` (which reference-based motion correction writes once per
+micrograph); `exposure_group` reads `ctf/exp_group_id`. Within each group,
+
+- `--lr_A` refines the astigmatism as two components in Å. The first
+  lengthens each particle's half-astigmatism $(d_u - d_v)/2$ along its own
+  axis, and the second adds astigmatism at 45° to that axis. In vector form,
+  $h(\cos 2\theta, \sin 2\theta)$ becomes
+  $(h + x)\,\hat e + y\,\hat e_\perp$. Two components are used rather than a
+  magnitude and an angle, because the angle wraps and is undefined at zero
+  astigmatism.
+- `--lr_M` refines a mean-defocus offset in Å, added to $d_u$ and $d_v$.
+
+`--lr_Cs` refines one spherical-aberration offset in mm, shared by every
+particle.
+
+A micrograph holds tens of particles, so its correction carries the noise of
+those few images. `--prior_astigmatism` and `--prior_defocus` place a
+zero-mean Gaussian prior, of the given standard deviation in Å, on each
+group's correction. The refined value is then the posterior mode, which
+shrinks a correction determined to $s$ by its data towards zero by the factor
+$\tau^2/(\tau^2 + s^2)$. The prior enters the mean-squared-error loss after
+division by $NP/(2\sigma^2)$, where $N$ is the number of particles, $P$ the
+number of pixels and $\sigma^2$ the batch's mean squared residual, the
+noise variance to the small fraction that the signal contributes.
+
+A run that refines any of these terms writes `ctf_<half>.npz`, which holds
+every particle's refined `dfu`, `dfv`, `dfang` and `cs` in the order of
+the reconstructor's particles, together with the corrections themselves.
+`Reconstructor.exit_waves` and `Reconstructor.images_from_waves` split the
+forward model at the transfer function. With the map and poses held fixed,
+the exit waves of a batch are computed once and only the transfer function
+is differentiated, and the NUFFT's backward is itself differentiable, so
+second derivatives (a Newton step) pass through the anisotropic-magnification
+warp as well.
+
 ## Pairing rows to images
 
 Row *i* of the `.cs` file is slice *i* of the stack. This pairing remains
@@ -468,7 +507,8 @@ behave as documented there.
 ## Limitations
 
 The converged solve holds poses, shifts and defocus fixed. A run that sets
-`--lr_R`, `--lr_T` or `--lr_D` therefore keeps the Adam result and skips
+`--lr_R`, `--lr_T`, `--lr_D`, `--lr_A`, `--lr_M` or `--lr_Cs` therefore
+keeps the Adam result and skips
 the solve, with a warning. The solve also runs only for `--halfset gold`,
 since its prior needs both halves; `--halfset A`, `B` and `all` stop after
 the Adam stage.

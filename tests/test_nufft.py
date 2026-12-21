@@ -123,3 +123,20 @@ def test_double_precision_exact_rotation_at_the_smaller_upsampling(
     rhs = float((V.detach() * grad).sum())
     assert abs(lhs - rhs) / abs(lhs) < 1e-7
     _exact._grid.cache_clear()
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.complex128])
+def test_sample_transform_is_twice_differentiable(dtype: torch.dtype) -> None:
+    """
+    The backward is itself differentiable, so a Hessian taken through it
+    (a Newton step on parameters upstream of an anisomag warp) is exact.
+    """
+    torch.manual_seed(0)
+    freqs = (torch.rand(5, 2, dtype=torch.float64) - 0.5) * 0.8
+    grid = torch.randn(3, 6, 6, dtype=dtype, requires_grad=True)
+
+    def transform(x: torch.Tensor) -> torch.Tensor:
+        return torch.view_as_real(nufft.sample_transform(x, freqs, eps=1e-12))
+
+    assert torch.autograd.gradcheck(transform, (grid,))
+    assert torch.autograd.gradgradcheck(transform, (grid,))

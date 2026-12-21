@@ -413,3 +413,69 @@ def particle_data_signs(csfile_path: str | Path) -> np.ndarray | None:
     """
     found = _sibling_columns(csfile_path, _sign_column)
     return None if found is None else found[0]
+
+
+#: The column each kind of CTF group is read from, in order of preference.
+_CTF_GROUP_COLUMNS: dict[str, tuple[str, ...]] = {
+    # A micrograph's uid where the particles were picked in this project; the
+    # per-micrograph motion file of reference-based motion correction where
+    # the export carries no location (EMPIAR-13202's J130 split).
+    "micrograph": (
+        "location/micrograph_uid",
+        "location/micrograph_path",
+        "motion/path",
+    ),
+    "exposure_group": ("ctf/exp_group_id",),
+}
+
+
+def particle_ctf_groups(
+    csfile_path: str | Path,
+    by: Literal["micrograph", "exposure_group"],
+) -> np.ndarray:
+    """
+    Per-row CTF group of a ``.cs`` file's particles, numbered ``0 .. G-1``.
+
+    The group is the unit one refined astigmatism and mean-defocus correction
+    is shared over (`specter.ghostbuster.Reconstructor`'s ``ctf_groups``).
+    ``"micrograph"`` reads ``location/micrograph_uid``, else
+    ``location/micrograph_path``, else ``motion/path``, which reference-based
+    motion correction writes once per micrograph. ``"exposure_group"`` reads
+    ``ctf/exp_group_id``. Groups are numbered in order of first appearance.
+
+    Parameters
+    ----------
+    csfile_path : str or Path
+        Path of the ``.cs`` file.
+    by : {"micrograph", "exposure_group"}
+        What a group is.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(n,)`` int64 in the file's row order.
+
+    Raises
+    ------
+    ValueError
+        When the file carries none of the columns for `by`.
+    """
+    if by not in _CTF_GROUP_COLUMNS:
+        raise ValueError(
+            f"ctf_groups={by!r} must be one of {sorted(_CTF_GROUP_COLUMNS)}."
+        )
+    dataset = Dataset.load(str(csfile_path))
+    for column in _CTF_GROUP_COLUMNS[by]:
+        if column in dataset:
+            keys = np.asarray(dataset[column])
+            if keys.dtype.kind in "OSU":
+                keys = keys.astype(str)
+            _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
+            # Renumber by first appearance rather than sort order.
+            rank = np.empty(len(first), dtype=np.int64)
+            rank[np.argsort(first)] = np.arange(len(first))
+            return rank[inverse.reshape(-1)]
+    raise ValueError(
+        f"{Path(csfile_path).name} has none of {', '.join(_CTF_GROUP_COLUMNS[by])}; "
+        f"its particles cannot be grouped by {by}."
+    )

@@ -502,10 +502,36 @@ class _SampleTransform(torch.autograd.Function):
     @staticmethod
     def backward(ctx: Any, grad: torch.Tensor) -> tuple[Any, ...]:  # type: ignore[override]
         (pts,) = ctx.saved_tensors
-        cdtype = torch.complex128 if pts.dtype == torch.float64 else torch.complex64
         eps = ctx.eps if _ADJOINT_EPS is None else max(ctx.eps, _ADJOINT_EPS)
-        g = _execute(1, grad.to(cdtype), pts, ctx.shape, eps)
-        return (g.real if ctx.real else g), None, None
+        # The adjoint is itself a differentiable Function, so a gradient taken
+        # with ``create_graph=True`` (a Hessian, a Newton step) sees its
+        # dependence on ``grad``; without it this is the type-1 call alone.
+        g = _SampleAdjoint.apply(grad, pts, ctx.shape, eps, ctx.real)
+        return g, None, None
+
+
+class _SampleAdjoint(torch.autograd.Function):
+    """`_SampleTransform`'s adjoint (type-1); its own backward is the type-2 forward."""
+
+    @staticmethod
+    def forward(  # type: ignore[override]
+        ctx: Any,
+        samples: torch.Tensor,
+        pts: torch.Tensor,
+        shape: tuple[int, ...],
+        eps: float,
+        real: bool,
+    ) -> torch.Tensor:
+        cdtype = torch.complex128 if pts.dtype == torch.float64 else torch.complex64
+        ctx.save_for_backward(pts)
+        ctx.eps = eps
+        g = _execute(1, samples.to(cdtype), pts, shape, eps)
+        return g.real if real else g
+
+    @staticmethod
+    def backward(ctx: Any, grad: torch.Tensor) -> tuple[Any, ...]:  # type: ignore[override]
+        (pts,) = ctx.saved_tensors
+        return _SampleTransform.apply(grad, pts, ctx.eps), None, None, None, None
 
 
 @contextlib.contextmanager

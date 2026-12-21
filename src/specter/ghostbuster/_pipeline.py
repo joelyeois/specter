@@ -6,6 +6,7 @@ a CryoSPARC particle set to a trained `Reconstructor`.
 from __future__ import annotations
 
 import mrcfile
+import numpy as np
 
 from .._defaults import LR_DECAY, SCHEDULER
 from ..io import read_mrc
@@ -80,6 +81,23 @@ class Ghostbuster(_GhostbusterBase):
         Learning rate for defocus offset.
     defocus_offset : float, optional
         Initial defocus offset in Å added to all particles' dfu and dfv.
+    ctf_groups : {"micrograph", "exposure_group"}, optional
+        What shares one refined astigmatism and mean-defocus correction
+        (`specter.io.particle_ctf_groups`). Required by `lr_A` and `lr_M`.
+    lr_A : float, optional
+        Learning rate in Å for each group's astigmatism correction, two
+        components in each particle's own astigmatism frame
+        (`Reconstructor`'s ``astigmatism_offset``).
+    lr_M : float, optional
+        Learning rate in Å for each group's mean-defocus correction.
+    lr_Cs : float, optional
+        Learning rate in mm for a spherical-aberration offset every particle
+        shares.
+    prior_astigmatism : float or tuple of float, optional
+        Standard deviation in Å of the Gaussian prior on each group's
+        astigmatism correction, one value or one per component.
+    prior_defocus : float, optional
+        The same for each group's mean-defocus correction.
     bfactor : float, optional
         Isotropic B-factor envelope in Å² applied in the microscope transfer
         function, damping high-resolution signal. None or 0.0 means no
@@ -189,6 +207,12 @@ class Ghostbuster(_GhostbusterBase):
         lr_T: float | None = None,
         lr_D: float | None = None,
         defocus_offset: float = 0.0,
+        ctf_groups: Literal["micrograph", "exposure_group"] | None = None,
+        lr_A: float | None = None,
+        lr_M: float | None = None,
+        lr_Cs: float | None = None,
+        prior_astigmatism: float | tuple[float, float] | None = None,
+        prior_defocus: float | None = None,
         bfactor: float | None = None,
         scheduler: Scheduler = SCHEDULER,
         lr_decay: float = LR_DECAY,
@@ -231,6 +255,19 @@ class Ghostbuster(_GhostbusterBase):
         images = self._load_particle_images(
             cs_path, indices, images_path, address_by_blob_idx
         )
+        self._ctf_groups: torch.Tensor | None = None
+        if ctf_groups is not None:
+            from ..io import particle_ctf_groups
+
+            rows = particle_ctf_groups(cs_path, ctf_groups)[indices.numpy()]
+            # Numbered over this half's own groups only.
+            _, compact = np.unique(rows, return_inverse=True)
+            self._ctf_groups = torch.as_tensor(compact.reshape(-1), dtype=torch.long)
+            console.print(
+                f"  {int(compact.max()) + 1} CTF groups ({ctf_groups.replace('_', ' ')})"
+            )
+        elif lr_A is not None or lr_M is not None:
+            raise ValueError("lr_A and lr_M need ctf_groups.")
 
         voxel_size = float(
             pixel_size.item() if hasattr(pixel_size, "item") else pixel_size
@@ -281,6 +318,11 @@ class Ghostbuster(_GhostbusterBase):
         self.lr_T = lr_T
         self.lr_D = lr_D
         self.defocus_offset = defocus_offset
+        self.lr_A = lr_A
+        self.lr_M = lr_M
+        self.lr_Cs = lr_Cs
+        self.prior_astigmatism = prior_astigmatism
+        self.prior_defocus = prior_defocus
         self.bfactor = bfactor
         self.scheduler = scheduler
         self.lr_decay = lr_decay
@@ -536,6 +578,12 @@ class Ghostbuster(_GhostbusterBase):
             lr_R=self.lr_R,
             lr_T=self.lr_T,
             lr_D=self.lr_D,
+            ctf_groups=self._ctf_groups,
+            lr_A=self.lr_A,
+            lr_M=self.lr_M,
+            lr_Cs=self.lr_Cs,
+            prior_astigmatism=self.prior_astigmatism,
+            prior_defocus=self.prior_defocus,
             scheduler=self.scheduler,
             lr_decay=self.lr_decay,
             kmask=kmask,

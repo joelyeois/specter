@@ -51,7 +51,18 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
     ("Reference maps", ["fsc_ref", "fsc_mask", "cryosparc_ref"]),
     (
         "Refinement",
-        ["lr_R", "lr_T", "lr_D", "defocus_offset"],
+        [
+            "lr_R",
+            "lr_T",
+            "lr_D",
+            "defocus_offset",
+            "ctf_groups",
+            "lr_A",
+            "lr_M",
+            "lr_Cs",
+            "prior_astigmatism",
+            "prior_defocus",
+        ],
     ),
     (
         "Advanced",

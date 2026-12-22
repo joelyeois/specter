@@ -413,8 +413,10 @@ class ReconstructionConfig:
         ),
     )
     # Per-group (micrograph or exposure group) astigmatism and mean defocus,
-    # and one Cs offset. Validated on EMPIAR-13202 100 kV against a grid
-    # search of the same objective with the map held fixed.
+    # and one Cs offset, stepped by Adam. On EMPIAR-13202 100 kV, Newton steps
+    # on the same parameters with the map held fixed reproduced a grid search
+    # for astigmatism, but not for Cs, which the map absorbs. Adam alongside
+    # the map gave noisier astigmatism and a worse map (user guide, Limitations).
     ctf_groups: Literal["micrograph", "exposure_group"] | None = setting(
         None,
         help=(
@@ -428,18 +430,27 @@ class ReconstructionConfig:
         help=(
             "Learning rate in Angstrom for each CTF group's astigmatism "
             "correction: two components, along each particle's astigmatism "
-            "axis and at 45 degrees to it."
+            "axis and at 45 degrees to it. Experimental: refined alongside the "
+            "map (--lr), the corrections were noisy and the map worse than with "
+            "the map held fixed."
         ),
         check="non_negative",
     )
     lr_M: float | None = setting(
         None,
-        help="Learning rate in Angstrom for each CTF group's mean-defocus correction.",
+        help=(
+            "Learning rate in Angstrom for each CTF group's mean-defocus "
+            "correction. Experimental, as --lr_A is."
+        ),
         check="non_negative",
     )
     lr_Cs: float | None = setting(
         None,
-        help="Learning rate in mm for a spherical-aberration offset all particles share.",
+        help=(
+            "Learning rate in mm for a spherical-aberration offset all particles "
+            "share. Experimental: with the map held fixed the offset is "
+            "underestimated, since the map absorbs most of it."
+        ),
         check="non_negative",
     )
     prior_astigmatism: float | None = setting(

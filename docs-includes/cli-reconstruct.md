@@ -109,9 +109,9 @@ specter reconstruct particles [OPTIONS]
 | `--lr_D` | `FLOAT` | _none_ | Learning rate for the defocus offset every particle shares. Validated as --lr_R is. |
 | `--defocus_offset` | `FLOAT` | `0.0` | Constant offset in Angstrom added to every particle's dfu/dfv. The starting point when --lr_D refinement is enabled. |
 | `--ctf_groups` | `micrograph` \| `exposure_group` | _none_ | What shares one refined astigmatism and mean-defocus correction: micrograph (location/micrograph_uid, else motion/path) or exposure_group (ctf/exp_group_id). Required by --lr_A and --lr_M. |
-| `--lr_A` | `FLOAT` | _none_ | Learning rate in Angstrom for each CTF group's astigmatism correction: two components, along each particle's astigmatism axis and at 45 degrees to it. |
-| `--lr_M` | `FLOAT` | _none_ | Learning rate in Angstrom for each CTF group's mean-defocus correction. |
-| `--lr_Cs` | `FLOAT` | _none_ | Learning rate in mm for a spherical-aberration offset all particles share. |
+| `--lr_A` | `FLOAT` | _none_ | Learning rate in Angstrom for each CTF group's astigmatism correction: two components, along each particle's astigmatism axis and at 45 degrees to it. Experimental: refined alongside the map (--lr), the corrections were noisy and the map worse than with the map held fixed. |
+| `--lr_M` | `FLOAT` | _none_ | Learning rate in Angstrom for each CTF group's mean-defocus correction. Experimental, as --lr_A is. |
+| `--lr_Cs` | `FLOAT` | _none_ | Learning rate in mm for a spherical-aberration offset all particles share. Experimental: with the map held fixed the offset is underestimated, since the map absorbs most of it. |
 | `--prior_astigmatism` | `FLOAT` | _none_ | Standard deviation in Angstrom of a zero-mean Gaussian prior on each group's astigmatism correction, which shrinks a group of few particles towards no correction. None: no prior. |
 | `--prior_defocus` | `FLOAT` | _none_ | The same prior, in Angstrom, on each group's mean-defocus correction. |
 

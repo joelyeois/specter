@@ -531,6 +531,24 @@ offset that every particle shares. Refinement alongside the map, where a rotatio
 the map can trade against the poses, is not validated, and a run that sets
 `--lr` together with any of these is experimental.
 
+`--lr_A`, `--lr_M` and `--lr_Cs` are experimental. The following was measured
+on EMPIAR-13202 at 100 kV (250,048 particles, 7,067 micrographs, Rytov):
+
+- With the map held fixed, Newton steps on the per-micrograph astigmatism,
+  taken with the gradient and Hessian of `Reconstructor.images_from_waves`,
+  reproduced a grid search of the same objective to 1.2 Å (correlation 0.999),
+  and the map rebuilt with them improved from 1.903 to 1.862 Å. The
+  command-line options step with Adam instead, which has not been tested on
+  this dataset with the map held fixed.
+- Refined by Adam alongside the map at a constant learning rate, the
+  astigmatism corrections scattered by 7 Å about the Newton values, and the map
+  rebuilt with them was worse (1.879 Å).
+- The per-micrograph mean-defocus correction did not improve the map.
+- A Cs offset is shared by every particle, so the map absorbs much of it. With
+  the map held fixed the refined offset was −0.0011 mm, where −0.0046 mm gives a
+  better map. Refined alongside the map it was −0.0042 and −0.0030 mm in the
+  two halves.
+
 ## References
 
 - Barnett, A. H., Magland, J., & af Klinteberg, L. (2019). A parallel

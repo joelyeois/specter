@@ -61,11 +61,12 @@ unavailable for `specter build ice`:
 | `specter match particles` | `match` | With `--project` or `--job_id` |
 | `specter reconstruct particles` (`specter ghostbuster particles`) | `reconstructions` | Always |
 | `specter reconstruct tomogram` (`specter ghostbuster tomogram`) | `tomogram_reconstructions` | Always |
+| `specter refine ctf` | `ctf_refinements` | Always |
 | `specter build ice` | none | Never |
 
 A run of an optional command is tracked when `project` or `job_id` is set,
 and is otherwise written directly to `output_dir`. The two reconstruction
-commands have no untracked mode and open a job with or without `--project`.
+commands and `specter refine ctf` have no untracked mode and open a job with or without `--project`.
 `specter build ice` writes a replacement `IceBank` library, which is not the
 output of a single run; the command has no `--project` or `--job_id` flag,
 and `specter jobs` does not list its output.

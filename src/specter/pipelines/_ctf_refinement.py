@@ -1,0 +1,284 @@
+"""`specter refine ctf`: per-micrograph astigmatism against the two half maps."""
+
+from __future__ import annotations
+
+import multiprocessing
+import time
+import traceback
+import warnings
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+import numpy as np
+
+from specter.config import CTFRefinementConfig, validate_config
+from specter.devices import parse_device, resolve_available_device
+from specter.progress import console, format_elapsed, section
+
+from ._common import resolve_output_dir
+
+if TYPE_CHECKING:
+    from multiprocessing.connection import Connection
+
+#: Passes without a prior, whose half-to-half covariance gives its width.
+_FREE_PASSES = 2
+#: The most passes in all, and the RMS step (Angstrom) that ends them sooner.
+_MAX_PASSES = 8
+_TOLERANCE = 0.1
+
+
+def _refine_half(
+    config: CTFRefinementConfig,
+    half: Literal["A", "B"],
+    device: str,
+    pipe: Connection,
+) -> None:
+    """
+    One half's refinement, in a process of its own.
+
+    Sends ``("free", groups, corrections)`` after the passes without a prior,
+    waits for the prior's width, and sends ``("done", groups, corrections,
+    dfu, dfv, dfang, rows, passes)`` once converged; ``("error", traceback)``
+    if anything fails. The width is all the halves share.
+    """
+    try:
+        import torch
+
+        from specter.ghostbuster import Ghostbuster
+        from specter.ghostbuster._ctf_refinement import AstigmatismRefiner
+        from specter.io import extract_parameters_from_csfile, particle_ctf_groups
+        from specter.settings import Propagation
+
+        ghostbuster = Ghostbuster(
+            cs_path=config.cs_path,
+            images_path=config.images_path,
+            dose=config.dose,
+            image_units=config.image_units,
+            address_by_blob_idx=config.address_by_blob_idx,
+            halfset=half,
+            n_particles=config.n_particles,
+            init_volume=config.map_A if half == "A" else config.map_B,
+            ctf_groups=config.ctf_groups,
+            lr_A=1.0,  # makes the corrections a parameter; the refiner steps them
+            propagation=Propagation(
+                scattering_model=config.scattering_model,
+                ews_curvature_sign=config.ews_curvature_sign,
+            ),
+        )
+        images = ghostbuster._images
+        model, _ = ghostbuster._build_reconstructor_and_loader(
+            images, ghostbuster._voxel_size, 1
+        )
+        refiner = AstigmatismRefiner(
+            model.to(torch.device(device)), images, config.max_resolution
+        )
+        rows = extract_parameters_from_csfile(
+            config.cs_path, halfset=half, n_particles=config.n_particles
+        )[8].numpy()
+        groups = np.unique(particle_ctf_groups(config.cs_path, config.ctf_groups)[rows])
+
+        def corrections() -> np.ndarray:
+            return refiner.offset.detach().cpu().numpy()
+
+        passes: list[dict[str, float]] = []
+        tau: tuple[float, float] | None = None
+        for i in range(_MAX_PASSES):
+            if i == _FREE_PASSES:
+                pipe.send(("free", groups, corrections()))
+                tau = pipe.recv()
+                if tau is None:
+                    return
+            start = time.time()
+            done = refiner.step(tau)
+            passes.append({**vars(done), "seconds": time.time() - start})
+            console.print(
+                f"  half {half}  pass {i + 1}: RMS step {done.rms_step:.2f} Å"
+                f"  |  {format_elapsed(time.time() - start)}"
+            )
+            if tau is not None and done.rms_step < _TOLERANCE:
+                break
+        ctf = {k: v.numpy() for k, v in model.refined_ctf().items()}
+        result = (ctf["dfu"], ctf["dfv"], ctf["dfang"], rows, passes)
+        pipe.send(("done", groups, corrections(), *result))
+    except Exception:  # noqa: BLE001 - reported by the parent, which raises
+        pipe.send(("error", traceback.format_exc()))
+
+
+def _receive(pipe: Connection, process: Any, half: str) -> tuple[Any, ...]:
+    """The half's next message; raises when it failed or died."""
+    while not pipe.poll(5.0):
+        if not process.is_alive() and not pipe.poll(0):
+            raise RuntimeError(
+                f"half {half} exited with code {process.exitcode} before finishing."
+            )
+    try:
+        message = pipe.recv()
+    except EOFError as exc:
+        raise RuntimeError(f"half {half} exited before finishing.") from exc
+    if message[0] == "error":
+        raise RuntimeError(f"half {half} failed:\n{message[1]}")
+    return tuple(message[1:])
+
+
+def _write_csfile(source: str, out: Path, halves: list[tuple[Any, ...]]) -> None:
+    """``source`` with each half's refined defocus and angle in its own rows."""
+    from cryosparc.dataset import Dataset
+
+    dataset = Dataset.load(source)
+    for _, _, dfu, dfv, dfang, rows, _ in halves:
+        dataset["ctf/df1_A"][rows] = dfu
+        dataset["ctf/df2_A"][rows] = dfv
+        dataset["ctf/df_angle_rad"][rows] = np.deg2rad(dfang)
+    dataset.save(str(out))
+
+
+def _save_agreement(
+    path: Path, a: np.ndarray, b: np.ndarray, correlation: tuple[float, float]
+) -> None:
+    """Half B's corrections against half A's: the evidence that they are real."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.4))
+    for c, name in enumerate(("along the axis", "at 45° to it")):
+        ax = axes[c]
+        limit = float(np.percentile(np.abs(np.r_[a[:, c], b[:, c]]), 99.5)) * 1.1 or 1.0
+        ax.axline((0, 0), slope=1, color="0.5", lw=1)
+        ax.scatter(a[:, c], b[:, c], s=5, alpha=0.3, lw=0)
+        ax.set(xlim=(-limit, limit), ylim=(-limit, limit), aspect="equal")
+        ax.set(xlabel="half A (Å)", ylabel="half B (Å)")
+        ax.set_title(f"Astigmatism {name}: r = {correlation[c]:.2f}")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
+    """
+    Refine one astigmatism correction per micrograph against two half maps.
+
+    Parameters
+    ----------
+    config : CTFRefinementConfig
+        Run configuration. Validated before any file is read.
+
+    Returns
+    -------
+    Path
+        The refined ``particles.cs``, in the run directory.
+
+    Notes
+    -----
+    Each half is refined against its own map. The first passes run without a
+    prior; the covariance between the two halves' corrections then gives the
+    spread of the real errors, which becomes the standard deviation of the
+    prior for the passes that follow. That number is all the halves exchange.
+
+    Raises
+    ------
+    ValueError
+        When the file names no images of its own, when a half holds no
+        particles, or when the halves share too few groups.
+    """
+    import torch
+    from cryosparc.dataset import Dataset
+
+    import specter.jobs as jobs
+    from specter.ghostbuster._ctf_refinement import prior_width
+
+    validate_config(config)
+    start = time.time()
+    section("CTF refinement")
+    source = Dataset.load(config.cs_path)
+    if "blob/idx" not in source:
+        raise ValueError(
+            f"{Path(config.cs_path).name} carries no blob columns, so a refined "
+            "copy of it could not be paired with its images. "
+            "specter.io.write_row_ordered_csfile writes one that does."
+        )
+    split = np.asarray(source["alignments3D/split"])
+    if len(np.unique(split)) != 2:
+        raise ValueError("alignments3D/split must assign particles to both halves.")
+    console.print(
+        f"  {Path(config.cs_path).name}  |  one correction per "
+        f"{config.ctf_groups.replace('_', ' ')}  |  20-{config.max_resolution:g} Å"
+        f"  |  {config.scattering_model}"
+    )
+    devices = list(parse_device(resolve_available_device(config.device)).devices)
+    root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
+    with jobs.Job(
+        "ctf_refinements", config.project, job_id=config.job_id, base_dir=root
+    ) as job:
+        job.log(vars(config))
+        context = multiprocessing.get_context("spawn")
+        pipes, processes = [], []
+        for i, half in enumerate("AB"):
+            here, there = context.Pipe()
+            process = context.Process(
+                target=_refine_half,
+                args=(config, half, devices[i % len(devices)], there),
+            )
+            process.start()
+            there.close()  # so that a dead worker reads as end-of-file here
+            pipes.append(here)
+            processes.append(process)
+        try:
+            free = [
+                _receive(pipe, process, half)
+                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
+            ]
+            _, ia, ib = np.intersect1d(free[0][0], free[1][0], return_indices=True)
+            if len(ia) < 3:
+                raise ValueError(
+                    f"only {len(ia)} group(s) have particles in both halves; the "
+                    "size of the real errors cannot be estimated from so few."
+                )
+            a, b = free[0][1][ia], free[1][1][ib]
+            tau, correlation = prior_width(torch.as_tensor(a), torch.as_tensor(b))
+            console.print(
+                f"  real error per micrograph {tau[0]:.1f} / {tau[1]:.1f} Å "
+                f"(the halves agree at r = {correlation[0]:.2f} / {correlation[1]:.2f})"
+            )
+            if min(correlation) < 0.3:
+                warnings.warn(
+                    "The two halves' corrections barely agree, so most of what was "
+                    "fitted is noise; the prior keeps the applied corrections small.",
+                    stacklevel=2,
+                )
+            for pipe in pipes:
+                # A vanishing width would divide by zero; this one allows nothing.
+                pipe.send((max(tau[0], 1e-3), max(tau[1], 1e-3)))
+            halves = [
+                _receive(pipe, process, half)
+                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
+            ]
+        finally:
+            for process in processes:
+                process.join(timeout=30 if process.exitcode is None else 0)
+                if process.is_alive():
+                    process.terminate()
+        out = job.dir / "particles.cs"
+        _write_csfile(config.cs_path, out, halves)
+        np.savez(
+            job.dir / "corrections.npz",
+            groups_A=halves[0][0],
+            groups_B=halves[1][0],
+            astigmatism_A=halves[0][1],
+            astigmatism_B=halves[1][1],
+        )
+        _save_agreement(job.dir / "agreement.png", a, b, correlation)
+        job.log(
+            {
+                "results": {
+                    "prior_width_A": tau,
+                    "halfset_correlation": correlation,
+                    "rms_correction_A": [
+                        float(np.sqrt((h[1] ** 2).sum(1).mean())) for h in halves
+                    ],
+                    "passes": {"A": halves[0][6], "B": halves[1][6]},
+                }
+            }
+        )
+    section("Done")
+    console.print(f"  {out}  |  {format_elapsed(time.time() - start)}")
+    console.print("  Reconstruct from this file to get the improved map.")
+    return out

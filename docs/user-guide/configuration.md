@@ -52,9 +52,10 @@ rejected by name.
 | `specter build potential` | `PotentialConfig` | `configs/potential.toml` |
 | `specter reconstruct particles` | `ReconstructionConfig` | `configs/reconstruct.toml` |
 | `specter reconstruct tomogram` | `TomogramReconstructionConfig` | `configs/reconstruct_tomogram.toml` |
+| `specter refine ctf` | `CTFRefinementConfig` | `configs/refine_ctf.toml` |
 | `specter match particles` | `MatchConfig` | none |
 
-Each of the nine commands has its own config dataclass, and all but
+Each of the ten commands has its own config dataclass, and all but
 `specter match particles` ship an example TOML. Every field a command
 accepts appears, with its default and a one-line description, in the
 command's `--help` output, in the [command reference](../api/cli/index.md)

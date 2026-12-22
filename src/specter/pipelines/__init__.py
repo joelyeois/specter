@@ -1,3 +1,4 @@
+from ._ctf_refinement import run_ctf_refinement
 from ._ice import run_build_ice_cache
 from ._match import run_match
 from ._micrograph import run_micrograph
@@ -15,6 +16,7 @@ from ._tomogram import (
 __all__ = [
     "run_build_ice_cache",
     "run_build_potential",
+    "run_ctf_refinement",
     "run_match",
     "run_micrograph",
     "run_particle_stack",

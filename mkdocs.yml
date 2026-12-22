@@ -117,6 +117,7 @@ nav:
           - Reconstruct:
               - Reconstruct a volume: user-guide/reconstruction.md
               - Reconstruct a tomogram: user-guide/tomogram-reconstruction.md
+              - Refine the CTF per micrograph: user-guide/ctf-refinement.md
               - Align maps: user-guide/align-maps.md
           - Manage runs:
               - Configure a run: user-guide/configuration.md
@@ -165,6 +166,7 @@ nav:
           - specter simulate: api/cli/simulate.md
           - specter build: api/cli/build.md
           - specter reconstruct: api/cli/reconstruct.md
+          - specter refine: api/cli/refine.md
           - specter match: api/cli/match.md
           - specter align: api/cli/align.md
           - specter convert: api/cli/convert.md

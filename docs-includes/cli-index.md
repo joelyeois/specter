@@ -13,6 +13,8 @@
 | [`specter reconstruct`](reconstruct.md#specter-reconstruct) | Reconstruct 3D volumes from experimental images. |
 | [`specter reconstruct particles`](reconstruct.md#specter-reconstruct-particles) | Reconstruct a 3D volume from a single-particle stack. |
 | [`specter reconstruct tomogram`](reconstruct.md#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series. |
+| [`specter refine`](refine.md#specter-refine) | Refine imaging parameters against a reconstruction. |
+| [`specter refine ctf`](refine.md#specter-refine-ctf) | Refine each micrograph's astigmatism against the half maps. |
 | [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset. |
 | [`specter match particles`](match.md#specter-match-particles) | Derive a simulation config that matches a real particle set. |
 | [`specter align`](align.md#specter-align) | Align a map to its symmetry axes, or to another map. |

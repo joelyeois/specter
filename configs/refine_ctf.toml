@@ -1,0 +1,29 @@
+# Canonical default config for `specter refine ctf`.
+# Any field can be overridden on the command line, e.g.:
+#   specter refine ctf --config configs/refine_ctf.toml --max_resolution 2.5
+
+# The paths and dose are placeholders: use those of the reconstruction the two half
+# maps come from. Full field docs: docs/user-guide/ctf-refinement.md.
+[data]
+cs_path = "path/to/particles.cs"
+images_path = "path/to/particles.mrcs"
+map_A = "reconstructions/J001/volume_A.mrc"
+map_B = "reconstructions/J001/volume_B.mrc"
+dose = 40.0
+max_resolution = 3.0   # about the half maps' resolution, in A
+# image_units = "normalized"
+# address_by_blob_idx = false
+# n_particles = 1000   # the first N of each half, for a quick check
+ctf_groups = "micrograph"   # "exposure_group" shares a correction more widely
+
+[compute]
+device = "cuda"   # "0,1" puts each half on its own GPU
+
+[output]
+# output_dir = "."
+# project = "my-project"
+# job_id = "J001"
+
+[advanced]   # as in the reconstruction
+scattering_model = "rytov"
+ews_curvature_sign = "negative"

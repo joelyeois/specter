@@ -19,12 +19,14 @@ from specter.cli.reconstruct import (
     _RECONSTRUCT_PARTICLE_GROUPS,
     _RECONSTRUCT_TOMOGRAM_GROUPS,
 )
+from specter.cli.refine import _REFINE_CTF_GROUPS
 from specter.cli.simulate import (
     _MICROGRAPH_GROUPS,
     _PARTICLE_STACK_GROUPS,
     _TILT_SERIES_GROUPS,
 )
 from specter.config import (
+    CTFRefinementConfig,
     IceCacheConfig,
     MatchConfig,
     MicrographConfig,
@@ -49,6 +51,7 @@ GROUPED_CONFIGS = [
     (ReconstructionConfig, _RECONSTRUCT_PARTICLE_GROUPS),
     (TomogramReconstructionConfig, _RECONSTRUCT_TOMOGRAM_GROUPS),
     (MatchConfig, _MATCH_PARTICLE_GROUPS),
+    (CTFRefinementConfig, _REFINE_CTF_GROUPS),
 ]
 
 

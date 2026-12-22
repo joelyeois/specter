@@ -397,6 +397,10 @@ converged solve. [Limitations](#limitations) states what has been validated.
 
 ### Astigmatism, defocus and Cs per micrograph
 
+To correct the astigmatism of each micrograph, use
+[`specter refine ctf`](ctf-refinement.md), which holds the map fixed. The
+settings below refine the same terms alongside the map and are experimental.
+
 `--ctf_groups` names the unit that shares one transfer-function correction:
 `micrograph` reads `location/micrograph_uid`, then `location/micrograph_path`,
 then `motion/path` (which reference-based motion correction writes once per

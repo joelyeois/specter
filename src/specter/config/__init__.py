@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ._ctf_refinement import CTF_REFINEMENT_HELP, CTFRefinementConfig
 from ._ice import ICE_CACHE_HELP, IceCacheConfig
 from ._loader import (
     DEPRECATED_CONFIG_ALIASES,
@@ -40,6 +41,8 @@ from ._tomogram_reconstruction import (
 from ._validation import validate_config
 
 __all__ = [
+    "CTF_REFINEMENT_HELP",
+    "CTFRefinementConfig",
     "ICE_CACHE_HELP",
     "MATCH_HELP",
     "MatchConfig",

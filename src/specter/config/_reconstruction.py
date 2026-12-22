@@ -412,61 +412,6 @@ class ReconstructionConfig:
             "dfu/dfv. The starting point when --lr_D refinement is enabled."
         ),
     )
-    # Per-group (micrograph or exposure group) astigmatism and mean defocus,
-    # and one Cs offset, stepped by Adam. On EMPIAR-13202 100 kV, Newton steps
-    # on the same parameters with the map held fixed reproduced a grid search
-    # for astigmatism, but not for Cs, which the map absorbs. Adam alongside
-    # the map gave noisier astigmatism and a worse map (user guide, Limitations).
-    ctf_groups: Literal["micrograph", "exposure_group"] | None = setting(
-        None,
-        help=(
-            "What shares one refined astigmatism and mean-defocus correction: "
-            "micrograph (location/micrograph_uid, else motion/path) or "
-            "exposure_group (ctf/exp_group_id). Required by --lr_A and --lr_M."
-        ),
-    )
-    lr_A: float | None = setting(
-        None,
-        help=(
-            "Learning rate in Angstrom for each CTF group's astigmatism "
-            "correction: two components, along each particle's astigmatism "
-            "axis and at 45 degrees to it. Experimental: refined alongside the "
-            "map (--lr), the corrections were noisy and the map worse than with "
-            "the map held fixed."
-        ),
-        check="non_negative",
-    )
-    lr_M: float | None = setting(
-        None,
-        help=(
-            "Learning rate in Angstrom for each CTF group's mean-defocus "
-            "correction. Experimental, as --lr_A is."
-        ),
-        check="non_negative",
-    )
-    lr_Cs: float | None = setting(
-        None,
-        help=(
-            "Learning rate in mm for a spherical-aberration offset all particles "
-            "share. Experimental: with the map held fixed the offset is "
-            "underestimated, since the map absorbs most of it."
-        ),
-        check="non_negative",
-    )
-    prior_astigmatism: float | None = setting(
-        None,
-        help=(
-            "Standard deviation in Angstrom of a zero-mean Gaussian prior on each "
-            "group's astigmatism correction, which shrinks a group of few "
-            "particles towards no correction. None: no prior."
-        ),
-        check="positive",
-    )
-    prior_defocus: float | None = setting(
-        None,
-        help="The same prior, in Angstrom, on each group's mean-defocus correction.",
-        check="positive",
-    )
 
     # --- Forward model ---
     # Defaults to rytov rather than the simulator's multislice: reconstruction

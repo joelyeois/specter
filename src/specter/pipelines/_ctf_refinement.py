@@ -59,7 +59,6 @@ def _refine_half(
             n_particles=config.n_particles,
             init_volume=config.map_A if half == "A" else config.map_B,
             ctf_groups=config.ctf_groups,
-            lr_A=1.0,  # makes the corrections a parameter; the refiner steps them
             propagation=Propagation(
                 scattering_model=config.scattering_model,
                 ews_curvature_sign=config.ews_curvature_sign,

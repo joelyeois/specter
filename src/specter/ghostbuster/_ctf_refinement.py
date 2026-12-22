@@ -52,9 +52,9 @@ class AstigmatismRefiner:
     Parameters
     ----------
     model : Reconstructor
-        Built with ``ctf_groups`` and ``lr_A`` set, so that its
-        ``astigmatism_offset`` is a parameter. Its map, poses and every other
-        transfer-function term are held fixed.
+        Built with ``ctf_groups``; its ``astigmatism_offset`` is refined in
+        place. Its map, poses and every other transfer-function term are held
+        fixed.
     images : torch.Tensor
         The particles in counts, shape (N, H, W), in the model's order. May
         stay on the host.
@@ -76,8 +76,8 @@ class AstigmatismRefiner:
         batchsize: int | None = None,
     ) -> None:
         offset = model.astigmatism_offset
-        if not isinstance(offset, torch.nn.Parameter) or model.ctf_groups is None:
-            raise ValueError("the model needs ctf_groups and lr_A set.")
+        if offset is None or model.ctf_groups is None:
+            raise ValueError("the model needs ctf_groups.")
         if not 0 < max_resolution < min_resolution:
             raise ValueError(
                 f"max_resolution={max_resolution} must be positive and finer than "
@@ -85,7 +85,7 @@ class AstigmatismRefiner:
             )
         self.model: Reconstructor = model.eval()
         self.images: torch.Tensor = images
-        self.offset: torch.nn.Parameter = offset
+        self.offset: torch.Tensor = offset.requires_grad_(True)
         height, width = images.shape[-2:]
         if batchsize is None:
             batchsize = max(1, int(96 * 300**2 / (height * width)))

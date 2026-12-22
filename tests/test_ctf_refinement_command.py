@@ -56,7 +56,6 @@ def _model(groups: torch.Tensor, truth: torch.Tensor | None = None) -> Reconstru
         propagation=Propagation(scattering_model="rytov"),
         ctf_groups=groups,
         astigmatism_offset=truth,
-        lr_A=1.0,
         micro_batchsize=None,
     )
 

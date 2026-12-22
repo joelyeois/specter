@@ -533,9 +533,7 @@ def _uses_converged_solver(config: ReconstructionConfig) -> bool:
     if config.solver != "converged" or config.halfset != "gold":
         return False
     refined = [
-        name
-        for name in ("lr_R", "lr_T", "lr_D", "lr_A", "lr_M", "lr_Cs")
-        if getattr(config, name) is not None
+        name for name in ("lr_R", "lr_T", "lr_D") if getattr(config, name) is not None
     ]
     if refined:
         warnings.warn(

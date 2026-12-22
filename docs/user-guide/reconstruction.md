@@ -395,48 +395,9 @@ specter reconstruct particles --config reconstruct.toml \
 A run that sets any of the three keeps the Adam result and skips the
 converged solve. [Limitations](#limitations) states what has been validated.
 
-### Astigmatism, defocus and Cs per micrograph
-
-To correct the astigmatism of each micrograph, use
-[`specter refine ctf`](ctf-refinement.md), which holds the map fixed. The
-settings below refine the same terms alongside the map and are experimental.
-
-`--ctf_groups` names the unit that shares one transfer-function correction:
-`micrograph` reads `location/micrograph_uid`, then `location/micrograph_path`,
-then `motion/path` (which reference-based motion correction writes once per
-micrograph); `exposure_group` reads `ctf/exp_group_id`. Within each group,
-
-- `--lr_A` refines the astigmatism as two components in Å. The first
-  lengthens each particle's half-astigmatism $(d_u - d_v)/2$ along its own
-  axis, and the second adds astigmatism at 45° to that axis. In vector form,
-  $h(\cos 2\theta, \sin 2\theta)$ becomes
-  $(h + x)\,\hat e + y\,\hat e_\perp$. Two components are used rather than a
-  magnitude and an angle, because the angle wraps and is undefined at zero
-  astigmatism.
-- `--lr_M` refines a mean-defocus offset in Å, added to $d_u$ and $d_v$.
-
-`--lr_Cs` refines one spherical-aberration offset in mm, shared by every
-particle.
-
-A micrograph holds tens of particles, so its correction carries the noise of
-those few images. `--prior_astigmatism` and `--prior_defocus` place a
-zero-mean Gaussian prior, of the given standard deviation in Å, on each
-group's correction. The refined value is then the posterior mode, which
-shrinks a correction determined to $s$ by its data towards zero by the factor
-$\tau^2/(\tau^2 + s^2)$. The prior enters the mean-squared-error loss after
-division by $NP/(2\sigma^2)$, where $N$ is the number of particles, $P$ the
-number of pixels and $\sigma^2$ the batch's mean squared residual, the
-noise variance to the small fraction that the signal contributes.
-
-A run that refines any of these terms writes `ctf_<half>.npz`, which holds
-every particle's refined `dfu`, `dfv`, `dfang` and `cs` in the order of
-the reconstructor's particles, together with the corrections themselves.
-`Reconstructor.exit_waves` and `Reconstructor.images_from_waves` split the
-forward model at the transfer function. With the map and poses held fixed,
-the exit waves of a batch are computed once and only the transfer function
-is differentiated, and the NUFFT's backward is itself differentiable, so
-second derivatives (a Newton step) pass through the anisotropic-magnification
-warp as well.
+The astigmatism of each micrograph is refined by a separate command,
+[`specter refine ctf`](ctf-refinement.md), against the two half maps of a
+finished reconstruction.
 
 ## Pairing rows to images
 
@@ -511,8 +472,7 @@ behave as documented there.
 ## Limitations
 
 The converged solve holds poses, shifts and defocus fixed. A run that sets
-`--lr_R`, `--lr_T`, `--lr_D`, `--lr_A`, `--lr_M` or `--lr_Cs` therefore
-keeps the Adam result and skips
+`--lr_R`, `--lr_T` or `--lr_D` therefore keeps the Adam result and skips
 the solve, with a warning. The solve also runs only for `--halfset gold`,
 since its prior needs both halves; `--halfset A`, `B` and `all` stop after
 the Adam stage.
@@ -534,24 +494,6 @@ the noise-limited optimum (0.14°, 0.07 Å and 3 Å for 16 particles of 6BDF
 offset that every particle shares. Refinement alongside the map, where a rotation or shift of
 the map can trade against the poses, is not validated, and a run that sets
 `--lr` together with any of these is experimental.
-
-`--lr_A`, `--lr_M` and `--lr_Cs` are experimental. The following was measured
-on EMPIAR-13202 at 100 kV (250,048 particles, 7,067 micrographs, Rytov):
-
-- With the map held fixed, Newton steps on the per-micrograph astigmatism,
-  taken with the gradient and Hessian of `Reconstructor.images_from_waves`,
-  reproduced a grid search of the same objective to 1.2 Å (correlation 0.999),
-  and the map rebuilt with them improved from 1.903 to 1.862 Å. The
-  command-line options step with Adam instead, which has not been tested on
-  this dataset with the map held fixed.
-- Refined by Adam alongside the map at a constant learning rate, the
-  astigmatism corrections scattered by 7 Å about the Newton values, and the map
-  rebuilt with them was worse (1.879 Å).
-- The per-micrograph mean-defocus correction did not improve the map.
-- A Cs offset is shared by every particle, so the map absorbs much of it. With
-  the map held fixed the refined offset was −0.0011 mm, where −0.0046 mm gives a
-  better map. Refined alongside the map it was −0.0042 and −0.0030 mm in the
-  two halves.
 
 ## References
 

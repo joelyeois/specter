@@ -74,12 +74,25 @@ variance of the real errors alone.
 
 ## Limitations
 
-The refinement was validated on one dataset, EMPIAR-13202 at 100 kV
-([Reconstruct a volume](reconstruction.md#limitations)). It refines astigmatism
-only. Mean defocus and spherical aberration are left as they are in the
-`.cs` file: on that dataset a per-micrograph mean defocus did not improve the
-map, and a shared spherical aberration is absorbed by the map and cannot be
-determined with the map held fixed.
+The gain depends on how wrong the input is. Three datasets were measured with
+the Rytov model, starting from CryoSPARC's values. The last column is the
+half-map FSC in the band just below the resolution of the first map
+($1.105\,r$ to $r$):
+
+| Dataset | Real error per micrograph (Å) | Half-map FSC, before and after |
+|---|---|---|
+| EMPIAR-13202, 100 kV, $r = 1.90$ Å | 29 / 24 | 0.401, 0.522 |
+| EMPIAR-10551, 300 kV, $r = 1.60$ Å | 26 / 10 | 0.283, 0.305 |
+| EMPIAR-12391, 200 kV, $r = 2.16$ Å | 5 / 5 | 0.303, 0.311 |
+
+The refinement takes one correction per micrograph from the difference
+between its images and the map. Any error common to all micrographs is partly
+built into the map and is underestimated.
+
+Only astigmatism is refined. On EMPIAR-13202 a per-micrograph mean defocus did
+not improve the map, and a spherical-aberration offset shared by every
+particle could not be determined reliably with the map held fixed. Mean
+defocus and spherical aberration are left as they are in the `.cs` file.
 
 The `.cs` file must assign its particles to two half-sets and must hold the
 image columns (`blob/idx`), and most groups must have particles in both halves.

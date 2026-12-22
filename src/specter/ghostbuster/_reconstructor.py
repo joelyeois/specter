@@ -91,40 +91,18 @@ class Reconstructor(_BaseReconstructor):
         Learning rate for defocus offset. None disables defocus refinement.
     ctf_groups : torch.Tensor, optional
         Integer group of each particle, shape (N,), values ``0 .. G-1``: the
-        unit (a micrograph, or an exposure group) that shares one refined
-        astigmatism and mean-defocus correction. Required by `lr_A` and
-        `lr_M` and by a starting `astigmatism_offset` or
-        `group_defocus_offset`.
+        unit (a micrograph) that shares one astigmatism correction. Held
+        fixed by this module's own optimisers;
+        `specter.ghostbuster._ctf_refinement` refines the corrections.
     astigmatism_offset : torch.Tensor, optional
-        Per-group astigmatism correction in Å, shape (G, 2), applied in each
+        Per-group astigmatism correction in Å, shape (G, 2), in each
         particle's own astigmatism frame: component 0 lengthens the
         half-astigmatism ``(dfu - dfv) / 2`` along the particle's axis, and
         component 1 adds astigmatism at 45 degrees to it. As a vector,
-        ``(h cos 2t, h sin 2t)`` with ``h`` the half-astigmatism and ``t`` the
-        angle becomes ``(h + x) e + y e_perp``. Two components rather than a
-        magnitude and an angle, whose angle wraps and is undefined at zero
-        astigmatism. Default zeros when `lr_A` is set, else none.
-    group_defocus_offset : torch.Tensor, optional
-        Per-group mean-defocus correction in Å, shape (G,), added to dfu and
-        dfv. Default zeros when `lr_M` is set, else none.
-    cs_offset : torch.Tensor, optional
-        Spherical-aberration offset in mm every particle shares, added to
-        each particle's ``cs``. Default zero.
-    lr_A : float, optional
-        Learning rate for `astigmatism_offset`, in Å. None disables it.
-    lr_M : float, optional
-        Learning rate for `group_defocus_offset`, in Å. None disables it.
-    lr_Cs : float, optional
-        Learning rate for `cs_offset`, in mm. None disables it.
-    prior_astigmatism : float or tuple of float, optional
-        Standard deviation in Å of a zero-mean Gaussian prior on each group's
-        astigmatism correction, one value for both components or one each.
-        With it the refined value is the posterior mode, each group's
-        correction shrunk towards zero by ``tau^2 / (tau^2 + s^2)`` where its
-        data alone determine it to ``s``; without it (None) a group of few
-        particles keeps its noise. See `ctf_prior`.
-    prior_defocus : float, optional
-        The same, in Å, for `group_defocus_offset`.
+        ``h e`` with ``h`` the half-astigmatism becomes
+        ``(h + x) e + y e_perp``. Two components rather than a magnitude and
+        an angle, which wraps and is undefined at zero astigmatism. Needs
+        ``ctf_groups``; default zeros when they are given.
     bfactor : float or torch.Tensor, optional
         Isotropic B-factor envelope in Å² applied in the microscope transfer
         function, damping high-resolution signal. Scalar (applied to all
@@ -205,13 +183,6 @@ class Reconstructor(_BaseReconstructor):
         lr_D: float | None = None,
         ctf_groups: torch.Tensor | None = None,
         astigmatism_offset: torch.Tensor | None = None,
-        group_defocus_offset: torch.Tensor | None = None,
-        cs_offset: torch.Tensor | None = None,
-        lr_A: float | None = None,
-        lr_M: float | None = None,
-        lr_Cs: float | None = None,
-        prior_astigmatism: float | tuple[float, float] | None = None,
-        prior_defocus: float | None = None,
         lr_decay: float = LR_DECAY,
         scheduler: Scheduler = SCHEDULER,
         kmask: torch.Tensor | None = None,
@@ -247,7 +218,6 @@ class Reconstructor(_BaseReconstructor):
                 "anisomag",
                 "ctf_groups",
                 "astigmatism_offset",
-                "group_defocus_offset",
                 "bfactor",
                 "kmask",
                 "scale",
@@ -273,9 +243,7 @@ class Reconstructor(_BaseReconstructor):
         #: to its own `metrics<suffix>.json`.
         self._final_metrics: dict[str, Any] | None = None
 
-        self._setup_optimization_state(
-            lr, lr_R, lr_T, lr_D, lr_decay, scheduler, lr_A, lr_M, lr_Cs
-        )
+        self._setup_optimization_state(lr, lr_R, lr_T, lr_D, lr_decay, scheduler)
         self._setup_micro_batchsize(micro_batchsize)
         self._setup_symmetry(symmetry, symmetry_batchsize, symmetry_mode)
         self.register_buffer("kmask", kmask)
@@ -289,15 +257,7 @@ class Reconstructor(_BaseReconstructor):
         if defocus_offset is None:
             defocus_offset = V.new_zeros(())
         self._register_ctf_params(ctf_params, defocus_offset, lr_D)
-        self._register_ctf_refinement(
-            ctf_groups,
-            astigmatism_offset,
-            group_defocus_offset,
-            cs_offset,
-            prior_astigmatism,
-            prior_defocus,
-            quaternions.shape[0],
-        )
+        self._register_astigmatism(ctf_groups, astigmatism_offset, quaternions.shape[0])
         self._register_pose_params(quaternions, translations, lr_R, lr_T)
         self._register_anisomag_and_scale(anisomag, scale, quaternions.shape[0])
 
@@ -378,16 +338,11 @@ class Reconstructor(_BaseReconstructor):
         lr_D: float | None,
         lr_decay: float,
         scheduler: Scheduler,
-        lr_A: float | None = None,
-        lr_M: float | None = None,
-        lr_Cs: float | None = None,
     ) -> None:
         """Configure manual-optimisation mode, per-parameter LRs, and loss logs."""
-        rates = [lr, lr_R, lr_T, lr_D, lr_A, lr_M, lr_Cs]
-        n_set = sum(l_rate is not None for l_rate in rates)
-        if n_set == 0:
+        if all(l_rate is None for l_rate in [lr, lr_R, lr_T, lr_D]):
             logger.info("Non-optimization mode.")
-        elif n_set == 1:
+        elif sum(l_rate is None for l_rate in [lr, lr_R, lr_T, lr_D]) == 3:
             logger.info("Single parameter optimization mode.")
         else:
             logger.info("Multi-parameter optimization mode.")
@@ -396,9 +351,6 @@ class Reconstructor(_BaseReconstructor):
         self.lr_R = lr_R
         self.lr_T = lr_T
         self.lr_D = lr_D
-        self.lr_A = lr_A
-        self.lr_M = lr_M
-        self.lr_Cs = lr_Cs
         self.lr_decay = lr_decay
         self.scheduler = scheduler
         self._init_loss_logs()
@@ -492,120 +444,39 @@ class Reconstructor(_BaseReconstructor):
         else:
             self.defocus_offset = nn.Parameter(defocus_offset)
 
-    def _register_ctf_refinement(
+    def _register_astigmatism(
         self,
         ctf_groups: torch.Tensor | None,
         astigmatism_offset: torch.Tensor | None,
-        group_defocus_offset: torch.Tensor | None,
-        cs_offset: torch.Tensor | None,
-        prior_astigmatism: float | tuple[float, float] | None,
-        prior_defocus: float | None,
         n_particles: int,
     ) -> None:
-        """
-        Register the per-group astigmatism and mean defocus and the shared Cs offset.
-
-        Each is a Parameter when its learning rate is set, a buffer when only
-        a starting value is given (applied, not refined), and None otherwise,
-        in which case the transfer function is built exactly as before.
-        """
-        refine_groups = self.lr_A is not None or self.lr_M is not None
-        grouped = refine_groups or (
-            astigmatism_offset is not None or group_defocus_offset is not None
-        )
-        if grouped:
-            if ctf_groups is None:
-                raise ValueError(
-                    "lr_A, lr_M, astigmatism_offset and group_defocus_offset "
-                    "need ctf_groups, each particle's group index."
-                )
-            groups = torch.as_tensor(ctf_groups).long().flatten()
-            if len(groups) != n_particles:
-                raise ValueError(
-                    f"ctf_groups has {len(groups)} entries for {n_particles} particles."
-                )
-            if len(groups) and int(groups.min()) < 0:
-                raise ValueError("ctf_groups must be non-negative group indices.")
-            n_groups = int(groups.max()) + 1 if len(groups) else 0
-            self.register_buffer("ctf_groups", groups)
-        else:
-            self.ctf_groups = None
-            n_groups = 0
-        self.n_ctf_groups = n_groups
-
-        if (self.lr_A is not None or astigmatism_offset is not None) and (
-            "dfang" not in self.ctf_params or not self._defocus_names
-        ):
+        """Register each particle's group and the groups' astigmatism corrections."""
+        self.ctf_groups: torch.Tensor | None = None
+        self.astigmatism_offset: torch.Tensor | None = None
+        if ctf_groups is None:
+            if astigmatism_offset is not None:
+                raise ValueError("astigmatism_offset needs ctf_groups.")
+            return
+        groups = torch.as_tensor(ctf_groups).long().flatten()
+        if len(groups) != n_particles:
             raise ValueError(
-                "Astigmatism refinement needs dfu, dfv and dfang in ctf_params."
+                f"ctf_groups has {len(groups)} entries for {n_particles} particles."
             )
-        for name, value, lr, shape in (
-            ("astigmatism_offset", astigmatism_offset, self.lr_A, (n_groups, 2)),
-            ("group_defocus_offset", group_defocus_offset, self.lr_M, (n_groups,)),
-            ("cs_offset", cs_offset, self.lr_Cs, ()),
-        ):
-            if value is None and lr is not None:
-                value = torch.zeros(shape)
-            if value is None:
-                setattr(self, name, None)
-                continue
-            value = torch.as_tensor(value, dtype=torch.float32).clone()
-            if tuple(value.shape) != shape:
-                raise ValueError(
-                    f"{name} has shape {tuple(value.shape)}; expected {shape}."
-                )
-            if lr is None:
-                self.register_buffer(name, value)
-            else:
-                setattr(self, name, nn.Parameter(value))
-        if self.cs_offset is not None and "cs" not in self.ctf_params:
-            raise ValueError("cs_offset needs cs in ctf_params.")
-
-        tau_a: tuple[float, float] | None = None
-        if prior_astigmatism is not None:
-            tau = torch.as_tensor(prior_astigmatism, dtype=torch.float64).flatten()
-            if len(tau) == 1:
-                tau = tau.expand(2)
-            if len(tau) != 2 or bool((tau <= 0).any()):
-                raise ValueError(
-                    f"prior_astigmatism={prior_astigmatism!r} must be one or two "
-                    "positive standard deviations in Angstrom."
-                )
-            tau_a = (float(tau[0]), float(tau[1]))
-        if prior_defocus is not None and prior_defocus <= 0:
-            raise ValueError(f"prior_defocus={prior_defocus} must be positive.")
-        self.prior_astigmatism = tau_a
-        self.prior_defocus = prior_defocus
-
-    def ctf_prior(self) -> torch.Tensor:
-        """
-        The Gaussian prior's negative log density on the per-group corrections.
-
-        ``sum_g sum_c d_gc^2 / (2 tau_c^2)``, over the terms that have a prior
-        (`prior_astigmatism`, `prior_defocus`); zero without one. It is in
-        nats when the data term is a negative log-likelihood in nats;
-        `_compute_loss` converts it to the mean-squared-error loss's units.
-
-        Returns
-        -------
-        torch.Tensor
-            Scalar.
-        """
-        total = self.scale.new_zeros(())
-        if self.prior_astigmatism is not None and self.astigmatism_offset is not None:
-            tau = self.astigmatism_offset.new_tensor(self.prior_astigmatism)
-            total = total + (self.astigmatism_offset**2 / (2 * tau**2)).sum()
-        if self.prior_defocus is not None and self.group_defocus_offset is not None:
-            total = (
-                total
-                + (self.group_defocus_offset**2 / (2 * self.prior_defocus**2)).sum()
+        if int(groups.min()) < 0:
+            raise ValueError("ctf_groups must be non-negative group indices.")
+        if not {"dfu", "dfv", "dfang"} <= set(self.ctf_params):
+            raise ValueError("ctf_groups needs dfu, dfv and dfang in ctf_params.")
+        shape = (int(groups.max()) + 1, 2)
+        if astigmatism_offset is None:
+            astigmatism_offset = torch.zeros(shape)
+        offset = torch.as_tensor(astigmatism_offset, dtype=torch.float32).clone()
+        if tuple(offset.shape) != shape:
+            raise ValueError(
+                f"astigmatism_offset has shape {tuple(offset.shape)}; expected {shape}."
             )
-        return total
-
-    def _has_ctf_prior(self) -> bool:
-        return (
-            self.prior_astigmatism is not None and self.astigmatism_offset is not None
-        ) or (self.prior_defocus is not None and self.group_defocus_offset is not None)
+        del self.ctf_groups, self.astigmatism_offset
+        self.register_buffer("ctf_groups", groups)
+        self.register_buffer("astigmatism_offset", offset)
 
     def _register_pose_params(
         self,
@@ -670,48 +541,38 @@ class Reconstructor(_BaseReconstructor):
                 params[name] = getattr(self, f"_{name}_base")[idx] + offset
             else:
                 params[name] = getattr(self, name)[idx]
-        if self.astigmatism_offset is not None or self.group_defocus_offset is not None:
-            params.update(self._grouped_defocus(idx, offset))
-        if self.cs_offset is not None:
-            params["cs"] = params["cs"] + self.cs_offset * 1e7  # mm to Angstrom
+        if self.astigmatism_offset is not None:
+            params.update(self._corrected_astigmatism(idx, params))
         return CTF(params)
 
-    def _grouped_defocus(
-        self, idx: torch.Tensor | int | slice, offset: torch.Tensor
+    def _corrected_astigmatism(
+        self, idx: torch.Tensor | int | slice, params: dict[str, torch.Tensor]
     ) -> dict[str, torch.Tensor]:
         """
-        dfu, dfv and dfang with the per-group mean defocus and astigmatism applied.
+        dfu, dfv and dfang with the groups' astigmatism corrections applied.
 
-        The astigmatism correction acts in each particle's own frame (see
-        `astigmatism_offset`): with ``h = (dfu - dfv) / 2`` and the angle
-        ``t``, the new half-astigmatism is ``|(h + x, y)|`` and the angle
+        With ``h = (dfu - dfv) / 2`` and the angle ``t``, the new
+        half-astigmatism is ``|(h + x, y)|`` and the angle
         ``t + atan2(y, h + x) / 2``.
         """
-        assert self.ctf_groups is not None
-        groups = self.ctf_groups[idx]
-        dfu = self.get_buffer("_dfu_base")[idx]
-        dfv = self.get_buffer("_dfv_base")[idx] if "dfv" in self._defocus_names else dfu
-        mean = 0.5 * (dfu + dfv) + offset
-        half = 0.5 * (dfu - dfv)
-        out: dict[str, torch.Tensor] = {}
-        if self.group_defocus_offset is not None:
-            mean = mean + self.group_defocus_offset[groups]
-        if self.astigmatism_offset is not None:
-            correction = self.astigmatism_offset[groups]
-            along = half + correction[..., 0]
-            across = correction[..., 1]
-            # Zero astigmatism has no angle, and the gradients of both the
-            # length and the angle are 0/0 there: keep both finite.
-            flat = (along == 0) & (across == 0)
-            along_safe = torch.where(flat, torch.ones_like(along), along)
-            half = torch.where(flat, along, torch.hypot(along_safe, across))
-            turn = 0.5 * torch.atan2(across, along_safe)
-            out["dfang"] = self.get_buffer("dfang")[idx] + torch.rad2deg(turn)
-        out["dfu"] = mean + half
-        if "dfv" in self._defocus_names:
-            out["dfv"] = mean - half
-        return out
+        assert self.ctf_groups is not None and self.astigmatism_offset is not None
+        correction = self.astigmatism_offset[self.ctf_groups[idx]]
+        mean = 0.5 * (params["dfu"] + params["dfv"])
+        along = 0.5 * (params["dfu"] - params["dfv"]) + correction[..., 0]
+        across = correction[..., 1]
+        # Zero astigmatism has no angle, and the gradients of both the length
+        # and the angle are 0/0 there: keep both finite.
+        flat = (along == 0) & (across == 0)
+        safe = torch.where(flat, torch.ones_like(along), along)
+        half = torch.where(flat, along, torch.hypot(safe, across))
+        turn = torch.rad2deg(0.5 * torch.atan2(across, safe))
+        return {
+            "dfu": mean + half,
+            "dfv": mean - half,
+            "dfang": params["dfang"] + turn,
+        }
 
+    @torch.no_grad()
     def refined_ctf(self) -> dict[str, torch.Tensor]:
         """
         Every particle's transfer-function terms with the current corrections.
@@ -719,13 +580,11 @@ class Reconstructor(_BaseReconstructor):
         Returns
         -------
         dict of str to torch.Tensor
-            The ``ctf_params`` keys, one value per particle, detached and on
-            the host: ``dfu``, ``dfv``, ``cs`` in Å and ``dfang`` in degrees,
-            as `ctf_params` holds them.
+            The ``ctf_params`` keys, one value per particle, on the host:
+            ``dfu``, ``dfv`` and ``cs`` in Å and ``dfang`` in degrees.
         """
-        with torch.no_grad():
-            index = torch.arange(len(self.scale), device=self.scale.device)
-            return {k: v.detach().cpu() for k, v in self._ctf(index).params.items()}
+        index = torch.arange(len(self.scale), device=self.scale.device)
+        return {k: v.cpu() for k, v in self._ctf(index).params.items()}
 
     def forward(self, idx: torch.Tensor | int | slice) -> torch.Tensor:
         """
@@ -750,12 +609,10 @@ class Reconstructor(_BaseReconstructor):
 
     def exit_waves(self, idx: torch.Tensor | int | slice) -> ExitWave:
         """
-        The particles' exit waves from the current map, poses and shifts.
+        The first half of `forward`: exit waves from the map, poses and shifts.
 
-        The first half of `forward`. Nothing in it depends on the transfer
-        function, so with the map and poses held fixed a caller refining
-        only CTF terms can compute the waves once and pass them to
-        `images_from_waves` as often as it likes.
+        Nothing in it depends on the transfer function, so a caller refining
+        only transfer-function terms can compute the waves without a graph.
 
         Parameters
         ----------
@@ -862,13 +719,6 @@ class Reconstructor(_BaseReconstructor):
             opts.append(AdamW([self.translations], lr=self.lr_T, weight_decay=0.0))
         if self.lr_D is not None:
             opts.append(AdamW([self.defocus_offset], lr=self.lr_D, weight_decay=0.0))
-        for param, rate in (
-            (self.astigmatism_offset, self.lr_A),
-            (self.group_defocus_offset, self.lr_M),
-            (self.cs_offset, self.lr_Cs),
-        ):
-            if rate is not None:
-                opts.append(AdamW([param], lr=rate, weight_decay=0.0))
         return opts, lr_schedulers
 
     def _compute_loss(
@@ -913,28 +763,7 @@ class Reconstructor(_BaseReconstructor):
         scale = self.scale[idx]  # (B,)
         level = self.dose * self.voxel_size**2
         out = level + scale[:, None, None] * (out - level)
-        loss = mse_loss(out, images)
-        if self._has_ctf_prior():
-            loss = loss + self._prior_weight(loss, images) * self.ctf_prior()
-        return loss
-
-    def _prior_weight(self, loss: torch.Tensor, images: torch.Tensor) -> torch.Tensor:
-        """
-        The factor that puts `ctf_prior` on the loss's scale: ``2 sigma^2 / (N P)``.
-
-        The loss is the mean over N particles of P pixels of the squared
-        residual; under white Gaussian noise of variance ``sigma^2`` the
-        negative log-likelihood of the whole dataset is that mean times
-        ``N P / (2 sigma^2)``. Dividing the prior by the same factor makes the
-        minimum the posterior mode. ``sigma^2`` is the batch's own mean
-        squared residual, detached: in a particle image the signal is a small
-        fraction of the noise, so the residual's variance is the noise's to
-        that fraction. Each chunk of a batch, and each rank's share, adds the
-        prior weighted by its share of the batch (`training_step`), so a step
-        counts it once.
-        """
-        n_pixels = images.shape[-1] * images.shape[-2]
-        return 2 * loss.detach() / (len(self.scale) * n_pixels)
+        return mse_loss(out, images)
 
     def _log_loss(self, loss: torch.Tensor) -> torch.Tensor:
         """
@@ -1200,34 +1029,6 @@ class Reconstructor(_BaseReconstructor):
         logger.info(f"Saved final volume → {volume_path}")
 
         self._map_to_model_fsc(v, self._run_dir / f"fsc{suffix}.png", f"final{suffix}")
-        self._save_refined_ctf(self._run_dir / f"ctf{suffix}.npz")
-
-    def _save_refined_ctf(self, path: Path) -> None:
-        """
-        Write every particle's refined transfer-function terms, when any were refined.
-
-        One row per particle in this module's order: ``dfu``, ``dfv``, ``cs``
-        (Å) and ``dfang`` (degrees), plus the corrections themselves
-        (``astigmatism_offset``, ``group_defocus_offset``, ``cs_offset``,
-        ``defocus_offset``) and ``ctf_groups`` where they exist.
-        """
-        if all(rate is None for rate in (self.lr_D, self.lr_A, self.lr_M, self.lr_Cs)):
-            return
-        import numpy as np
-
-        arrays: dict[str, Any] = {k: v.numpy() for k, v in self.refined_ctf().items()}
-        for name in (
-            "astigmatism_offset",
-            "group_defocus_offset",
-            "cs_offset",
-            "defocus_offset",
-            "ctf_groups",
-        ):
-            value = getattr(self, name, None)
-            if isinstance(value, torch.Tensor):
-                arrays[name] = value.detach().cpu().numpy()
-        np.savez(path, **arrays)
-        logger.info(f"Saved refined CTF → {path}")
 
     def on_train_epoch_end(self) -> None:
         """Enforce symmetry, save per-epoch volume, plot3d preview, and FSC.

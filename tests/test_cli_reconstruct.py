@@ -474,6 +474,8 @@ def test_run_reconstruction_gold_standard_default(
 
     job = json.loads((job_dir / "job.json").read_text())
     assert job["project"] is None
+    # Drawn when unset, and recorded so that the run can be repeated.
+    assert isinstance(job["params"]["seed"], int)
     assert "resolution_gold_standard" in job["params"]
 
     results = job["params"]["results"]

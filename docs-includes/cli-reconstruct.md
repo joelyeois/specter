@@ -83,6 +83,7 @@ specter reconstruct particles [OPTIONS]
 | `--precision` | `TEXT` | `16-mixed` | Training precision: 16-mixed, bf16-mixed or 32. Forced to 32 on CPU. |
 | `--micro_batchsize` | `INTEGER` \| `auto` | `auto` | Run each batch through the forward and backward this many particles at a time, accumulating the gradient, and step once: the same update in less device memory. 'auto' (the default) predicts the largest chunk that fits in device memory; an integer fixes it. |
 | `--num_workers` | `INTEGER` | `0` | Dataloader worker processes; 0 avoids multiprocessing for resident images. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for the order in which the particles are visited. Auto-generated and logged if unset. |
 
 **Output & job tracking**{ #specter-reconstruct-particles-output-job-tracking }
 

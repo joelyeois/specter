@@ -298,6 +298,22 @@ reusing their private storage. The
 gives five-epoch timings, host and GPU memory measurements and Fourier and
 FSC comparisons at 256- and 512-pixel input sizes.
 
+### Repeating a run
+
+Each epoch visits the particles in a random order, the only random choice of
+the reconstruction. `--seed` fixes it. Without it a seed is drawn, printed and
+recorded in `job.json`, so any run can be repeated by passing that value. A
+repeated run agrees closely but not bit for bit, because sums on a GPU are not
+evaluated in a fixed order: two runs of EMPIAR-13202 at one seed gave maps that
+differ by 0.2% and the same resolution to 0.0001 Å.
+
+Two orders give slightly different maps. Four runs of EMPIAR-13202 at 100 kV that
+differed in nothing else spanned 0.009 Å in the masked resolution and 0.020 in
+the half-map FSC between 1.9 and 1.75 Å, but only 0.0003 in the map-to-model
+FSC. A smaller difference between two reconstructions with different settings
+is not evidence that one setting is better, even at a fixed seed: one order is
+one sample. Such a comparison needs several seeds for each setting.
+
 ## Pose application
 
 The scattering model selects how each particle's pose is applied, and

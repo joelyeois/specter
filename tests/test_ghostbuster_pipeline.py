@@ -634,3 +634,42 @@ def test_counts_recorded_as_inverted_are_refused(
             image_units="counts",
             propagation=Propagation(scattering_model="projection"),
         )
+
+
+@pytest.mark.parametrize("seed", [3, None])
+def test_a_seed_fixes_the_order_of_the_particles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seed: int | None
+) -> None:
+    """
+    Two runs at one seed visit the particles alike in every epoch, whatever
+    the global generator's state; another seed, another half and the next
+    epoch each give another order. Unseeded, the global generator decides.
+    """
+    n = 64
+    monkeypatch.setattr(_cryosparc, "Dataset", fake_cryosparc_dataset(n, PIXEL_SIZE))
+    path = tmp_path / "stack.mrcs"
+    with mrcfile.new(path, overwrite=True) as mrc:
+        mrc.set_data(np.zeros((n, BOX, BOX), np.float32))
+
+    def orders(seed: int | None, state: int, halfset: str = "all") -> list[list[int]]:
+        torch.manual_seed(state)
+        gb = Ghostbuster(
+            cs_path="fake.cs",
+            images_path=path,
+            dose=2.0,
+            halfset=halfset,  # type: ignore[arg-type]
+            seed=seed,
+            propagation=Propagation(scattering_model="projection"),
+        )
+        _, loader = gb._build_reconstructor_and_loader(gb._images, gb._voxel_size, 5)
+        return [[int(i) for _, idx in loader for i in idx] for _ in range(2)]
+
+    first = orders(seed, 0)
+    assert sorted(first[0]) == list(range(n))
+    assert first[0] != first[1]
+    if seed is None:
+        assert first == orders(None, 0) and first != orders(None, 1)
+        return
+    assert first == orders(seed, 1)
+    assert first != orders(seed + 1, 0)
+    assert orders(seed, 0, "A")[0] != orders(seed, 0, "B")[0]

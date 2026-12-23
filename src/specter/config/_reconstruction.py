@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from ._common_fields import (
     job_id_setting,
+    seed_setting,
 )
 from .._defaults import LR_DECAY, SCHEDULER
 from ._field import help_of, setting
@@ -296,6 +297,9 @@ class ReconstructionConfig:
         help="Dataloader worker processes; 0 avoids multiprocessing for resident images.",
         check="non_negative",
     )
+    # The order is the Adam stage's only random choice, and two orders give
+    # maps that differ by about 0.01 A in resolution.
+    seed: int | None = seed_setting("the order in which the particles are visited")
 
     # --- Output & job tracking ---
     # Every run is numbered and routed through `specter.jobs`: the directory

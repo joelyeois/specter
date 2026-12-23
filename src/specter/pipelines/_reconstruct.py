@@ -63,6 +63,7 @@ from ..devices import parse_device, resolve_available_device
 from ..settings import Propagation, bundle_from_config
 from specter.progress import console, format_elapsed, section
 from ._common import (
+    _draw_seed,
     resolve_output_dir,
 )
 
@@ -170,6 +171,7 @@ def run_reconstruction(config: ReconstructionConfig) -> None:
         with jobs.Job(
             "reconstructions", config.project, job_id=config.job_id, base_dir=root
         ) as job:
+            config = _seeded(config, job)
             # job.create logs every Ghostbuster constructor argument into
             # job.json and injects run_dir. That introspection can't see
             # fields Ghostbuster never receives (test_run, device, ...), so
@@ -199,6 +201,23 @@ def run_reconstruction(config: ReconstructionConfig) -> None:
 
     section("Done")
     console.print(f"  {run_dir}  |  {format_elapsed(time.time() - start)}")
+
+
+def _seeded(config: ReconstructionConfig, job: Any) -> ReconstructionConfig:
+    """
+    `config` with a seed: its own, else the resumed job's, else a drawn one.
+
+    The job's comes first because a gold-standard run made in two passes, one
+    per half, shares a job whose settings must match. Resolved before the
+    halves' processes start, so that both take theirs from the one that
+    ``job.json`` records.
+    """
+    if config.seed is not None:
+        return config
+    stored = job.params.get("seed")
+    return dataclasses.replace(
+        config, seed=_draw_seed() if stored is None else int(stored)
+    )
 
 
 def _fit(
@@ -814,6 +833,7 @@ def _run_gold_standard(config: ReconstructionConfig, base_dir: str) -> Path:
     with jobs.Job(
         "reconstructions", config.project, job_id=config.job_id, base_dir=base_dir
     ) as job:
+        config = _seeded(config, job)
         job.log(dataclasses.asdict(config))
         run_dir = job.dir
         halfset_results = _run_both_halfsets(config, run_dir)

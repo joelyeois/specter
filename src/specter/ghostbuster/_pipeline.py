@@ -11,6 +11,7 @@ import numpy as np
 from .._defaults import LR_DECAY, SCHEDULER
 from ..io import read_mrc
 from ..progress import console
+from ..random_seed import derive_seed
 
 from dataclasses import replace
 from pathlib import Path
@@ -151,6 +152,12 @@ class Ghostbuster(_GhostbusterBase):
         Dataloader worker processes.
     n_particles : int, optional
         Use only the first ``n_particles`` particles. Defaults to all.
+    seed : int, optional
+        Seeds the order in which each epoch visits the particles, the only
+        random choice of the Adam stage. Each half-set draws its own order
+        from it. None (default) uses PyTorch's global generator, so the map
+        differs slightly from run to run. A seeded run still differs a little,
+        since GPU sums are not evaluated in a fixed order.
     halfset : {"A", "B", "all"}
         Gold-standard half-set [1]_ [2]_ to extract from the ``.cs`` file.
     run_dir : str or Path, optional
@@ -217,11 +224,17 @@ class Ghostbuster(_GhostbusterBase):
         halfset: Literal["A", "B", "all"] = "all",
         run_dir: str | Path | None = None,
         image_units: ImageUnits = "normalized",
+        seed: int | None = None,
     ) -> None:
         if alpha is not None and not 0.0 <= alpha <= 1.0:
             # Checked before the particle stack is read, not after.
             raise ValueError(f"alpha={alpha} must be in [0, 1]")
         self.halfset_label: str | None = halfset if halfset != "all" else None
+        self.seed = (
+            None
+            if seed is None
+            else derive_seed(seed, ("A", "B", "all").index(halfset))
+        )
 
         (
             voltage,
@@ -531,8 +544,15 @@ class Ghostbuster(_GhostbusterBase):
 
         idx = torch.arange(len(images))
         dataset = torch.utils.data.TensorDataset(images, idx)
+        generator = None
+        if self.seed is not None:
+            generator = torch.Generator().manual_seed(self.seed)
         loader = torch.utils.data.DataLoader(
-            dataset, batch_size=batchsize, shuffle=True, num_workers=self.num_workers
+            dataset,
+            batch_size=batchsize,
+            shuffle=True,
+            num_workers=self.num_workers,
+            generator=generator,
         )
 
         model = Reconstructor(

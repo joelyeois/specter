@@ -13,7 +13,7 @@ import warnings
 
 import torch
 import torch.nn as nn
-from torch_ctf import calc_LPP_ctf_2D, calculate_ctf_2d
+from torch_ctf import calc_LPP_phase, calculate_ctf_2d
 
 from ..aberrations import (
     b_envelope,
@@ -109,7 +109,7 @@ class TransferFunction(nn.Module):
 
     References
     ----------
-    .. [1] torch-ctf (v0.5.2): CTF functions for cryo-EM in torch. teamtomo.
+    .. [1] torch-ctf (v0.6.0): CTF functions for cryo-EM in torch. teamtomo.
        https://github.com/teamtomo/torch-ctf
     .. [2] Grant, T., & Grigorieff, N. (2015). Measuring the optimal exposure for
        single particle cryo-EM using a 2.6 Å reconstruction of rotavirus VP6.
@@ -234,110 +234,54 @@ class TransferFunction(nn.Module):
         low_pass = torch.exp(-self.k2 / (2.0 * self.phase_plate_cuton**2))
         return torch.exp(-1j * shift * low_pass)
 
-    def _call_calculate_ctf_2d(self, kwargs: dict) -> torch.Tensor:
-        """calculate_ctf_2d(**kwargs, return_complex_ctf=True) -- or
-        calc_LPP_ctf_2D if ``kwargs["lpp_params"]`` is set (always a single
-        shared laser-instrument config, never per-particle, so it needs no
-        special-casing below beyond being passed through unchanged to every
-        call) -- working around a real upstream limitation: torch_ctf's
-        apply_odd_zernikes/apply_even_zernikes initialize their phase
-        accumulator as ``torch.zeros_like(rho)`` (shape (H, W), *not*
-        batched) and then accumulate into it in place, which raises a
-        broadcast error the moment any Zernike coefficient is a
-        per-particle tensor rather than a scalar -- confirmed against a
-        real multi-particle .cs file, where trefoil/beam-tilt-derived
-        Zernike coefficients are legitimately per-particle. Not fixable
-        from this side without a torch_ctf PR, so when a batched Zernike
-        coefficient is present this falls back to computing each
-        particle's transfer function with its own scalar Zernike
-        coefficients (the code path already proven correct) and stacks the
-        results -- slower, but correct.
+    def _laser_plate_factor(
+        self, lpp_params: dict[str, float], voltage: torch.Tensor
+    ) -> torch.Tensor:
+        """The laser phase plate's factor on the transfer function.
 
-        Before that fallback is even considered, every *non-learnable*
-        Zernike coefficient that's uniform across its batch dimension is
-        collapsed to a single value (see ``_collapse_if_uniform``). This
-        matters in practice: cryoSPARC's .cs schema stores every CTF term
-        as a flat per-particle array regardless of whether the underlying
-        value is actually per-particle, and trefoil/beam-tilt/Cs are
-        physically per-optics-group properties (shared across potentially
-        thousands of particles), not truly per-particle like defocus is --
-        confirmed against a real .cs file, where a 200-particle sample had
-        198 unique defocus values but exactly 1 unique trefoil/beam-tilt/Cs
-        value. So the common case is a "batched" tensor that's secretly
-        uniform, and collapsing it lets the fast vectorized path run
-        instead of the slow per-particle loop below. Restricted to
-        non-learnable coefficients specifically: collapsing a *learnable*
-        per-particle tensor that happens to be uniformly initialized would
-        route the gradient through only the one retained element, silently
-        leaving every other element's gradient at zero instead of each
-        particle getting its own -- a real correctness bug, not just a
-        missed optimization, so learnable coefficients always take the
-        slow-but-correct path regardless of current uniformity.
+        The laser advances the unscattered beam by ``eta(0)`` and a beam
+        scattered to k by ``eta(k)``. Only the difference reaches the image,
+        so the plate's phase shift is ``eta(0) - eta(k)``: zero at DC, and
+        ``eta(0)`` away from the laser's focus, as for an ideal plate.
+
+        ``torch_ctf.calc_LPP_ctf_2D`` is not used because, up to and including
+        0.7.0, it puts ``eta(k)`` there instead, which gives contrast only to
+        the frequencies the laser crosses (teamtomo/teamtomo#376).
+        ``calc_LPP_phase`` returns ``eta`` and is unaffected.
+
+        Parameters
+        ----------
+        lpp_params : dict[str, float]
+            See :class:`CTFParameters`.
+        voltage : torch.Tensor
+            Accelerating voltage in kV, scalar or one per image.
+
+        Returns
+        -------
+        torch.Tensor
+            ``exp(i (eta(0) - eta(k)))``, broadcastable to (B, Y, X).
         """
-        lpp_params = kwargs.pop("lpp_params", None)
-        fn = calc_LPP_ctf_2D if lpp_params is not None else calculate_ctf_2d
-        extra_kwargs = lpp_params or {}
+        geometry = dict(lpp_params)
+        dual_laser = geometry.pop("dual_laser", False)
+        angles = [geometry.pop("laser_xy_angle_deg")]
+        if dual_laser:
+            angles.append(angles[0] + 90.0)
 
-        for key in ("even_zernike_coeffs", "odd_zernike_coeffs"):
-            if kwargs.get(key):
-                kwargs[key] = {
-                    name: _prepare_zernike_coeff(coeff)
-                    for name, coeff in kwargs[key].items()
-                }
-
-        zernike_dicts = [
-            kwargs.get("even_zernike_coeffs"),
-            kwargs.get("odd_zernike_coeffs"),
-        ]
-        batchsize = None
-        for zdict in zernike_dicts:
-            if not zdict:
-                continue
-            for coeff in zdict.values():
-                if coeff.numel() > 1:
-                    batchsize = coeff.numel()
-        if batchsize is None:
-            return fn(**kwargs, **extra_kwargs, return_complex_ctf=True)
-
-        per_particle_outputs = []
-        for i in range(batchsize):
-            # Slice to a length-1 leading dim (not a bare 0-d scalar):
-            # calculate_ctf_2d's internal `"... -> ... 1 1"` reshape only
-            # *prepends* a new leading batch dim when the input already has
-            # one dim to align past the trailing (1, 1) -- a 0-d input
-            # reshapes to (1, 1), which has the *same* rank as the (H, W)
-            # grid and so aligns with it directly (broadcasting to (H, W),
-            # no batch dim at all), while a (1,)-shaped input reshapes to
-            # (1, 1, 1), which outranks (H, W) and correctly broadcasts to
-            # (1, H, W). Concatenating per-particle (H, W) outputs along
-            # dim=0 silently produces a wrong (batchsize * H, W) shape;
-            # keeping a (1, H, W) output per particle is what makes
-            # concatenation reproduce the true (batchsize, H, W) shape.
-            particle_kwargs = dict(kwargs)
-            for key in ("even_zernike_coeffs", "odd_zernike_coeffs"):
-                if kwargs.get(key):
-                    particle_kwargs[key] = {
-                        name: (
-                            coeff.flatten()[i : i + 1] if coeff.numel() > 1 else coeff
-                        )
-                        for name, coeff in kwargs[key].items()
-                    }
-            for key in (
-                "defocus",
-                "astigmatism",
-                "astigmatism_angle",
-                "voltage",
-                "spherical_aberration",
-                "amplitude_contrast",
-                *(["phase_shift"] if lpp_params is None else []),
-            ):
-                value = kwargs[key]
-                if value.numel() > 1:
-                    particle_kwargs[key] = value.flatten()[i : i + 1]
-            per_particle_outputs.append(
-                fn(**particle_kwargs, **extra_kwargs, return_complex_ctf=True)
+        # (ky, kx), ky along the rows: the order calc_LPP_phase measures the
+        # laser's angle in, from +ky towards +kx.
+        freq = torch.fft.fftfreq(self.n_pixels, self.pixel_size).to(self.k)
+        grid = torch.stack(torch.meshgrid(freq, freq, indexing="ij"), dim=-1)
+        if voltage.dim() > 0:
+            voltage = voltage.view(-1, 1, 1)
+        eta = torch.zeros_like(self.k)
+        for angle in angles:
+            eta = eta + calc_LPP_phase(
+                fft_freq_grid=grid,
+                laser_xy_angle_deg=angle,
+                voltage=voltage,
+                **geometry,
             )
-        return torch.cat(per_particle_outputs, dim=0)
+        return torch.exp(1j * (eta[..., :1, :1] - eta))
 
     def transfer_function(
         self, ctf_params: CTFParameters, idx: torch.Tensor | slice | int | None = None
@@ -348,18 +292,19 @@ class TransferFunction(nn.Module):
             self.pixel_size, (self.n_pixels, self.n_pixels), idx=idx
         )
         kwargs = self._resolve_amplitude_contrast(kwargs)
-        # Checked and built before torch-ctf runs: _call_calculate_ctf_2d pops
-        # lpp_params.
-        resolve_phase_plate(
-            self.phase_plate, self.phase_plate_cuton, kwargs.get("lpp_params")
+        lpp_params = kwargs.pop("lpp_params", None)
+        resolve_phase_plate(self.phase_plate, self.phase_plate_cuton, lpp_params)
+        kwargs["astigmatism"], kwargs["astigmatism_angle"] = _nonnegative_astigmatism(
+            kwargs["astigmatism"], kwargs["astigmatism_angle"]
         )
-        cuton = (
-            None if self.phase_plate_cuton is None else self._cuton_correction(kwargs)
-        )
-        transfer = self._call_calculate_ctf_2d(kwargs)
+        transfer = calculate_ctf_2d(**kwargs, return_complex_ctf=True)
 
-        if cuton is not None:
-            transfer = transfer * cuton
+        if self.phase_plate_cuton is not None:
+            transfer = transfer * self._cuton_correction(kwargs)
+        if lpp_params is not None:
+            transfer = transfer * self._laser_plate_factor(
+                lpp_params, kwargs["voltage"]
+            )
 
         if self.aberration_model == "nonlinear":
             transfer = self._zero_dc_for_nonlinear(transfer)
@@ -402,8 +347,13 @@ class TransferFunction(nn.Module):
 
         if self.dose_envelope and ctf_params.dose is not None:
             dose = ctf_params.dose.gather(idx).view(-1, 1, 1)
+            pre = ctf_params.pre_exposure
             transfer = transfer * dose_envelope(
-                self.k, dose, weighted=self.dose_weighted, voltage=kwargs["voltage"]
+                self.k,
+                dose,
+                pre_exposure=0.0 if pre is None else pre.gather(idx).view(-1, 1, 1),
+                weighted=self.dose_weighted,
+                voltage=kwargs["voltage"],
             )
 
         return transfer
@@ -449,44 +399,16 @@ class TransferFunction(nn.Module):
         return -torch.imag(aberrated)
 
 
-def _collapse_if_uniform(coeff: torch.Tensor) -> torch.Tensor:
-    """Collapse a >1-element, non-learnable, uniform-valued tensor down to
-    a single element; pass everything else through unchanged.
+def _nonnegative_astigmatism(
+    astigmatism: torch.Tensor, angle: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The same astigmatism with a positive magnitude.
 
-    See :meth:`TransferFunction._call_calculate_ctf_2d` for why this
-    matters and why it's restricted to non-learnable coefficients.
+    torch-ctf 0.6 takes the square root of the magnitude, so a negative one
+    (``dfu < dfv``) gives NaN and zero gives a NaN gradient. A negative
+    magnitude equals the positive one with the axis turned by 90 degrees, and
+    the 1e-12 um floor changes no phase a float32 can hold.
     """
-    if (
-        coeff.numel() > 1
-        and not coeff.requires_grad
-        and torch.all(coeff == coeff.flatten()[0])
-    ):
-        return coeff.flatten()[:1]
-    return coeff
-
-
-def _prepare_zernike_coeff(coeff: torch.Tensor) -> torch.Tensor:
-    """``_collapse_if_uniform`` then, if a single element remains, flatten
-    it from ``_broadcast_for_grid``'s 3-D ``(1, 1, 1)`` shape down to 1-D
-    ``(1,)``.
-
-    Needed even for a genuinely single-particle call (never multi-particle
-    to begin with, so ``_collapse_if_uniform`` never touches it):
-    ``apply_odd_zernikes``/``apply_even_zernikes`` initialize their phase
-    accumulator as ``torch.zeros_like(rho)`` (unbatched, shape ``(H, W)``)
-    and accumulate in place. Broadcasting a *2-D* ``rho**3`` against a
-    *3-D* ``(1, 1, 1)`` coefficient prepends a new leading batch dim
-    (result ``(1, H, W)``), which the in-place accumulate can't absorb --
-    the same upstream bug ``_call_calculate_ctf_2d`` documents for genuine
-    multi-particle coefficients, but triggered here purely by shape rank,
-    independent of batch size. A 1-D ``(1,)`` coefficient, by contrast,
-    aligns against ``rho``'s trailing (W) dimension and broadcasts to
-    ``(H, W)`` with no new dim -- confirmed via
-    ``test_micrograph_generator_matches_across_backends``/
-    ``test_tilt_series_generator_matches_across_backends``, both
-    single-particle calls with nonzero trefoil/beam-tilt terms. Flattening
-    is a reshape (a view), so it's always safe regardless of
-    ``requires_grad``.
-    """
-    coeff = _collapse_if_uniform(coeff)
-    return coeff.flatten() if coeff.numel() == 1 else coeff
+    negative = astigmatism < 0
+    magnitude = torch.where(negative, -astigmatism, astigmatism) + 1e-12
+    return magnitude, angle + 90.0 * negative

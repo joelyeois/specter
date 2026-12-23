@@ -411,13 +411,18 @@ them are listed under [Limitations](#limitations).
 converts it to `CTFParameters`, the parameter container that
 `TransferFunction` consumes. The units of `CTFParameters` differ from those
 of the dict: defocus in micrometres, spherical aberration in millimetres,
-angles in degrees, and dimensionless Zernike coefficients. The API of both
+angles in degrees, and Zernike coefficients in rad Å\(^n\) for a term of
+order \(k^n\). The API of both
 classes is documented in [specter.ctf](../api/ctf.md).
 
 The laser phase plate (Schwartz et al. 2019) is available under `"torch_ctf"`
 only. Its settings, `lpp_params` (the `lpp_*` config fields), are a
 constructor argument of `LegacyAberrationAdapter`, since they describe one
-instrument configuration shared by every image.
+instrument configuration shared by every image. The laser shifts the phase of
+the unscattered beam by \(\eta(0)\) and that of the beam scattered to \(k\)
+by \(\eta(k)\). Only the difference reaches the image, so the plate applies
+\(\eta(0) - \eta(k)\): the phase of an ideal plate at frequencies the laser
+does not cross, and a reduced phase at those it does.
 
 ## Limitations
 
@@ -446,13 +451,6 @@ instrument configuration shared by every image.
   possible causes, so the result supports a factor above 0.80 without
   measuring it.
 
-- **`torch_ctf` cannot express tetrafoil.** `LegacyAberrationAdapter` has no
-  mapping for `tetrafoil1`–`tetrafoil4`, which a CryoSPARC `.cs` file can
-  carry. A nonzero value raises `NotImplementedError` naming the terms; a
-  zero value is accepted.
-- **`torch_ctf` has no tilt-series dose envelope.** `CTFParameters` carries a
-  single dose, so a nonzero `pre_exposure` raises `NotImplementedError`. The
-  dose envelope of a tilt series requires the `"legacy"` backend.
 - **`torch_ctf` and `Aberration` place amplitude contrast differently.**
   For the linear model `ExitWave.apply_ctf` passes \(\alpha\) to both, but
   `Aberration` adds \(\arccos\alpha\) to \(\chi\) while torch-ctf's complex

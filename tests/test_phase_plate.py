@@ -79,8 +79,6 @@ def _torch_ctf(
     )
     params = ctf_params_dict_to_parameters(
         {"dfu": torch.full_like(phaseshift, DEFOCUS), "phaseshift": phaseshift},
-        px,
-        (n, n),
         VOLTAGE,
     )
     return adapter.transfer_function_module.transfer_function(params)

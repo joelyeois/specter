@@ -50,9 +50,9 @@ _SCALAR_NAMES = (
     "phase_shift",
 )
 
-# Required keys for `lpp_params` -- exactly torch_ctf.calc_LPP_ctf_2D's laser
-# geometry arguments. "dual_laser" is optional there (defaults False) so it's
-# not required here either.
+# Required keys for `lpp_params` -- exactly torch_ctf.calc_LPP_phase's laser
+# geometry arguments. "dual_laser" is optional (default False): a second
+# laser at 90 degrees to the first.
 _LPP_PARAM_NAMES = (
     "NA",
     "laser_wavelength_angstrom",
@@ -167,18 +167,19 @@ class CTFParameters(nn.Module):
     phase_shift : float | torch.Tensor, optional
         Uniform (Volta/hole) phase-plate phase shift in degrees. Default
         0.0. Mutually exclusive with `lpp_params` -- a laser phase plate's
-        spatially-varying pattern replaces a uniform phase_shift physically
-        (torch_ctf.calc_LPP_ctf_2D doesn't take a phase_shift argument at
-        all), so passing both a nonzero phase_shift and lpp_params raises.
+        spatially-varying pattern replaces a uniform phase_shift physically,
+        so passing both a nonzero phase_shift and lpp_params raises.
     even_zernike, odd_zernike : dict[str, float | torch.Tensor], optional
         Sparse Zernike coefficients, e.g. ``{"Z44c": 0.1}`` or
-        ``{"Z33c": 0.1, "Z33s": 0.2}``. None/omitted (default) means no
-        higher-order aberrations at all.
+        ``{"Z33c": 0.1, "Z33s": 0.2}``, in rad Å^n for a term of order
+        k^n. None/omitted (default) means no higher-order aberrations at
+        all.
     beam_tilt_mrad : Sequence[float] | torch.Tensor, optional
         ``[bx, by]`` in mrad. None (default) disables beam tilt.
     lpp_params : dict[str, float], optional
-        Laser phase plate geometry, dispatching to
-        ``torch_ctf.calc_LPP_ctf_2D`` instead of ``calculate_ctf_2d``.
+        Laser phase plate geometry, the arguments of
+        ``torch_ctf.calc_LPP_phase`` (see
+        :meth:`TransferFunction._laser_plate_factor`).
         Always a single shared (non-per-particle) instrument configuration
         -- one physical laser setup per simulated dataset, not something
         that varies particle to particle. Must contain every key in
@@ -204,6 +205,9 @@ class CTFParameters(nn.Module):
         post-hoc envelope rather than folded into ``torch_ctf_kwargs()``.
         None (default) disables the dose envelope regardless of whether
         ``TransferFunction`` was constructed with ``dose_envelope=True``.
+    pre_exposure : float | torch.Tensor, optional
+        Exposure received before this image started, in e⁻/Å² (a tilt's
+        earlier tilts), for the same envelope. None (default) is zero.
     learnable : Iterable[str], optional
         Names to promote to ``nn.Parameter`` -- any of the scalar names
         above, a Zernike key (e.g. ``"Z33c"``), or ``"beam_tilt_mrad"``.
@@ -218,7 +222,7 @@ class CTFParameters(nn.Module):
 
     References
     ----------
-    .. [1] torch-ctf (v0.5.2): CTF functions for cryo-EM in torch. teamtomo.
+    .. [1] torch-ctf (v0.6.0): CTF functions for cryo-EM in torch. teamtomo.
        https://github.com/teamtomo/torch-ctf
     .. [2] Schwartz, O., Axelrod, J. J., Campbell, S. L., Turnbaugh, C., Glaeser,
        R. M., & Müller, H. (2019). Laser phase plate for transmission electron
@@ -243,6 +247,7 @@ class CTFParameters(nn.Module):
         beam_tilt_mrad: Iterable[float] | torch.Tensor | None = None,
         lpp_params: dict[str, float] | None = None,
         dose: float | torch.Tensor | None = None,
+        pre_exposure: float | torch.Tensor | None = None,
         learnable: Iterable[str] = (),
         group_index: dict[str, torch.Tensor] | None = None,
     ) -> None:
@@ -266,8 +271,7 @@ class CTFParameters(nn.Module):
                 raise ValueError(
                     "lpp_params and a nonzero phase_shift are mutually exclusive -- "
                     "a laser phase plate's spatially-varying pattern replaces a "
-                    "uniform phase_shift physically; torch_ctf.calc_LPP_ctf_2D "
-                    "doesn't accept a phase_shift argument at all."
+                    "uniform phase_shift physically."
                 )
             self.lpp_params: dict[str, float] | None = {
                 "dual_laser": False,
@@ -336,6 +340,15 @@ class CTFParameters(nn.Module):
         else:
             self.dose = None
 
+        if pre_exposure is not None:
+            self.pre_exposure: ParamField | None = ParamField(
+                torch.as_tensor(pre_exposure, dtype=torch.float32),
+                learnable="pre_exposure" in learnable,
+                group_index=group_index.get("pre_exposure"),
+            )
+        else:
+            self.pre_exposure = None
+
     def torch_ctf_kwargs(
         self,
         pixel_size: float,
@@ -391,10 +404,9 @@ class CTFParameters(nn.Module):
         if self.beam_tilt_mrad is not None:
             out["beam_tilt_mrad"] = self.beam_tilt_mrad.gather(idx)
         if self.lpp_params is not None:
-            # calc_LPP_ctf_2D has no phase_shift parameter -- the laser
-            # pattern replaces it entirely (enforced mutually exclusive at
-            # construction time already).
-            del out["phase_shift"]
+            # Not a calculate_ctf_2d argument: TransferFunction pops it and
+            # applies the laser's phase itself. phase_shift is zero here,
+            # enforced at construction.
             out["lpp_params"] = self.lpp_params
         return out
 

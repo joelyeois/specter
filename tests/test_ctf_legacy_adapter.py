@@ -211,44 +211,44 @@ def test_lpp_params_overrides_stale_nonzero_phaseshift():
     assert torch.allclose(out_without_phaseshift, out_with_stale_phaseshift, atol=1e-6)
 
 
-# ---------------------------------------------------------------------------
-# Unsupported-parameter contract
-#
-# `torch_ctf` is an incomplete second implementation, kept for a migration off
-# `"legacy"` rather than offered as a choice. What it cannot express it must
-# refuse: a CryoSPARC .cs file carries tetrafoil, and ignoring it would give a
-# plausible image at the wrong transfer function.
-# ---------------------------------------------------------------------------
-
-
-def test_every_aberration_term_is_classified_by_the_adapter() -> None:
-    """A term added to Aberration must be mapped here or declared unsupported."""
+def test_every_aberration_term_is_mapped_by_the_adapter() -> None:
+    """A term added to Aberration must be mapped here, or torch_ctf would
+    silently ignore it."""
     from specter.aberrations._aberration import _CTF_PARAM_NAMES
-    from specter.ctf._legacy import _SUPPORTED_CTF_PARAMS, _UNSUPPORTED_CTF_PARAMS
+    from specter.ctf._legacy import _SUPPORTED_CTF_PARAMS
 
-    assert not (_SUPPORTED_CTF_PARAMS & _UNSUPPORTED_CTF_PARAMS)
-    assert _SUPPORTED_CTF_PARAMS | _UNSUPPORTED_CTF_PARAMS == set(_CTF_PARAM_NAMES), (
-        "a ctf_params term is neither mapped nor declared unsupported, so "
-        "torch_ctf would silently ignore it"
-    )
+    assert _SUPPORTED_CTF_PARAMS == _CTF_PARAM_NAMES
 
 
-def test_unsupported_terms_raise_only_when_nonzero() -> None:
-    """A zero-valued term has no effect either way, so it is accepted."""
-    from specter.ctf._legacy import (
-        _UNSUPPORTED_CTF_PARAMS,
-        ctf_params_dict_to_parameters,
-    )
-
-    base = {
-        "dfu": torch.tensor([10000.0]),
-        "dfv": torch.tensor([10000.0]),
-        "dfang": torch.tensor([0.0]),
-        "cs": torch.tensor([2.7e7]),
+@pytest.mark.parametrize("term", [f"tetrafoil{i}" for i in range(1, 5)])
+def test_tetrafoil_matches_old_aberration(term: str) -> None:
+    """Each of the four 4th-order terms, with a different value per particle."""
+    exitwave = _exitwave(3, seed=11)
+    ctf_params = {
+        "dfu": torch.tensor([9000.0, 12000.0, 15000.0]),
+        term: torch.tensor([20.0, -8.0, 0.0]),
     }
-    kwargs = dict(pixel_size=1.0, image_shape=(32, 32), voltage=300.0)
+    old = Aberration(N_PIXELS, PIXEL_SIZE, VOLTAGE)(exitwave, ctf_params)
+    new = LegacyAberrationAdapter(N_PIXELS, PIXEL_SIZE, VOLTAGE)(exitwave, ctf_params)
+    plain = Aberration(N_PIXELS, PIXEL_SIZE, VOLTAGE)(
+        exitwave, {"dfu": ctf_params["dfu"]}
+    )
+    assert torch.allclose(old, new, atol=1e-4)
+    assert not torch.allclose(old[0], plain[0], atol=1e-2)
 
-    for name in sorted(_UNSUPPORTED_CTF_PARAMS):
-        ctf_params_dict_to_parameters({**base, name: torch.tensor([0.0])}, **kwargs)
-        with pytest.raises(NotImplementedError, match=name):
-            ctf_params_dict_to_parameters({**base, name: torch.tensor([1e6])}, **kwargs)
+
+@pytest.mark.parametrize("dose_weighted", [True, False])
+def test_pre_exposure_matches_old_aberration(dose_weighted: bool) -> None:
+    """The dose envelope of a tilt series, whose tilts start pre-exposed."""
+    exitwave = _exitwave(3, seed=12)
+    ctf_params = {
+        "dfu": torch.full((3,), 15000.0),
+        "dose": torch.full((3,), 3.0),
+        "pre_exposure": torch.tensor([0.0, 30.0, 90.0]),
+    }
+    kwargs = dict(dose_envelope=True, dose_weighted=dose_weighted)
+    old = Aberration(N_PIXELS, PIXEL_SIZE, VOLTAGE, **kwargs)
+    new = LegacyAberrationAdapter(N_PIXELS, PIXEL_SIZE, VOLTAGE, **kwargs)
+    assert torch.allclose(
+        old(exitwave, ctf_params), new(exitwave, ctf_params), atol=1e-4
+    )

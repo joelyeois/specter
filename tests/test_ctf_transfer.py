@@ -2,15 +2,12 @@
 
 Parity tests compare CTFParameters + TransferFunction (new, torch-ctf-backed)
 against aberrations.Aberration (old, hand-rolled) for the terms that exist
-in both. The unit/convention mappings used here (defocus/cs Angstrom<->
-micrometers/mm, and especially the trefoil/beam-tilt Zernike-coefficient
-normalization by `zernike_rho_max`) were derived empirically -- see
-ctf._units.zernike_rho_max's docstring for why the Zernike terms need a
-grid-dependent rescale that isn't just a fixed unit conversion.
+in both.
 
-New-capability tests cover things Aberration cannot do at all: tetrafoil,
-sparse/optional parameters, the specimen-absorption double-counting guard,
-and gradient descent on an arbitrary subset of parameters.
+New-capability tests cover things Aberration cannot do at all: the laser
+phase plate, sparse/optional parameters, the specimen-absorption
+double-counting guard, and gradient descent on an arbitrary subset of
+parameters.
 """
 
 from __future__ import annotations
@@ -22,8 +19,7 @@ import torch
 
 from specter.aberrations import Aberration
 from specter.constants import energy_to_wavelength
-from specter.ctf import CTFParameters, TransferFunction
-from specter.ctf._units import zernike_rho_max
+from specter.ctf import CTFParameters, LegacyAberrationAdapter, TransferFunction
 
 N_PIXELS = 16
 PIXEL_SIZE = 1.5
@@ -124,7 +120,7 @@ def test_astigmatism_angle_sweep_matches_old_aberration(dfang):
 
 
 # ---------------------------------------------------------------------------
-# Parity: trefoil (via odd_zernike, rescaled by zernike_rho_max)
+# Parity: trefoil (via odd_zernike)
 # ---------------------------------------------------------------------------
 
 
@@ -140,11 +136,10 @@ def test_trefoil_sweep_matches_old_aberration(trefoil1, trefoil2):
             "trefoil2": torch.tensor(trefoil2),
         }
     )
-    rho_max = zernike_rho_max((N_PIXELS, N_PIXELS), PIXEL_SIZE)
     params = CTFParameters(
         defocus=0.0,
         spherical_aberration=0.0,
-        odd_zernike={"Z33c": -trefoil1 * rho_max**3, "Z33s": -trefoil2 * rho_max**3},
+        odd_zernike={"Z33c": -trefoil1, "Z33s": -trefoil2},
     )
     new = _new_transfer(params)
     assert torch.allclose(old, new, atol=1e-4)
@@ -152,7 +147,7 @@ def test_trefoil_sweep_matches_old_aberration(trefoil1, trefoil2):
 
 # ---------------------------------------------------------------------------
 # Parity: beam tilt (via odd_zernike Z31, *not* torch-ctf's own
-# beam_tilt_mrad convenience path -- see module docstring / _units.py)
+# beam_tilt_mrad convenience path)
 # ---------------------------------------------------------------------------
 
 
@@ -170,8 +165,7 @@ def test_beamtilt_sweep_matches_old_aberration(tiltx, tilty):
             "tilty": torch.tensor(tilty),
         }
     )
-    rho_max = zernike_rho_max((N_PIXELS, N_PIXELS), PIXEL_SIZE)
-    prefactor = 2 * torch.pi * WAVELENGTH**2 * cs_angstrom * rho_max**3
+    prefactor = 2 * torch.pi * WAVELENGTH**2 * cs_angstrom
     params = CTFParameters(
         defocus=0.0,
         spherical_aberration=cs_angstrom / 1e7,
@@ -310,13 +304,12 @@ def test_amplitude_contrast_complex_transfer_matches_specters_absorptive_potenti
 
 
 def test_tetrafoil_now_computable():
-    rho_max = zernike_rho_max((N_PIXELS, N_PIXELS), PIXEL_SIZE)
     params = CTFParameters(
         defocus=1.0,
         even_zernike={
-            "Z44c": 0.2 * rho_max**4,
-            "Z44s": -0.1 * rho_max**4,
-            "Z60": 0.05 * rho_max**6,
+            "Z44c": 0.2,
+            "Z44s": -0.1,
+            "Z60": 0.05,
         },
     )
     new = _new_transfer(params)
@@ -640,24 +633,14 @@ def test_dose_envelope_disabled_without_ctf_params_dose():
 
 
 # ---------------------------------------------------------------------------
-# Regression: per-particle (batched) Zernike coefficients. Real .cs files
-# give trefoil/beam-tilt-derived Zernike terms as per-particle tensors, not
-# scalars -- this path was broken twice over until exercised against real
-# data: CTFParameters.__init__ hard-cast Zernike values through float(),
-# which rejects any tensor with more than one element; and torch_ctf's own
-# apply_odd_zernikes/apply_even_zernikes initialize their phase accumulator
-# unbatched (torch.zeros_like(rho)) and accumulate into it in place, which
-# raises a broadcast error the moment a Zernike coefficient has a batch
-# dimension at all -- a real upstream limitation, worked around in
-# TransferFunction._call_calculate_ctf_2d by falling back to a per-particle
-# loop only when a batched Zernike coefficient is actually present.
+# Per-particle (batched) Zernike coefficients: real .cs files give trefoil
+# and beam tilt as per-particle tensors, not scalars.
 # ---------------------------------------------------------------------------
 
 
 def test_multi_particle_trefoil_matches_old_aberration():
     """Same physics as test_trefoil_sweep_matches_old_aberration, but with
-    a genuinely per-particle (not scalar) trefoil coefficient -- this is
-    the shape that broke both bugs above."""
+    a genuinely per-particle (not scalar) trefoil coefficient."""
     trefoil1 = torch.tensor([0.6, -0.3, 1.2, 0.0, -1.5])
     trefoil2 = torch.tensor([-0.9, 0.4, 0.0, -0.7, -1.5])
 
@@ -666,11 +649,10 @@ def test_multi_particle_trefoil_matches_old_aberration():
         {"dfu": torch.zeros(5), "trefoil1": trefoil1, "trefoil2": trefoil2}
     )
 
-    rho_max = zernike_rho_max((N_PIXELS, N_PIXELS), PIXEL_SIZE)
     params = CTFParameters(
         defocus=torch.zeros(5),
         spherical_aberration=0.0,
-        odd_zernike={"Z33c": -trefoil1 * rho_max**3, "Z33s": -trefoil2 * rho_max**3},
+        odd_zernike={"Z33c": -trefoil1, "Z33s": -trefoil2},
     )
     new_tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
     new_t = new_tf.transfer_function(params)
@@ -680,15 +662,13 @@ def test_multi_particle_trefoil_matches_old_aberration():
 
 
 def test_mixed_batched_and_scalar_zernike_coefficients():
-    """Some Zernike terms per-particle, others shared/scalar -- both must
-    resolve correctly through the same per-particle fallback loop."""
-    rho_max = zernike_rho_max((N_PIXELS, N_PIXELS), PIXEL_SIZE)
+    """Some Zernike terms per-particle, others shared/scalar."""
     params = CTFParameters(
         defocus=torch.tensor([1.0, 1.2, 0.8]),
         spherical_aberration=0.0,
         even_zernike={
-            "Z44c": torch.tensor([0.1, 0.2, -0.1]) * rho_max**4,
-            "Z60": 0.05 * rho_max**6,
+            "Z44c": torch.tensor([0.1, 0.2, -0.1]),
+            "Z60": 0.05,
         },
     )
     tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
@@ -699,80 +679,33 @@ def test_mixed_batched_and_scalar_zernike_coefficients():
     assert not torch.allclose(out[0], out[1], atol=1e-6)
 
 
-# ---------------------------------------------------------------------------
-# Uniform-batched-Zernike-coefficient collapse: cryoSPARC's .cs schema
-# stores every CTF term as a flat per-particle array regardless of whether
-# the underlying value is actually per-particle -- confirmed against a real
-# .cs file's *entire* 30,515-particle dataset: exactly 1 unique
-# trefoil/beam-tilt/Cs/phase-shift value each, vs. ~30,000+ unique defocus
-# values. TransferFunction collapses a per-particle-*shaped* but
-# uniform-*valued* Zernike coefficient to a single value so the fast
-# vectorized calculate_ctf_2d path runs instead of the slow per-particle
-# loop -- this is the common case in practice, not a rare one.
-# ---------------------------------------------------------------------------
-
-
-def test_collapse_if_uniform_helper():
-    from specter.ctf._transfer import _collapse_if_uniform
-
-    uniform = torch.full((5,), 0.3)
-    collapsed = _collapse_if_uniform(uniform)
-    assert collapsed.numel() == 1
-    assert collapsed.item() == pytest.approx(0.3)
-
-    nonuniform = torch.tensor([0.1, 0.2, 0.3])
-    assert _collapse_if_uniform(nonuniform) is nonuniform
-
-    scalar = torch.tensor(0.5)
-    assert _collapse_if_uniform(scalar) is scalar
-
-    learnable_uniform = torch.nn.Parameter(torch.full((5,), 0.3))
-    assert _collapse_if_uniform(learnable_uniform) is learnable_uniform
-
-
-def test_uniform_batched_trefoil_with_per_particle_defocus_matches_manual_loop():
-    """Realistic .cs-file shape: trefoil stored per-particle but every value
-    identical, alongside genuinely per-particle defocus. Must match the
-    same per-particle reconstruction the (slow, unoptimized) loop would
-    give -- the optimization must not change the result, only the path."""
-    defocus = torch.tensor([0.8, 1.0, 1.2, 0.9, 1.1])
-    trefoil_c_uniform = torch.full((5,), 0.15)
-
-    params = CTFParameters(
-        defocus=defocus,
-        spherical_aberration=2.7,
-        odd_zernike={"Z33c": trefoil_c_uniform},
-    )
-    tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
-    out = tf.transfer_function(params)
-
-    expected = torch.cat(
-        [
-            tf.transfer_function(
-                CTFParameters(
-                    defocus=defocus[i : i + 1],
-                    spherical_aberration=2.7,
-                    odd_zernike={"Z33c": torch.tensor(0.15)},
-                )
-            )
-            for i in range(5)
-        ],
-        dim=0,
-    )
-    assert out.shape == (5, N_PIXELS, N_PIXELS)
-    assert torch.allclose(out, expected, atol=1e-6)
-    # Particles still differ from each other via defocus, despite the
-    # shared/collapsed trefoil value.
-    assert not torch.allclose(out[0], out[1], atol=1e-6)
+@pytest.mark.parametrize("kind", ["learnable_zero", "negative"])
+def test_astigmatism_of_any_sign_is_finite_and_matches(kind):
+    """dfu < dfv and dfu == dfv, which torch-ctf 0.6 alone turns into NaN: a
+    NaN phase for the first, a NaN gradient for the second."""
+    dfu = torch.tensor([12000.0, 9000.0])
+    dfv = dfu if kind == "learnable_zero" else dfu + 1500.0
+    dfang = torch.tensor([20.0, -65.0])
+    grads = []
+    transfers = []
+    for engine in (Aberration, LegacyAberrationAdapter):
+        u, v = dfu.clone().requires_grad_(), dfv.clone().requires_grad_()
+        exitwave = torch.randn(
+            2, N_PIXELS, N_PIXELS, generator=torch.Generator().manual_seed(4)
+        ).to(torch.complex64)
+        out = engine(N_PIXELS, PIXEL_SIZE, VOLTAGE)(
+            exitwave, {"dfu": u, "dfv": v, "dfang": dfang}
+        )
+        (out.real**3).sum().backward()
+        transfers.append(out.detach())
+        grads.append(torch.stack([u.grad, v.grad]))
+    assert torch.allclose(transfers[0], transfers[1], atol=1e-4)
+    assert torch.allclose(grads[0], grads[1], rtol=1e-2, atol=1e-5)
 
 
 def test_learnable_uniform_zernike_coefficient_gets_independent_gradients():
-    """The safety guard: a *learnable* per-particle Zernike coefficient
-    that happens to start out uniform must not be collapsed, or every
-    particle but one would silently get zero gradient. Verified by
-    checking each of N particles -- which see different defocus, so
-    genuinely have independent loss contributions -- gets its own nonzero
-    gradient, not just a single collapsed element.
+    """Each particle's own copy of a learnable coefficient gets its own
+    gradient, even when all copies start out equal.
 
     Applies the transfer function to an actual (broadband, non-constant)
     exit wave rather than testing on the bare transfer_function() output:
@@ -807,20 +740,14 @@ def test_learnable_uniform_zernike_coefficient_gets_independent_gradients():
     assert coeff.grad is not None
     assert torch.isfinite(coeff.grad).all()
     assert torch.all(coeff.grad.flatten() != 0), (
-        "every particle's trefoil gradient must be independently nonzero -- "
-        "a collapse bug would leave all but one element exactly zero"
+        "every particle's trefoil gradient must be independently nonzero"
     )
 
 
 # ---------------------------------------------------------------------------
-# Laser phase plate (torch_ctf.calc_LPP_ctf_2D). No old-Aberration parity is
-# possible here -- Aberration only has a spatially-uniform phase_shift, not
-# a physical LPP model -- and the underlying laser physics (relativistic
-# ponderomotive phase from a standing wave) is specialized enough that
-# reimplementing it independently isn't the right form of verification
-# either. Instead: verify the *wiring* (matches a direct calc_LPP_ctf_2D
-# call), verify DC-pinning/batching/validation all still hold, and check
-# basic physical sanity (peak_phase_deg=0 is a near no-op).
+# Laser phase plate. Aberration has no model of it, so these check the plate's
+# physics: the phase between scattered and unscattered beam is
+# eta(0) - eta(k), with eta from torch_ctf.calc_LPP_phase.
 # ---------------------------------------------------------------------------
 
 _LPP_KWARGS = dict(
@@ -836,41 +763,70 @@ _LPP_KWARGS = dict(
 )
 
 
-def test_lpp_wiring_matches_direct_calc_LPP_ctf_2D():
-    from torch_ctf import calc_LPP_ctf_2D
+# A plate of realistic optics (20 mm focal length): the laser covers the
+# frequencies within ~0.02 1/A of its axis, along ky at angle 0.
+_LPP_WIDE = {**_LPP_KWARGS, "NA": 0.05, "focal_length_angstrom": 2e8}
 
+
+def _grating_contrast(
+    axis: int, lpp_params: dict | None = None, phase_shift: float = 0.0
+) -> float:
+    """In-focus image contrast of a weak 0.1 1/A phase grating."""
+    n, cycles = 128, 13
+    x = torch.arange(n) * 2 * torch.pi * cycles / n
+    wave = torch.cos(torch.stack(torch.meshgrid(x, x, indexing="ij"))[axis])
+    params = CTFParameters(
+        defocus=0.0,
+        spherical_aberration=0.0,
+        phase_shift=phase_shift,
+        lpp_params=lpp_params,
+    )
+    image = TransferFunction(n, 1.0)(torch.exp(0.01j * wave)[None], params)
+    return float((image.abs() ** 2 * wave).mean() * 2 / 0.01)
+
+
+def test_laser_plate_gives_contrast_away_from_the_laser():
+    """A laser plate acts as an ideal plate of phase eta(0) on frequencies the
+    laser does not cross, and gives less contrast on the ones it does."""
+    from torch_ctf import calc_LPP_phase
+
+    fy = torch.fft.fftfreq(128, 1.0)
+    grid = torch.stack(torch.meshgrid(fy, fy, indexing="ij"), dim=-1)
+    eta0 = calc_LPP_phase(fft_freq_grid=grid, voltage=VOLTAGE, **_LPP_WIDE)[0, 0]
+    ideal = _grating_contrast(1, phase_shift=float(torch.rad2deg(eta0)))
+    away = _grating_contrast(1, _LPP_WIDE)
+
+    assert ideal == pytest.approx(-2 * float(torch.sin(eta0)), rel=1e-2)
+    assert away == pytest.approx(ideal, rel=1e-2)
+    assert abs(_grating_contrast(0, _LPP_WIDE)) < 0.6 * abs(away)
+
+
+def test_dual_laser_adds_the_two_crossed_plates():
+    """Under the linear model with no aberration the factors multiply."""
+
+    def transfer(**changes) -> torch.Tensor:
+        params = CTFParameters(
+            defocus=0.0,
+            spherical_aberration=0.0,
+            lpp_params={**_LPP_WIDE, **changes},
+        )
+        return TransferFunction(64, 1.0, "linear").transfer_function(params)
+
+    assert torch.allclose(
+        transfer(dual_laser=True),
+        transfer() * transfer(laser_xy_angle_deg=90.0),
+        atol=1e-5,
+    )
+
+
+@pytest.mark.parametrize("aberration_model", ["nonlinear", "linear"])
+def test_laser_plate_leaves_dc_alone(aberration_model):
     params = CTFParameters(
         defocus=1.0, spherical_aberration=2.7, lpp_params=_LPP_KWARGS
     )
-    tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="linear")
-    new_t = tf.transfer_function(params).squeeze()
-
-    manual = calc_LPP_ctf_2D(
-        defocus=1.0,
-        astigmatism=0.0,
-        astigmatism_angle=0.0,
-        voltage=VOLTAGE,
-        spherical_aberration=2.7,
-        amplitude_contrast=0.0,
-        pixel_size=PIXEL_SIZE,
-        image_shape=(N_PIXELS, N_PIXELS),
-        rfft=False,
-        fftshift=False,
-        return_complex_ctf=True,
-        **_LPP_KWARGS,
-    )
-    assert torch.allclose(new_t, manual, atol=1e-6)
-
-
-def test_lpp_dc_pinned_in_nonlinear_mode():
-    params = CTFParameters(
-        defocus=1.0, spherical_aberration=2.7, lpp_params=_LPP_KWARGS
-    )
-    tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
+    tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model=aberration_model)
     out = tf.transfer_function(params).squeeze()
     assert torch.allclose(out[0, 0], torch.tensor(1.0 + 0.0j), atol=1e-6)
-    # Off-DC, the laser pattern must actually have an effect.
-    assert not torch.allclose(out[3, 5], torch.tensor(1.0 + 0.0j), atol=1e-3)
 
 
 def test_lpp_near_zero_peak_phase_is_near_noop():
@@ -912,39 +868,22 @@ def test_lpp_params_validation_raises(kwargs, match):
 
 
 def test_lpp_combined_with_per_particle_defocus_and_trefoil():
-    """LPP is always a single shared instrument config, but it must still
-    compose correctly with genuinely per-particle terms (defocus, trefoil)
-    -- exercising the same per-particle fallback loop the batched-Zernike
-    regression tests use, now with calc_LPP_ctf_2D as the inner function."""
-    from torch_ctf import calc_LPP_ctf_2D
-
+    """One shared laser with per-particle terms: a batch equals its singles."""
     defocus = torch.tensor([0.8, 1.0, 1.2])
     trefoil_c = torch.tensor([0.1, -0.1, 0.05])
-    params = CTFParameters(
-        defocus=defocus,
-        spherical_aberration=2.7,
-        lpp_params=_LPP_KWARGS,
-        odd_zernike={"Z33c": trefoil_c},
-    )
     tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
-    out = tf.transfer_function(params)
-    assert out.shape == (3, N_PIXELS, N_PIXELS)
 
+    def transfer(pick: slice) -> torch.Tensor:
+        return tf.transfer_function(
+            CTFParameters(
+                defocus=defocus[pick],
+                spherical_aberration=2.7,
+                lpp_params=_LPP_KWARGS,
+                odd_zernike={"Z33c": trefoil_c[pick]},
+            )
+        )
+
+    out = transfer(slice(None))
+    assert out.shape == (3, N_PIXELS, N_PIXELS)
     for i in range(3):
-        manual = calc_LPP_ctf_2D(
-            defocus=defocus[i].item(),
-            astigmatism=0.0,
-            astigmatism_angle=0.0,
-            voltage=VOLTAGE,
-            spherical_aberration=2.7,
-            amplitude_contrast=0.0,
-            pixel_size=PIXEL_SIZE,
-            image_shape=(N_PIXELS, N_PIXELS),
-            rfft=False,
-            fftshift=False,
-            odd_zernike_coeffs={"Z33c": trefoil_c[i]},
-            return_complex_ctf=True,
-            **_LPP_KWARGS,
-        ).clone()
-        manual[0, 0] = 1.0 + 0.0j  # DC pin, matching nonlinear mode
-        assert torch.allclose(out[i], manual, atol=1e-6)
+        assert torch.allclose(out[i : i + 1], transfer(slice(i, i + 1)), atol=1e-6)

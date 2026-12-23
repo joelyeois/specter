@@ -48,7 +48,7 @@ converts it to degrees on the way in.
 A second, larger unit distinction separates the two CTF backends. The
 legacy `ctf_params` dict uses the units above. The `torch_ctf` backend's
 native `CTFParameters` type instead uses micrometres for defocus,
-millimetres for \(C_s\), and dimensionless Zernike coefficients.
+millimetres for \(C_s\), and rad Å\(^n\) for Zernike coefficients.
 `LegacyAberrationAdapter` converts between them, so a caller passing a
 `ctf_params` dict never sees the difference, but a caller constructing
 `CTFParameters` directly must use the native units.

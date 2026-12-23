@@ -6,8 +6,8 @@ and have no notion of "this one is learnable" -- that bookkeeping has to
 live somewhere else. ``CTFParameters`` is that "somewhere else": it stores
 each named CTF term as either a fixed buffer or an ``nn.Parameter``
 (visible to an optimiser via ``.parameters()``), lets any term be omitted
-(falling back to a physically neutral default), and materializes the exact
-kwargs torch-ctf expects on demand.
+(falling back to a physically neutral default), and gathers the terms of a
+batch on demand.
 
 Notes
 -----
@@ -23,7 +23,7 @@ cs Å -> mm: divide by 1e7) -- no implicit conversion happens here.
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Any, Iterable
 
 import torch
 import torch.nn as nn
@@ -202,7 +202,7 @@ class CTFParameters(nn.Module):
         Grigorieff 2015). Not a torch-ctf argument at all -- like
         ``aberrations.Aberration``, dose describes a specific exposure, not
         a lens/specimen CTF property, so it's applied as a separate
-        post-hoc envelope rather than folded into ``torch_ctf_kwargs()``.
+        post-hoc envelope rather than returned by ``terms()``.
         None (default) disables the dose envelope regardless of whether
         ``TransferFunction`` was constructed with ``dose_envelope=True``.
     pre_exposure : float | torch.Tensor, optional
@@ -297,7 +297,7 @@ class CTFParameters(nn.Module):
                     raise ValueError(f"'{name}' has no default and must be provided")
                 v = _DEFAULTS[name]
             self.fields[name] = ParamField(
-                torch.as_tensor(v, dtype=torch.float32),
+                _as_float(v),
                 learnable=name in learnable,
                 group_index=group_index.get(name),
             )
@@ -305,7 +305,7 @@ class CTFParameters(nn.Module):
         self.even_zernike = nn.ModuleDict(
             {
                 k: ParamField(
-                    torch.as_tensor(v, dtype=torch.float32),
+                    _as_float(v),
                     learnable=k in learnable,
                     group_index=group_index.get(k),
                 )
@@ -315,7 +315,7 @@ class CTFParameters(nn.Module):
         self.odd_zernike = nn.ModuleDict(
             {
                 k: ParamField(
-                    torch.as_tensor(v, dtype=torch.float32),
+                    _as_float(v),
                     learnable=k in learnable,
                     group_index=group_index.get(k),
                 )
@@ -324,7 +324,7 @@ class CTFParameters(nn.Module):
         )
         if beam_tilt_mrad is not None:
             self.beam_tilt_mrad: ParamField | None = ParamField(
-                torch.as_tensor(beam_tilt_mrad, dtype=torch.float32),
+                _as_float(beam_tilt_mrad),
                 learnable="beam_tilt_mrad" in learnable,
                 per_particle=False,
             )
@@ -333,7 +333,7 @@ class CTFParameters(nn.Module):
 
         if dose is not None:
             self.dose: ParamField | None = ParamField(
-                torch.as_tensor(dose, dtype=torch.float32),
+                _as_float(dose),
                 learnable="dose" in learnable,
                 group_index=group_index.get("dose"),
             )
@@ -342,76 +342,41 @@ class CTFParameters(nn.Module):
 
         if pre_exposure is not None:
             self.pre_exposure: ParamField | None = ParamField(
-                torch.as_tensor(pre_exposure, dtype=torch.float32),
+                _as_float(pre_exposure),
                 learnable="pre_exposure" in learnable,
                 group_index=group_index.get("pre_exposure"),
             )
         else:
             self.pre_exposure = None
 
-    def torch_ctf_kwargs(
-        self,
-        pixel_size: float,
-        image_shape: tuple[int, int],
-        idx: torch.Tensor | slice | int | None = None,
-        rfft: bool = False,
-        fftshift: bool = False,
-    ) -> dict:
-        """Materialize the exact kwargs ``torch_ctf.calculate_ctf_2d`` (and
-        siblings) expect, gathered for the given particle indices.
+    def terms(self, idx: torch.Tensor | slice | int | None = None) -> dict:
+        """Every phase term, gathered for the given particle indices.
 
         Parameters
         ----------
-        pixel_size : float
-            Pixel size in Å.
-        image_shape : tuple[int, int]
-            Shape of the 2D image the CTF is being computed for.
         idx : torch.Tensor | slice | int | None, optional
             Particle indices to select. None (default) selects every
             particle.
-        rfft, fftshift : bool, optional
-            Passed straight through to torch-ctf. Default False for both,
-            matching specter's existing full-complex-FFT convention.
 
         Returns
         -------
         dict
-            Ready to pass as ``torch_ctf.calculate_ctf_2d(**kwargs)``.
+            The scalar terms by name, each () or (B,); ``"even_zernike"`` and
+            ``"odd_zernike"``, dicts of the same; and ``"beam_tilt_mrad"``,
+            None or a pair.
         """
-        out = {name: field.gather(idx) for name, field in self.fields.items()}
-        out["pixel_size"] = pixel_size
-        out["image_shape"] = image_shape
-        out["rfft"] = rfft
-        out["fftshift"] = fftshift
-        # torch_ctf.apply_even_zernikes/apply_odd_zernikes multiply
-        # `coeff * rho**n * trig(...)` directly with no reshaping of `coeff`
-        # -- unlike the 7 "core" scalar terms above, which calculate_ctf_2d's
-        # own _prepare_inputs reshapes to (..., 1, 1) internally. A
-        # per-particle Zernike coefficient (shape (N,)) must therefore be
-        # reshaped to (N, 1, 1) *here* so it broadcasts against the (H, W)
-        # frequency grid, matching aberrations.Aberration's own
-        # `.view(-1, 1, 1)` convention for the same terms.
-        if len(self.even_zernike):
-            out["even_zernike_coeffs"] = {
-                k: _broadcast_for_grid(f.gather(idx))
-                for k, f in self.even_zernike.items()
-            }
-        if len(self.odd_zernike):
-            out["odd_zernike_coeffs"] = {
-                k: _broadcast_for_grid(f.gather(idx))
-                for k, f in self.odd_zernike.items()
-            }
-        if self.beam_tilt_mrad is not None:
-            out["beam_tilt_mrad"] = self.beam_tilt_mrad.gather(idx)
-        if self.lpp_params is not None:
-            # Not a calculate_ctf_2d argument: TransferFunction pops it and
-            # applies the laser's phase itself. phase_shift is zero here,
-            # enforced at construction.
-            out["lpp_params"] = self.lpp_params
+        out: dict = {name: field.gather(idx) for name, field in self.fields.items()}
+        out["even_zernike"] = {k: f.gather(idx) for k, f in self.even_zernike.items()}
+        out["odd_zernike"] = {k: f.gather(idx) for k, f in self.odd_zernike.items()}
+        out["beam_tilt_mrad"] = (
+            None if self.beam_tilt_mrad is None else self.beam_tilt_mrad.gather(idx)
+        )
         return out
 
 
-def _broadcast_for_grid(value: torch.Tensor) -> torch.Tensor:
-    """Reshape a per-particle scalar (N,) to (N, 1, 1); leave a global
-    scalar (0-d) untouched."""
-    return value.view(-1, 1, 1) if value.dim() > 0 else value
+def _as_float(value: Any) -> torch.Tensor:
+    """A floating tensor as it is, so double-precision input stays double;
+    anything else as float32."""
+    if isinstance(value, torch.Tensor) and value.is_floating_point():
+        return value
+    return torch.as_tensor(value, dtype=torch.float32)

@@ -139,7 +139,7 @@ def test_trefoil_sweep_matches_old_aberration(trefoil1, trefoil2):
     params = CTFParameters(
         defocus=0.0,
         spherical_aberration=0.0,
-        odd_zernike={"Z33c": -trefoil1, "Z33s": -trefoil2},
+        odd_zernike={"Z33c": trefoil1, "Z33s": trefoil2},
     )
     new = _new_transfer(params)
     assert torch.allclose(old, new, atol=1e-4)
@@ -170,7 +170,7 @@ def test_beamtilt_sweep_matches_old_aberration(tiltx, tilty):
         defocus=0.0,
         spherical_aberration=cs_angstrom / 1e7,
         voltage=VOLTAGE,
-        odd_zernike={"Z31c": -prefactor * tiltx, "Z31s": -prefactor * tilty},
+        odd_zernike={"Z31c": prefactor * tiltx, "Z31s": prefactor * tilty},
     )
     new = _new_transfer(params)
     assert torch.allclose(old, new, atol=1e-4)
@@ -245,13 +245,13 @@ def test_dc_pinning_preserves_gradients_correctly():
     # DC must be a plain constant (no grad_fn dependence on phase_shift):
     # perturbing phase_shift must not move it.
     grad_dc = torch.autograd.grad(
-        transfer[0, 0].real, params.fields["phase_shift"].value, retain_graph=True
+        transfer[0, 0, 0].real, params.fields["phase_shift"].value, retain_graph=True
     )[0]
     assert torch.allclose(grad_dc, torch.tensor(0.0), atol=1e-6)
 
     # Some non-DC pixel must still depend on phase_shift.
     grad_offdc = torch.autograd.grad(
-        transfer[2, 3].real, params.fields["phase_shift"].value, retain_graph=True
+        transfer[0, 2, 3].real, params.fields["phase_shift"].value, retain_graph=True
     )[0]
     assert grad_offdc.abs().item() > 1e-6
 
@@ -471,7 +471,7 @@ def test_multi_particle_batch_matches_old_aberration():
 
 
 def test_multi_particle_indexing_selects_matching_subset():
-    """CTFParameters.torch_ctf_kwargs' idx argument must select the same
+    """CTFParameters.terms' idx argument must select the same
     per-particle subset Aberration gets by slicing its ctf_params dict
     before calling transfer_function -- these need to agree for
     Reconstructor's per-batch particle indexing to be swappable."""
@@ -652,7 +652,7 @@ def test_multi_particle_trefoil_matches_old_aberration():
     params = CTFParameters(
         defocus=torch.zeros(5),
         spherical_aberration=0.0,
-        odd_zernike={"Z33c": -trefoil1, "Z33s": -trefoil2},
+        odd_zernike={"Z33c": trefoil1, "Z33s": trefoil2},
     )
     new_tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="nonlinear")
     new_t = new_tf.transfer_function(params)
@@ -681,8 +681,7 @@ def test_mixed_batched_and_scalar_zernike_coefficients():
 
 @pytest.mark.parametrize("kind", ["learnable_zero", "negative"])
 def test_astigmatism_of_any_sign_is_finite_and_matches(kind):
-    """dfu < dfv and dfu == dfv, which torch-ctf 0.6 alone turns into NaN: a
-    NaN phase for the first, a NaN gradient for the second."""
+    """dfu < dfv and dfu == dfv, as values and gradients."""
     dfu = torch.tensor([12000.0, 9000.0])
     dfv = dfu if kind == "learnable_zero" else dfu + 1500.0
     dfang = torch.tensor([20.0, -65.0])
@@ -701,6 +700,47 @@ def test_astigmatism_of_any_sign_is_finite_and_matches(kind):
         grads.append(torch.stack([u.grad, v.grad]))
     assert torch.allclose(transfers[0], transfers[1], atol=1e-4)
     assert torch.allclose(grads[0], grads[1], rtol=1e-2, atol=1e-5)
+
+
+def test_second_derivative_at_zero_astigmatism():
+    """`AstigmatismRefiner` takes Newton steps on it; a square root of the
+    astigmatism, as in torch-ctf 0.6's calculate_ctf_2d, gets it wrong."""
+    exitwave = 1 + 0.05 * torch.randn(
+        1,
+        64,
+        64,
+        dtype=torch.complex128,
+        generator=torch.Generator().manual_seed(5),
+    )
+
+    def curvature(engine: torch.nn.Module, dtype: torch.dtype) -> float:
+        half = torch.zeros(1, dtype=dtype, requires_grad=True)
+        image = engine(
+            exitwave.to(torch.complex128 if dtype == torch.float64 else torch.cfloat),
+            {"dfu": 12000 + half, "dfv": 12000 - half, "dfang": torch.tensor([20.0])},
+        )
+        loss = ((image.abs() ** 2 - 1.1) ** 2).sum()
+        (slope,) = torch.autograd.grad(loss, half, create_graph=True)
+        return torch.autograd.grad(slope.sum(), half)[0].item()
+
+    reference = curvature(Aberration(64, 1.0, VOLTAGE).double(), torch.float64)
+    adapter = LegacyAberrationAdapter(64, 1.0, VOLTAGE)
+    assert curvature(adapter, torch.float32) == pytest.approx(reference, rel=1e-2)
+
+
+def test_odd_coefficients_carry_relions_sign():
+    """A Z33c coefficient c multiplies the real CTF by exp(+i c k^3 cos 3t)."""
+    c = 0.7
+    tf = TransferFunction(N_PIXELS, PIXEL_SIZE, aberration_model="linear")
+    base = dict(defocus=0.5, spherical_aberration=2.7)
+    ratio = tf.transfer_function(
+        CTFParameters(**base, odd_zernike={"Z33c": c})
+    ) / tf.transfer_function(CTFParameters(**base))
+    f = torch.fft.fftfreq(N_PIXELS, PIXEL_SIZE)
+    ky, kx = torch.meshgrid(f, f, indexing="ij")
+    k3 = (ky**2 + kx**2) ** 1.5
+    expected = torch.exp(1j * c * k3 * torch.cos(3 * torch.atan2(ky, kx)))
+    assert torch.allclose(ratio[0], expected, atol=1e-5)
 
 
 def test_learnable_uniform_zernike_coefficient_gets_independent_gradients():

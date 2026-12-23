@@ -75,7 +75,7 @@ class _Microscope:
             `Camera` fields the config spells differently (``n_frames``).
         """
         optics = Optics(
-            aberration_backend=getattr(config, "aberration_backend", "legacy"),
+            aberration_backend=getattr(config, "aberration_backend", "torch_ctf"),
             lpp_params=bundle_from_config(
                 LaserPhasePlate, config, prefix="lpp_"
             ).lpp_params(),

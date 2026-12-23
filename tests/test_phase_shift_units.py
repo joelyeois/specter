@@ -217,7 +217,10 @@ def test_laser_phase_plate_settings_build_lpp_params() -> None:
             {"phase_plate": "volta", "aberration_backend": "torch_ctf", **LPP_FIELDS},
             "laser phase plate",
         ),
-        ({"phase_plate": "laser", **LPP_FIELDS}, "torch_ctf"),
+        (
+            {"phase_plate": "laser", "aberration_backend": "legacy", **LPP_FIELDS},
+            "torch_ctf",
+        ),
         (
             {"phase_plate": "laser", "aberration_backend": "torch_ctf", "lpp_NA": 0.1},
             "missing",

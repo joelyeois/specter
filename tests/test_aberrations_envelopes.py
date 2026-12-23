@@ -408,7 +408,7 @@ def test_the_transfer_function_envelope_reads_each_image_s_dose():
         dose_envelope=True,
         progressbars=False,
     )
-    assert torch.equal(got, ab(array, {"dfu": dfu, "dose": dose}))
+    assert torch.allclose(got, ab(array, {"dfu": dfu, "dose": dose}), atol=1e-5)
     undamaged = wave.apply_ctf(CTF({"dfu": dfu})).array
     assert not torch.allclose(got, undamaged)
 

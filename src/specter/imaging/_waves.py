@@ -100,7 +100,7 @@ class ExitWave:
         bfactor: float | torch.Tensor | None = None,
         convergence_angle: float | None = None,
         dose_envelope: Exposure | None = None,
-        backend: Literal["legacy", "torch_ctf"] = "legacy",
+        backend: Literal["legacy", "torch_ctf"] = "torch_ctf",
         lpp_params: dict[str, float] | None = None,
         phase_plate: PhasePlate | None = None,
         phase_plate_cuton: float | None = None,
@@ -123,7 +123,8 @@ class ExitWave:
             Refused when the specimen was already damaged or its solvent
             already decorrelated, which would count the exposure twice.
         backend : {"legacy", "torch_ctf"}, optional
-            The transfer-function engine. Default "legacy".
+            The transfer-function engine. Default "torch_ctf"; "legacy" is
+            kept for one release to compare against.
         lpp_params : dict, optional
             Laser phase plate settings; ``phase_plate="laser"`` and
             ``"torch_ctf"`` only.
@@ -173,46 +174,25 @@ class ExitWave:
         weighted = True if dose_envelope is None else dose_envelope.weighted
         s = self.oversample
         model: AberrationModel = "linear" if self.linear else "nonlinear"
-        aberration: torch.nn.Module
-        if backend == "torch_ctf" and bfactors is not None:
-            # This engine takes the B-factor at construction, not per call.
-            from ..ctf import LegacyAberrationAdapter
-
-            aberration = LegacyAberrationAdapter(
-                self.pad_nxy * s,
-                self.pixel_size / s,
-                self.voltage,
-                aberration_model=model,
-                specimen_absorption=not self.linear,
-                bfactor=bfactors.to(device),
-                convergence_angle=convergence_angle,
-                dose_envelope=dose_envelope is not None,
-                dose_weighted=weighted,
-                lpp_params=lpp_params,
-                amplitude_contrast=self.alpha if self.linear else 0.0,
-                phase_plate=phase_plate,
-                phase_plate_cuton=phase_plate_cuton,
-            ).to(device)
-        else:
-            if lpp_params is not None and backend != "torch_ctf":
-                raise ValueError("lpp_params needs backend='torch_ctf'")
-            if bfactors is not None:
-                params["bfactor"] = bfactors.to(device)
-            aberration = aberration_engine(
-                self.pad_nxy * s,
-                self.pixel_size / s,
-                self.voltage,
-                model,
-                self.alpha if self.linear else None,
-                convergence_angle,
-                dose_envelope is not None,
-                weighted,
-                backend,
-                None if lpp_params is None else tuple(sorted(lpp_params.items())),
-                str(device),
-                phase_plate,
-                phase_plate_cuton,
-            )
+        if lpp_params is not None and backend != "torch_ctf":
+            raise ValueError("lpp_params needs backend='torch_ctf'")
+        if bfactors is not None:
+            params["bfactor"] = bfactors.to(device)
+        aberration = aberration_engine(
+            self.pad_nxy * s,
+            self.pixel_size / s,
+            self.voltage,
+            model,
+            self.alpha if self.linear else None,
+            convergence_angle,
+            dose_envelope is not None,
+            weighted,
+            backend,
+            None if lpp_params is None else tuple(sorted(lpp_params.items())),
+            str(device),
+            phase_plate,
+            phase_plate_cuton,
+        )
         wave = stages.aberrate(self.array, aberration, params, s, self.pad_nxy)
         return replace(
             self,

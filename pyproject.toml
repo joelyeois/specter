@@ -55,12 +55,11 @@ dependencies = [
     "setuptools>=70; sys_platform == 'linux'",
     "starfile>=0.5.13",
     "torch>=2.5.0",
-    # Upper bound is load-bearing, not caution: 0.7.0 flips the sign of the odd
-    # Zernike terms in the complex CTF, which would silently reverse the
-    # trefoil and beam tilt that ctf/_legacy.py maps. It also needs
-    # Python >= 3.12. Lift this and flip those signs together.
+    # One version for every Python: 0.7 needs >= 3.12, and 0.6 runs on both.
+    # specter.ctf also passes its tests on 0.7.0, so both can be lifted when 3.11
+    # support is dropped.
     "torch-ctf>=0.6,<0.7",
-    "torch-grid-utils>=0.5.2",
+    "torch-grid-utils>=0.5.2,<0.7",
     "torchinterp1d>=1.1",
     "tqdm>=4.67.1",
     "vesin-torch>=0.6.0",

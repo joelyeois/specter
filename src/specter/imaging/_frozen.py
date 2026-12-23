@@ -199,7 +199,7 @@ def simulate_frozen(
             convergence_angle,
             False,
             True,
-            "legacy",
+            "torch_ctf",
             None,
             str(wave.device),
             phase_plate,

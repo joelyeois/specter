@@ -20,6 +20,7 @@ import torch
 
 from specter.aberrations import Aberration
 from specter.arrays import center_crop
+from specter.ctf import LegacyAberrationAdapter
 from specter.imaging import (
     CTF,
     ExitWave,
@@ -483,7 +484,7 @@ def test_envelopes_reach_the_stage_that_applies_them(
         waves.pad_nxy,
     )
     assert waves.defocus_shift == 0.0  # projection: no depth to offset from
-    torch.testing.assert_close(lens.array, reference, rtol=0, atol=0)
+    torch.testing.assert_close(lens.array, reference, rtol=0, atol=2e-6)
     assert not torch.equal(lens.array, waves.apply_ctf(CTF(ctf_params)).array)
 
     wavelength = energy_to_wavelength(VOLTAGE)
@@ -1109,13 +1110,13 @@ def test_each_tilt_uses_its_own_parameters(monkeypatch):
     # identical in geometry and dose to the first but taken after the others,
     # carries less high-frequency signal
     seen = []
-    forward = Aberration.forward
+    forward = LegacyAberrationAdapter.forward
 
     def spy(self, exitwave, ctf_params):
         seen.append(float(ctf_params["pre_exposure"].flatten()[0]))
         return forward(self, exitwave, ctf_params)
 
-    monkeypatch.setattr(Aberration, "forward", spy)
+    monkeypatch.setattr(LegacyAberrationAdapter, "forward", spy)
     enveloped = images(torch.tensor([2.0, 60.0, 2.0]), envelope=True)
     assert seen == [0.0, 2.0, 62.0]
     k = torch.fft.fftfreq(64, d=2.0)

@@ -199,11 +199,12 @@ def phase_plate_setting() -> Any:
 def aberration_backend_setting() -> Any:
     """The ``aberration_backend`` field."""
     return setting(
-        "legacy",
+        "torch_ctf",
         help=(
-            "Transfer-function engine. 'legacy' is specter's own; 'torch_ctf' is "
-            "the torch-ctf engine, verified against it term by term and the only "
-            "one with the laser phase plate."
+            "Transfer-function engine. 'torch_ctf' is built on torch-ctf and the "
+            "only one with the laser phase plate. 'legacy' is specter's earlier "
+            "engine, the same transfer function, kept for one release to compare "
+            "against."
         ),
     )
 

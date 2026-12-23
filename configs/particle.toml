@@ -38,7 +38,7 @@ phase_shift_rad = 0.0              # radians; single value or [low, high]
 # phase_plate = "volta"            # ideal | volta | laser -- how phase_shift_rad reaches each
                                    # frequency; default "ideal" shifts all but DC in full
 # phase_plate_cuton = 0.005        # 1/Å, volta only: frequencies below it pass unshifted
-# aberration_backend = "torch_ctf" # legacy | torch_ctf; the laser plate needs torch_ctf
+# aberration_backend = "torch_ctf" # torch_ctf | legacy; the laser plate needs torch_ctf
 # The laser phase plate, phase_plate = "laser":
 # lpp_NA = 0.1                               # numerical aperture of the laser focus
 # lpp_laser_wavelength_angstrom = 10640.0    # Å (1064 nm)

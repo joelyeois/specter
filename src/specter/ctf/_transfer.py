@@ -10,10 +10,16 @@ package torch-fourier-filter -- see aberrations._envelopes' own docstring).
 from __future__ import annotations
 
 import warnings
+from typing import Any
 
 import torch
 import torch.nn as nn
-from torch_ctf import calc_LPP_phase, calculate_ctf_2d
+from torch_ctf import (
+    apply_even_zernikes,
+    apply_odd_zernikes,
+    calc_LPP_phase,
+    calculate_total_phase_shift,
+)
 
 from ..aberrations import (
     b_envelope,
@@ -22,7 +28,6 @@ from ..aberrations import (
     dose_envelope,
     resolve_phase_plate,
 )
-from ..arrays import kgrid_2d
 from .._defaults import DELTA_I_I, DELTA_V_V, ENERGY_SPREAD_EV
 from ..constants import energy_to_wavelength
 from ..fft import fft2, ifft2
@@ -156,10 +161,16 @@ class TransferFunction(nn.Module):
         self.dose_envelope = dose_envelope
         self.dose_weighted = dose_weighted
 
-        _, _, KX, KY = kgrid_2d(n_pixels, pixel_size)
+        # The grid torch-ctf's own calculate_ctf_2d rebuilds on every call: ky
+        # along the rows, angles from +kx towards +ky.
+        freq = torch.fft.fftfreq(n_pixels, pixel_size)
+        KY, KX = torch.meshgrid(freq, freq, indexing="ij")
         k2 = (KX**2 + KY**2).unsqueeze(0)
         self.register_buffer("k2", k2, persistent=False)
         self.register_buffer("k", torch.sqrt(k2), persistent=False)
+        self.register_buffer(
+            "theta", torch.atan2(KY, KX).unsqueeze(0), persistent=False
+        )
 
         if bfactor is None:
             self.bfactor: torch.Tensor | None = None
@@ -234,6 +245,54 @@ class TransferFunction(nn.Module):
         low_pass = torch.exp(-self.k2 / (2.0 * self.phase_plate_cuton**2))
         return torch.exp(-1j * shift * low_pass)
 
+    def _phase(self, terms: dict) -> torch.Tensor:
+        """The aberration phase ``chi``; the transfer function is ``exp(-i chi)``.
+
+        torch-ctf's phase functions on this module's own grid. Its
+        ``calculate_ctf_2d`` does the same, but rebuilds the grid on every
+        call, holds more of the intermediate phases at once, changed the sign
+        of the odd terms between 0.6 and 0.7, and in 0.6 takes the square root
+        of the astigmatism, whose second derivative is wrong at zero.
+
+        Odd terms carry the sign of 0.7 and RELION: a coefficient ``c`` of
+        ``Z31`` or ``Z33`` multiplies the real CTF by ``exp(+i c k^3 ...)``, so
+        it enters ``chi`` negated.
+
+        Parameters
+        ----------
+        terms : dict
+            From :meth:`CTFParameters.terms`.
+
+        Returns
+        -------
+        torch.Tensor
+            Radians, shape (B, Y, X), or (1, Y, X) if nothing varies per image.
+        """
+        # beam_tilt_mrad is one [bx, by] pair for every image, not per image.
+        beam_tilt = terms["beam_tilt_mrad"]
+        t = {k: _per_image(v) for k, v in terms.items() if k != "beam_tilt_mrad"}
+        angle = 2 * (self.theta - torch.deg2rad(t["astigmatism_angle"]))
+        chi = calculate_total_phase_shift(
+            defocus_um=t["defocus"] + t["astigmatism"] * torch.cos(angle),
+            voltage_kv=t["voltage"],
+            spherical_aberration_mm=t["spherical_aberration"],
+            phase_shift_degrees=t["phase_shift"],
+            amplitude_contrast_fraction=t["amplitude_contrast"],
+            fftfreq_grid_angstrom_squared=self.k2,
+        )
+        if t["even_zernike"]:
+            chi = apply_even_zernikes(t["even_zernike"], chi, self.k, self.theta)
+        if t["odd_zernike"] or beam_tilt is not None:
+            chi = chi - apply_odd_zernikes(
+                t["odd_zernike"],
+                rho=self.k,
+                theta=self.theta,
+                voltage_kv=t["voltage"],
+                spherical_aberration_mm=t["spherical_aberration"],
+                beam_tilt_mrad=beam_tilt,
+            )
+        return chi
+
     def _laser_plate_factor(
         self, lpp_params: dict[str, float], voltage: torch.Tensor
     ) -> torch.Tensor:
@@ -271,8 +330,7 @@ class TransferFunction(nn.Module):
         # laser's angle in, from +ky towards +kx.
         freq = torch.fft.fftfreq(self.n_pixels, self.pixel_size).to(self.k)
         grid = torch.stack(torch.meshgrid(freq, freq, indexing="ij"), dim=-1)
-        if voltage.dim() > 0:
-            voltage = voltage.view(-1, 1, 1)
+        voltage = _per_image(voltage)
         eta = torch.zeros_like(self.k)
         for angle in angles:
             eta = eta + calc_LPP_phase(
@@ -284,20 +342,19 @@ class TransferFunction(nn.Module):
         return torch.exp(1j * (eta[..., :1, :1] - eta))
 
     def transfer_function(
-        self, ctf_params: CTFParameters, idx: torch.Tensor | slice | int | None = None
+        self,
+        ctf_params: CTFParameters,
+        idx: torch.Tensor | slice | int | None = None,
+        bfactor: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Compute the complex transfer function exp(-i*chi) for the given
-        particle indices."""
-        kwargs = ctf_params.torch_ctf_kwargs(
-            self.pixel_size, (self.n_pixels, self.n_pixels), idx=idx
-        )
+        particle indices, with the constructor's B-factor or, without one,
+        `bfactor`."""
+        kwargs = ctf_params.terms(idx)
         kwargs = self._resolve_amplitude_contrast(kwargs)
-        lpp_params = kwargs.pop("lpp_params", None)
+        lpp_params = ctf_params.lpp_params
         resolve_phase_plate(self.phase_plate, self.phase_plate_cuton, lpp_params)
-        kwargs["astigmatism"], kwargs["astigmatism_angle"] = _nonnegative_astigmatism(
-            kwargs["astigmatism"], kwargs["astigmatism_angle"]
-        )
-        transfer = calculate_ctf_2d(**kwargs, return_complex_ctf=True)
+        transfer = torch.exp(-1j * self._phase(kwargs))
 
         if self.phase_plate_cuton is not None:
             transfer = transfer * self._cuton_correction(kwargs)
@@ -310,7 +367,9 @@ class TransferFunction(nn.Module):
             transfer = self._zero_dc_for_nonlinear(transfer)
 
         if self.bfactor is not None:
-            bfactor = self.bfactor.view(-1, 1, 1)
+            bfactor = self.bfactor
+        if bfactor is not None:
+            bfactor = bfactor.view(-1, 1, 1)
             if torch.any(bfactor != 0):
                 transfer = transfer * b_envelope(self.k2, bfactor)
 
@@ -363,6 +422,7 @@ class TransferFunction(nn.Module):
         exitwave: torch.Tensor,
         ctf_params: CTFParameters,
         idx: torch.Tensor | slice | int | None = None,
+        bfactor: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Apply the transfer function to a complex exit wave.
 
@@ -376,6 +436,9 @@ class TransferFunction(nn.Module):
             Which particles' parameters to use. None selects all (assumes
             `ctf_params`'s per-particle fields already match `exitwave`'s
             batch order/size).
+        bfactor : torch.Tensor, optional
+            B-factor in Å^2, one value or one per image, used when the
+            constructor was given none.
 
         Returns
         -------
@@ -383,7 +446,7 @@ class TransferFunction(nn.Module):
             Aberrated exit wave. Complex for ``"nonlinear"``, real for
             ``"linear"``.
         """
-        transfer = self.transfer_function(ctf_params, idx=idx)
+        transfer = self.transfer_function(ctf_params, idx=idx, bfactor=bfactor)
         aberrated = ifft2(fft2(exitwave) * transfer)
         if self.aberration_model != "linear":
             return aberrated
@@ -399,16 +462,11 @@ class TransferFunction(nn.Module):
         return -torch.imag(aberrated)
 
 
-def _nonnegative_astigmatism(
-    astigmatism: torch.Tensor, angle: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """The same astigmatism with a positive magnitude.
-
-    torch-ctf 0.6 takes the square root of the magnitude, so a negative one
-    (``dfu < dfv``) gives NaN and zero gives a NaN gradient. A negative
-    magnitude equals the positive one with the axis turned by 90 degrees, and
-    the 1e-12 um floor changes no phase a float32 can hold.
-    """
-    negative = astigmatism < 0
-    magnitude = torch.where(negative, -astigmatism, astigmatism) + 1e-12
-    return magnitude, angle + 90.0 * negative
+def _per_image(value: Any) -> Any:
+    """Shape a (B,) tensor (B, 1, 1), to broadcast against the grid; a dict's
+    values likewise."""
+    if isinstance(value, dict):
+        return {name: _per_image(v) for name, v in value.items()}
+    if value is None or value.dim() == 0:
+        return value
+    return value.view(-1, 1, 1)

@@ -208,7 +208,7 @@ def test_lpp_params_end_to_end_through_the_chain(small_volume):
 
 def test_lpp_params_with_legacy_backend_raises(small_volume):
     """aberrations.Aberration has no laser-phase-plate model -- lpp_params
-    with the default backend='legacy' must raise, not silently have no
+    with backend='legacy' must raise, not silently have no
     effect."""
     poses = Poses(
         torch.tensor([[1.0, 0.0, 0.0, 0.0]]), torch.zeros(1, 2), torch.arange(1)
@@ -216,4 +216,4 @@ def test_lpp_params_with_legacy_backend_raises(small_volume):
     waves = Specimen(small_volume, 2.0).scatter(poses, voltage=300.0, alpha=0.1)
     ctf = CTF({"dfu": torch.tensor([5000.0]), "cs": torch.tensor([2.7e7])})
     with pytest.raises(ValueError, match="lpp_params"):
-        waves.apply_ctf(ctf, lpp_params=_LPP_PARAMS)
+        waves.apply_ctf(ctf, backend="legacy", lpp_params=_LPP_PARAMS)

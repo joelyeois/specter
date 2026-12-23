@@ -94,7 +94,7 @@ def test_reconstructor_lpp_params_changes_output(tiny_volume):
 
 
 def test_reconstructor_lpp_params_with_legacy_backend_raises(tiny_volume):
-    """lpp_params with the default aberration_backend='legacy' must raise at
+    """lpp_params with aberration_backend='legacy' must raise at
     construction time, as ExitWave.apply_ctf refuses it."""
     with pytest.raises(ValueError, match="lpp_params"):
         Reconstructor(
@@ -106,7 +106,7 @@ def test_reconstructor_lpp_params_with_legacy_backend_raises(tiny_volume):
             voltage=300.0,
             dose=2.0,
             propagation=Propagation(scattering_model="projection"),
-            optics=Optics(lpp_params=_LPP_PARAMS),
+            optics=Optics(aberration_backend="legacy", lpp_params=_LPP_PARAMS),
         )
 
 
@@ -175,5 +175,5 @@ def test_tomogram_reconstructor_lpp_params_with_legacy_backend_raises(
             voltage=300.0,
             dose_per_tilt=1.0,
             propagation=Propagation(scattering_model="projection"),
-            optics=Optics(lpp_params=_LPP_PARAMS),
+            optics=Optics(aberration_backend="legacy", lpp_params=_LPP_PARAMS),
         )

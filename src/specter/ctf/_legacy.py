@@ -98,11 +98,8 @@ def ctf_params_dict_to_parameters(
         ``aberrations.Aberration.transfer_function()`` accepts). Every key
         is optional -- an absent key means "no effect", the same as
         ``aberrations.Aberration``'s own ``ctf_params.get(key, self.zero)``
-        fallback. ``"bfactor"`` is deliberately ignored here (see
-        :class:`LegacyAberrationAdapter` -- it's a
-        ``TransferFunction``-construction-time argument, not a per-call
-        one, since in practice it's always the same constant value across
-        every particle anyway).
+        fallback. ``"bfactor"`` is not a phase term and is left to
+        :class:`LegacyAberrationAdapter`.
     voltage : float
         Accelerating voltage in kV.
     lpp_params : dict[str, float], optional
@@ -148,16 +145,17 @@ def ctf_params_dict_to_parameters(
 
     # Zernike coefficients in rad Å^n, torch-ctf's convention. Its angle is
     # measured from kx and `aberrations._functions`' from ky, which is where
-    # the signs and the sine/cosine exchange come from.
+    # the sine/cosine exchange and tetrafoil's signs come from. Odd terms enter
+    # chi with the opposite sign there (see TransferFunction._phase).
     odd_zernike: dict[str, float | torch.Tensor] = {}
     if _nonzero(trefoil1) or _nonzero(trefoil2):
-        odd_zernike["Z33c"] = -torch.as_tensor(trefoil1)
-        odd_zernike["Z33s"] = -torch.as_tensor(trefoil2)
+        odd_zernike["Z33c"] = torch.as_tensor(trefoil1)
+        odd_zernike["Z33s"] = torch.as_tensor(trefoil2)
     if _nonzero(tiltx) or _nonzero(tilty):
         wavelength = energy_to_wavelength(voltage)
         prefactor = 2 * math.pi * wavelength**2 * torch.as_tensor(cs_angstrom)
-        odd_zernike["Z31c"] = -prefactor * torch.as_tensor(tiltx)
-        odd_zernike["Z31s"] = -prefactor * torch.as_tensor(tilty)
+        odd_zernike["Z31c"] = prefactor * torch.as_tensor(tiltx)
+        odd_zernike["Z31s"] = prefactor * torch.as_tensor(tilty)
 
     even_zernike: dict[str, float | torch.Tensor] = {}
     for key, name, sign in (
@@ -298,4 +296,6 @@ class LegacyAberrationAdapter(nn.Module):
             lpp_params=self.lpp_params,
             amplitude_contrast=self.amplitude_contrast,
         )
-        return self.transfer_function_module(exitwave, params)
+        return self.transfer_function_module(
+            exitwave, params, bfactor=ctf_params.get("bfactor")
+        )

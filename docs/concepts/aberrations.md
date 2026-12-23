@@ -15,8 +15,9 @@ Penczek (2010).
 !!! info "Source"
     `specter.aberrations._functions` (per-term \(\chi(k)\) contributions),
     `_aberration.Aberration` (composes them into a transfer function), and
-    `_envelopes` (the multiplicative amplitude envelopes). The opt-in
-    `torch_ctf` backend covered below lives in `specter.ctf`
+    `_envelopes` (the multiplicative amplitude envelopes). The default
+    `torch_ctf` backend covered below, which computes the same terms through
+    torch-ctf, lives in `specter.ctf`
     (`_legacy.LegacyAberrationAdapter`, `_parameters.CTFParameters`,
     `_transfer.TransferFunction`). Figures are produced by
     `docs-figures/aberrations.py`, which calls `Aberration.transfer_function`
@@ -394,26 +395,25 @@ filter removes the inelastically scattered electrons, a separate population
 `Reconstructor` takes no `Envelopes` and runs without the focal spread, so
 the attenuation the data carry from it remains in the reconstructed volume.
 
-## `aberration_backend`: `"legacy"` vs. `"torch_ctf"`
+## `aberration_backend`: `"torch_ctf"` vs. `"legacy"`
 
 `aberration_backend` selects the implementation that computes the transfer
 function. It is a field of `Optics`, an argument of
 `ExitWave.apply_ctf(backend=...)`, and a config field of the three
-`specter simulate` commands. `"legacy"` (the default) is `Aberration` as
-described on this page. `"torch_ctf"` substitutes
-`ctf.LegacyAberrationAdapter`, an implementation built on
-[torch-ctf](https://github.com/teamtomo/torch-ctf). Both have the same
-`forward(exitwave, ctf_params)` signature and apply the same B-factor,
-spatial-coherence and temporal-coherence envelopes. The differences between
-them are listed under [Limitations](#limitations).
+`specter simulate` commands. `"torch_ctf"` (the default) is
+`ctf.LegacyAberrationAdapter`, which takes the phase of every term from
+[torch-ctf](https://github.com/teamtomo/torch-ctf). `"legacy"` is
+`Aberration` as described on this page, and is kept for comparison. Both have
+the same `forward(exitwave, ctf_params)` signature, apply the same envelopes,
+and give the same transfer function to single precision.
 
 `LegacyAberrationAdapter` takes the same `ctf_params` dict as `"legacy"` and
 converts it to `CTFParameters`, the parameter container that
 `TransferFunction` consumes. The units of `CTFParameters` differ from those
 of the dict: defocus in micrometres, spherical aberration in millimetres,
 angles in degrees, and Zernike coefficients in rad Å\(^n\) for a term of
-order \(k^n\). The API of both
-classes is documented in [specter.ctf](../api/ctf.md).
+order \(k^n\), with the odd-term sign of RELION and torch-ctf 0.7. The API
+of both classes is documented in [specter.ctf](../api/ctf.md).
 
 The laser phase plate (Schwartz et al. 2019) is available under `"torch_ctf"`
 only. Its settings, `lpp_params` (the `lpp_*` config fields), are a

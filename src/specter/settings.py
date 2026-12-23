@@ -338,10 +338,11 @@ class Optics:
     Parameters
     ----------
     aberration_backend : {"legacy", "torch_ctf"}
-        Which engine computes the transfer function. ``"legacy"`` (default)
-        is :class:`specter.aberrations.Aberration`; ``"torch_ctf"`` is
-        :class:`specter.ctf.LegacyAberrationAdapter`, verified term by term
-        against it and the only backend with a phase-plate model.
+        Which engine computes the transfer function. ``"torch_ctf"``
+        (default) is :class:`specter.ctf.LegacyAberrationAdapter`, built on
+        torch-ctf; ``"legacy"`` is :class:`specter.aberrations.Aberration`,
+        the same transfer function without the laser phase plate, kept for
+        one release to compare against.
     lpp_params : dict, optional
         Laser-phase-plate settings in :class:`specter.ctf.CTFParameters`
         native units. Requires ``aberration_backend="torch_ctf"``. Default
@@ -371,7 +372,7 @@ class Optics:
         None, no aperture.
     """
 
-    aberration_backend: AberrationBackend = "legacy"
+    aberration_backend: AberrationBackend = "torch_ctf"
     lpp_params: dict[str, float] | None = None
     objective_aperture: float | None = None
     phase_plate: PhasePlate | None = None

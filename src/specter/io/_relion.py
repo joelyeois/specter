@@ -121,8 +121,10 @@ def _load_starfile_parameters(
         "phaseshift": phaseshift_rad,
     }
     if "rlnBeamTiltX" in particles.columns or "rlnBeamTiltY" in particles.columns:
-        ctf_params["tiltx"] = col("rlnBeamTiltX") * 1e-3
-        ctf_params["tilty"] = col("rlnBeamTiltY") * 1e-3
+        # RELION's beam tilt has the opposite sign to CryoSPARC's and
+        # specter's (see `_convert`).
+        ctf_params["tiltx"] = col("rlnBeamTiltX") * -1e-3
+        ctf_params["tilty"] = col("rlnBeamTiltY") * -1e-3
 
     dropped = [
         name

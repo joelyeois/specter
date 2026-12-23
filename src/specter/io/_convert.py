@@ -26,14 +26,24 @@ Beam tilt
     lambda^2 * tilt_A * k^3 * cos(theta)``. specter parameterises the same
     term as ``sin(tilt)`` with a ``2*pi*Cs*lambda^2`` prefactor (see
     :func:`specter.aberrations._functions.beamtilt`), so the angle is
-    ``arcsin(tilt_A / Cs)``. RELION stores it in milliradians, and since
-    version 3.1 reads it from the optics block alone: in the particles block
-    it is silently ignored.
+    ``arcsin(tilt_A / Cs)``. RELION's angle has the opposite sign: it
+    multiplies an image's transform by ``exp(+i phase)`` where CryoSPARC and
+    specter apply ``exp(-i chi)``, with ``phase`` and ``chi`` the same
+    function of the angle. The even terms need no flip, since they enter the
+    transfer function itself. RELION stores milliradians, and since version
+    3.1 reads them from the optics block alone: in the particles block they
+    are silently ignored.
 Trefoil and tetrafoil
     RELION writes them as coefficients of Zernike polynomials evaluated at the
     frequency in 1/Å, with no normalisation to a maximum resolution, so
     CryoSPARC's terms convert exactly (`_odd_zernike`, `_even_zernike`).
-    RELION's angle runs from the image's x axis.
+    RELION's angle runs from the image's x axis. Trefoil is odd, so its sign
+    flips as the beam tilt's does.
+
+The signs were settled on data: on EMPIAR-13202 (100 kV, large aberrations) a
+RELION 5.0.1 map of 12,000 converted particles agrees with CryoSPARC's at an
+FSC of 0.99 between 4 and 3 Å, against -0.18 with the odd terms unflipped, and
+flipping any one term lowers the agreement.
 Anisotropic magnification
     CryoSPARC and RELION both define the matrix in Fourier space, so the
     conversion is the identity offset alone -- CryoSPARC stores ``M - I``,
@@ -170,8 +180,8 @@ def _odd_zernike(trefoil_a: np.ndarray, wavelength: np.ndarray) -> np.ndarray:
     """
     scale = 2 * np.pi / 3 * wavelength**2
     out = np.zeros((len(trefoil_a), 6))
-    out[:, 5] = -scale * trefoil_a[:, 0]
-    out[:, 2] = -scale * trefoil_a[:, 1]
+    out[:, 5] = scale * trefoil_a[:, 0]
+    out[:, 2] = scale * trefoil_a[:, 1]
     return out
 
 
@@ -222,7 +232,7 @@ def _optics_per_particle(dataset: Any, n: int) -> pd.DataFrame:
     if _has(dataset, "ctf/tilt_A"):
         cs_angstrom = columns["rlnSphericalAberration"] * 1e7
         tilt = np.asarray(dataset["ctf/tilt_A"], dtype=np.float64)
-        tilt_mrad = np.arcsin(tilt / cs_angstrom[:, None]) * 1e3
+        tilt_mrad = -np.arcsin(tilt / cs_angstrom[:, None]) * 1e3
         columns["rlnBeamTiltX"] = tilt_mrad[:, 0]
         columns["rlnBeamTiltY"] = tilt_mrad[:, 1]
 

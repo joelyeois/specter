@@ -168,7 +168,7 @@ Conversion into `specter`'s representation:
 | RELION `.star` | `rlnSphericalAberration` (mm) | × 10⁷ to Å |
 | RELION `.star` | `rlnDefocusAngle` (degrees) | used as-is |
 | RELION `.star` | `rlnPhaseShift` (degrees) | to radians |
-| RELION `.star` | `rlnBeamTiltX/Y` (mrad) | × 10⁻³ to radians |
+| RELION `.star` | `rlnBeamTiltX/Y` (mrad) | × −10⁻³ to radians: the sign is opposite to CryoSPARC's |
 
 Anisotropic magnification is not read from a STAR file.
 

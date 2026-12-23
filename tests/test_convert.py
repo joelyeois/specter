@@ -137,7 +137,8 @@ def test_beam_tilt_converted_to_milliradians(tmp_path) -> None:
     tilt_a[:, 0] = 0.5 * cs_angstrom  # arcsin(0.5) = pi/6 rad
     optics, _ = _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt_a})
 
-    expected_mrad = math.asin(0.5) * 1e3
+    # RELION's sign is the opposite of CryoSPARC's.
+    expected_mrad = -math.asin(0.5) * 1e3
     assert optics["rlnBeamTiltX"].to_numpy() == pytest.approx(expected_mrad, rel=1e-5)
     assert optics["rlnBeamTiltY"].to_numpy() == pytest.approx(0.0, abs=1e-9)
 
@@ -244,8 +245,10 @@ def _relion_phase(optics, k: np.ndarray, phi: np.ndarray) -> tuple:
 def test_higher_order_aberrations_give_relion_the_same_phase(tmp_path) -> None:
     """
     Beam tilt, trefoil and tetrafoil, read by RELION's rules from the optics
-    block, give the phase specter's own aberration functions compute from
-    the same .cs values.
+    block, act on an image as specter's own aberration functions do for the
+    same .cs values. RELION multiplies the image's transform by
+    ``exp(+i odd)`` and specter by ``exp(-i chi)``, so the odd phases are
+    opposite; the even ones add to the same CTF phase.
     """
     import torch
 
@@ -282,7 +285,7 @@ def test_higher_order_aberrations_give_relion_the_same_phase(tmp_path) -> None:
     expected_odd = fn.beamtilt(
         kt**2, ky, kx, wavelength, term["cs"], term["tiltx"], term["tilty"]
     ) + fn.trefoil(kt, radian, term["trefoil1"], term["trefoil2"])
-    for got, want in ((even, tetrafoil.numpy()), (odd, expected_odd.numpy())):
+    for got, want in ((even, tetrafoil.numpy()), (odd, -expected_odd.numpy())):
         assert np.abs(want).max() > 0.05
         np.testing.assert_allclose(got, want, atol=1e-4 * np.abs(want).max())
 
@@ -294,6 +297,20 @@ def test_particles_with_different_tilt_fall_into_different_optics_groups(
     optics, particles = _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt})
     assert len(optics) == 2
     assert particles["rlnOpticsGroup"].tolist() == [1, 1, 2]
+
+
+def test_beam_tilt_survives_conversion_and_reading_back(tmp_path) -> None:
+    """The writer and the reader flip the sign alike: .cs to .star to specter."""
+    from specter.io import extract_parameters_from_starfile
+
+    tilt_a = np.array([[900.0, -400.0]] * 3, dtype=np.float32)
+    _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt_a})
+    ctf = extract_parameters_from_starfile(
+        str(next(tmp_path.glob("*.star")))
+    ).ctf_params
+    expected = np.arcsin(tilt_a[0] / 2.7e7)
+    assert float(ctf["tiltx"][0]) == pytest.approx(expected[0], abs=1e-9)
+    assert float(ctf["tilty"][0]) == pytest.approx(expected[1], abs=1e-9)
 
 
 def test_the_micrograph_is_named_from_its_motion_file(tmp_path) -> None:

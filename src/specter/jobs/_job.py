@@ -64,17 +64,29 @@ def _resolve_base_dir(base_dir: str | Path | None) -> Path:
 
 
 def _get_git_commit() -> str:
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
+    """Short commit of the checkout this package is imported from, whatever
+    directory the run was launched in, with ``-dirty`` appended when the
+    package's tracked files have uncommitted changes. ``"unknown"`` when the
+    package is not a tracked part of a checkout, such as a wheel installed in
+    a virtualenv that sits inside another repository."""
+    package = Path(__file__).resolve().parents[1]
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=package, capture_output=True, text=True
         )
-        return result.stdout.strip()
+
     # The commit is provenance only; no git, or no checkout, must not fail a job.
-    except Exception:  # noqa: BLE001
+    try:
+        if git("ls-files", "--error-unmatch", "__init__.py").returncode != 0:
+            return "unknown"
+        head = git("rev-parse", "--short", "HEAD")
+        changes = git("diff", "--quiet", "HEAD", "--", ".")
+    except OSError:
         return "unknown"
+    if head.returncode != 0:
+        return "unknown"
+    return head.stdout.strip() + ("-dirty" if changes.returncode == 1 else "")
 
 
 def _get_specter_version() -> str:

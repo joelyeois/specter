@@ -195,8 +195,10 @@ common to every job type:
   whose message is then recorded as `"error"`. A finished job also records
   `"completed_at"`. A `job.json` left at `"running"` after the process has
   exited belongs to a run that was killed.
-- **`specter_commit`** is `git rev-parse --short HEAD` at run time, or
-  `"unknown"` outside a git checkout.
+- **`specter_commit`** is the short git commit of the SPECTER checkout that
+  ran, whatever directory the command was launched from. `-dirty` is appended
+  when the package's source had uncommitted changes. It is `"unknown"` when
+  SPECTER was not installed from a checkout.
 - **`params`** holds every config field of the run. A job recorded before
   `Ghostbuster` took its inputs as `cs_path`, `images_path` and `dose`
   spells those three `cs_file`, `mrc_file` and `dose_per_angstrom`, so

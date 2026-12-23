@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import torch
 
+from specter.jobs import _job
 from specter.jobs._job import Job, _resolve_base_dir
 from specter.jobs._database import JobDatabase
 from specter.jobs._cli import _short_params
@@ -135,6 +136,47 @@ def test_job_writes_json_on_enter(tmp_path: Path) -> None:
         assert "specter_version" in data
         assert "specter_commit" in data
         assert data["params"] == {}
+
+
+def _commit_all(repo: Path) -> str:
+    """Commit everything in ``repo``, creating it if needed; the short hash."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+    proc.run([*git, "init", "-q"], check=True)
+    proc.run([*git, "add", "-A"], check=True)
+    proc.run([*git, "commit", "-q", "--no-verify", "-m", "x"], check=True)
+    head = proc.run(
+        [*git, "rev-parse", "--short", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return head.stdout.strip()
+
+
+def test_commit_is_the_packages_not_the_launch_directorys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recorded commit comes from the checkout holding the package, even
+    when the run is launched inside another repository."""
+    package = tmp_path / "checkout" / "src" / "specter"
+    (package / "jobs").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "jobs" / "_job.py").write_text("")
+    monkeypatch.setattr(_job, "__file__", str(package / "jobs" / "_job.py"))
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.txt").write_text("a")
+    other = _commit_all(elsewhere)
+    monkeypatch.chdir(elsewhere)
+    assert _job._get_git_commit() == "unknown"  # the package is in no checkout
+
+    commit = _commit_all(tmp_path / "checkout")
+    assert commit != other
+    assert _job._get_git_commit() == commit
+
+    (package / "__init__.py").write_text("x = 1\n")
+    assert _job._get_git_commit() == f"{commit}-dirty"
 
 
 def test_job_status_complete(tmp_path: Path) -> None:

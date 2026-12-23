@@ -50,16 +50,13 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
     ("Output & job tracking", ["output_dir", "project", "job_id"]),
     ("Reference maps", ["fsc_ref", "fsc_mask", "cryosparc_ref"]),
     (
-        "Refinement",
-        ["lr_R", "lr_T", "lr_D", "defocus_offset"],
-    ),
-    (
         "Advanced",
         [
             "scattering_model",
             "ews_curvature_sign",
             "alpha",
             "bfactor",
+            "defocus_offset",
             "rotate_mode",
         ],
     ),
@@ -156,9 +153,7 @@ def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
                 "numbered run directory.\n\n"
                 "Start with --test_run, which fits one epoch on binned images "
                 "and exercises every path and parameter for a fraction of the "
-                "cost. Pose, translation and defocus refinement (--lr_R, "
-                "--lr_T, --lr_D) are validated against ground truth with the "
-                "map held fixed, not alongside map refinement.",
+                "cost.",
                 hidden=command_name == "particle",
             )
         )

@@ -198,11 +198,9 @@ those recovered: far enough to sit nearer a neighbour's site than their own.
 ## From the command line
 
 `specter reconstruct particles` runs the same machinery on a map rather than
-on coordinates. Its `--lr_R` and `--lr_T` flags refine each particle's
-rotation and shift, and `--lr_D` one defocus offset that every particle
-shares. The three are validated against ground truth with the map held
-fixed, and not when refined alongside the map; see
-[Limitations](../user-guide/reconstruction.md#limitations).
+on coordinates, at fixed poses and defocus. `specter refine ctf` runs it on
+each micrograph's astigmatism, with the map held fixed; see
+[Refine the CTF](../user-guide/ctf-refinement.md).
 
 ## See also
 

@@ -34,7 +34,7 @@ BATCH = 4  # 4, 4, 2: the last global batch is short
 def _train(problem: dict, devices: list[int], **kwargs: Any) -> RecordingReconstructor:
     """A fresh model fitted for two shuffled epochs on `devices`."""
     precision = kwargs.pop("precision", "32")
-    model = make_model(problem, "rytov", lr=0.1, lr_T=0.01, **kwargs)
+    model = make_model(problem, "rytov", lr=0.1, **kwargs)
     loader = DataLoader(
         TensorDataset(problem["images"], torch.arange(N_PARTICLES)),
         batch_size=BATCH,
@@ -55,13 +55,12 @@ def _assert_same_run(
     single: RecordingReconstructor, multi: RecordingReconstructor, tol: float
 ) -> None:
     assert multi.global_batches() == single.global_batches()
-    # Three batches, two epochs, two optimisers (volume and shifts).
-    assert multi.global_step == single.global_step == 12
-    for name in ("V", "translations"):
-        a, b = getattr(single, name).detach(), getattr(multi, name).detach()
-        assert a.device == torch.device("cpu")
-        relerr = float((a - b).abs().max() / a.abs().max())
-        assert relerr < tol, f"{name} differs by {relerr:.2e} between one GPU and two"
+    # Three batches, two epochs.
+    assert multi.global_step == single.global_step == 6
+    a, b = single.V.detach(), multi.V.detach()
+    assert a.device == torch.device("cpu")
+    relerr = float((a - b).abs().max() / a.abs().max())
+    assert relerr < tol, f"V differs by {relerr:.2e} between one GPU and two"
     torch.testing.assert_close(
         torch.stack(multi.log_total_loss).cpu(),
         torch.stack(single.log_total_loss).cpu(),

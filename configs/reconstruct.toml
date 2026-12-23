@@ -88,22 +88,13 @@ num_workers = 0       # images are already resident; worker processes add IPC ov
 # fsc_mask = "path/to/mask.mrc"
 # cryosparc_ref = "path/to/cryosparc_volume.mrc"
 
-# Rotation, translation and defocus refinement are validated against ground
-# truth with the map held fixed (lr unset), not alongside map refinement. Treat
-# a run that sets lr together with any of these as an experiment.
-[refinement]
-# lr_R = 1e-4
-# lr_T = 1e-2
-# lr_D = 1e2
-defocus_offset = 0.0   # Angstrom, added to every particle's dfu/dfv
-
 [advanced]
 scattering_model = "rytov"        # defaults to rytov rather than the simulator's multislice:
                                   # the model runs once per particle per step, and rytov is the
                                   # cheapest one that still carries Ewald-sphere curvature
 ews_curvature_sign = "negative"   # matches CryoSPARC
 # rotate_mode = "real"            # unset pairs it with scattering_model: surface for rytov,
-                                  # firstborn, projection and ctf, exact for multislice; both
-                                  # carry pose gradients, so lr_R and lr_T keep the pairing
+                                  # firstborn, projection and ctf, exact for multislice
 # alpha = 0.1        # amplitude contrast; unset reads the .cs file's ctf/amp_contrast
 # bfactor = 100.0    # Angstrom^2 envelope damping high-resolution signal
+# defocus_offset = 0.0   # Angstrom, added to every particle's dfu/dfv

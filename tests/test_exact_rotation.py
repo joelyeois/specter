@@ -386,7 +386,7 @@ def test_an_unset_rotate_mode_pairs_with_the_scattering_model(
 
 
 def test_the_pairing_falls_back_where_it_cannot_apply() -> None:
-    rytov, multislice = Propagation(scattering_model="rytov"), Propagation()
+    rytov = Propagation(scattering_model="rytov")
     # The surface carries no crowding, ice or damage: the posed volume is formed.
     assert rytov.rotation(surface=False) == "exact"
     damaged = Specimen(_blobs((24, 24, 24)), 1.0).damage()
@@ -396,12 +396,6 @@ def test_the_pairing_falls_back_where_it_cannot_apply() -> None:
         scattering_model="rytov", absorption_model="inelastic_mfp", alpha=0.0
     )
     assert absorbing.rotation() == "exact"
-    # Both modes carry gradients to the pose, so refinement keeps the pairing.
-    for lr in ("lr_R", "lr_T"):
-        model = _reconstructor(propagation=rytov, **{lr: 1e-3})
-        assert model.propagation.rotate_mode == "surface"
-        model = _reconstructor(propagation=multislice, **{lr: 1e-3})
-        assert model.propagation.rotate_mode == "exact"
     # A materialised volume is formed by definition.
     poses = Poses(roma.random_unitquat(2), torch.zeros(2, 2), torch.arange(2))
     spec = Specimen(_blobs((24, 24, 24)), 1.0)
@@ -453,21 +447,6 @@ def test_pose_gradient_matches_finite_differences(
         fd = (loss(theta + h * direction) - loss(theta - h * direction)) / (2 * h)
     analytic = (theta.grad * direction).sum()
     assert float(analytic) == pytest.approx(float(fd), rel=1e-7)
-
-
-def test_reconstructor_refines_poses_under_exact() -> None:
-    model = _reconstructor(
-        propagation=Propagation(rotate_mode="exact"), lr=None, lr_R=1e-3, lr_T=1e-3
-    )
-    images = model(torch.arange(2)).detach() * 1.1
-    optimizers, _ = model.configure_optimizers()
-    before = model.rotations.detach().clone(), model.translations.detach().clone()
-    loss = ((model(torch.arange(2)) - images) ** 2).mean()
-    loss.backward()
-    for opt in optimizers:
-        opt.step()
-    assert not torch.equal(model.rotations.detach(), before[0])
-    assert not torch.equal(model.translations.detach(), before[1])
 
 
 def _corner_content(n: int) -> torch.Tensor:

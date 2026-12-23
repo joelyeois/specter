@@ -19,7 +19,7 @@ Reconstruct a 3D volume from a single-particle stack.
 
 Fits the physics-based forward model that `specter simulate particles` generates with. Takes a CryoSPARC .cs file for the poses and CTF parameters (--cs_path) plus the .mrc/.mrcs stack it indexes (--images_path), and writes the reconstructed volume, per-epoch volumes and FSC curves into a numbered run directory.
 
-Start with --test_run, which fits one epoch on binned images and exercises every path and parameter for a fraction of the cost. Pose, translation and defocus refinement (--lr_R, --lr_T, --lr_D) are validated against ground truth with the map held fixed, not alongside map refinement.
+Start with --test_run, which fits one epoch on binned images and exercises every path and parameter for a fraction of the cost.
 
 Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
@@ -54,7 +54,7 @@ specter reconstruct particles [OPTIONS]
 | `--solver` | `converged` \| `adam` | `converged` | converged (the default): after the Adam epochs, solve each half to the minimum of the image loss plus a Wiener prior from the Adam half-maps' FSC. adam: keep the Adam maps. Gold runs only. |
 | `--solver_iterations` | `INTEGER` | `4` | Conjugate-gradient iterations of the converged solve, per half. |
 | `--solver_batchsize` | `INTEGER` \| `auto` | `auto` | Particles per forward pass of the converged solve. 'auto' (the default) predicts the largest batch that fits in device memory; an integer fixes it. The solution does not depend on it. |
-| `--lr` | `FLOAT` | `0.1` | Learning rate for the volume. Unset (None) freezes the volume, which is what refining poses alone means. |
+| `--lr` | `FLOAT` | `0.1` | Learning rate for the volume. |
 | `--scheduler` | `LambdaLR` \| `OneCycleLR` \| `CosineAnnealingWarmRestarts` \| `MultiplicativeLR` | `LambdaLR` | Learning-rate schedule for the volume optimiser. |
 | `--lr_decay` | `FLOAT` | `0.1` | Decay rate for the LambdaLR schedule: multiplier = 1 / (1 + lr_decay * sqrt(global_step)). Unused by other schedulers. |
 | `--init_volume` | `TEXT` | _none_ | Starting volume (.mrc) instead of zeros, on the reconstruction's grid or an integer multiple of it (block-averaged down, as --test_run needs). Both gold-standard halves start from it, so low-pass it with --init_lowpass to keep the halves independent. |
@@ -101,15 +101,6 @@ specter reconstruct particles [OPTIONS]
 | `--fsc_mask` | `TEXT` | _none_ | Mask volume (.mrc) applied before the FSC is computed. |
 | `--cryosparc_ref` | `TEXT` | _none_ | CryoSPARC's own reconstruction (.mrc), plotted alongside --fsc_ref for comparison. Only used when --fsc_ref is given too. Accepts a comma-separated '&lt;A&gt;,&lt;B&gt;' pair to compare each halfset against CryoSPARC's matching half-map, which is what --halfset gold wants; a single path is used for whichever halfset runs. |
 
-**Refinement**{ #specter-reconstruct-particles-refinement }
-
-| Flag | Type | Default | Description |
-| --- | --- | --- | --- |
-| `--lr_R` | `FLOAT` | _none_ | Learning rate for per-particle rotations. Validated against ground truth with the map held fixed (no --lr): a few degrees of error converge to the noise-limited optimum. Not validated alongside map refinement. |
-| `--lr_T` | `FLOAT` | _none_ | Learning rate for per-particle translations. Validated as --lr_R is. |
-| `--lr_D` | `FLOAT` | _none_ | Learning rate for the defocus offset every particle shares. Validated as --lr_R is. |
-| `--defocus_offset` | `FLOAT` | `0.0` | Constant offset in Angstrom added to every particle's dfu/dfv. The starting point when --lr_D refinement is enabled. |
-
 **Advanced**{ #specter-reconstruct-particles-advanced }
 
 | Flag | Type | Default | Description |
@@ -118,6 +109,7 @@ specter reconstruct particles [OPTIONS]
 | `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Sign of the Ewald-sphere curvature. The correct sign follows from the instrument's image geometry, not from a software convention, so try both on a new dataset: the wrong one costs resolution wherever the curvature matters. |
 | `--alpha` | `FLOAT` | _none_ | Amplitude contrast ratio for the forward model, overriding the .cs file's ctf/amp_contrast. Unset uses the .cs file's value. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2 damping high-resolution signal in the forward model. |
+| `--defocus_offset` | `FLOAT` | `0.0` | Constant offset in Angstrom added to every particle's dfu/dfv. |
 | `--rotate_mode` | `real` \| `fourier` \| `exact` \| `surface` | _none_ | How each particle's pose is applied. Unset (the default) pairs it with scattering_model: surface for projection, firstborn, rytov and ctf, exact for multislice; both refine rotations and shifts. surface: sample the unrotated volume's transform on the posed Ewald surface (single-scatter models only). exact: rotate it through its transform at rotated frequencies. real/fourier: trilinear interpolation. |
 
 ## `specter reconstruct tomogram` { #specter-reconstruct-tomogram }

@@ -172,16 +172,7 @@ class ReconstructionConfig:
         ),
         check="positive",
     )
-    # Volume learning rate. None freezes the volume, which is what refining
-    # poses alone means.
-    lr: float | None = setting(
-        0.1,
-        help=(
-            "Learning rate for the volume. Unset (None) freezes the volume, "
-            "which is what refining poses alone means."
-        ),
-        check="non_negative",
-    )
+    lr: float = setting(0.1, help="Learning rate for the volume.", check="non_negative")
     scheduler: Scheduler = setting(
         SCHEDULER, help="Learning-rate schedule for the volume optimiser."
     )
@@ -379,42 +370,11 @@ class ReconstructionConfig:
         ),
     )
 
-    # --- Refinement ---
-    # Pose and defocus refinement. Validated against ground truth with the map
-    # held fixed (tests/test_reconstructor_refinement.py): each group, and all
-    # three together, recover their truth from a few degrees, Angstrom and
-    # hundred Angstrom of error. Not validated alongside map refinement.
-    lr_R: float | None = setting(
-        None,
-        help=(
-            "Learning rate for per-particle rotations. Validated against ground "
-            "truth with the map held fixed (no --lr): a few degrees of error "
-            "converge to the noise-limited optimum. Not validated alongside map "
-            "refinement."
-        ),
-        check="non_negative",
-    )
-    lr_T: float | None = setting(
-        None,
-        help="Learning rate for per-particle translations. Validated as --lr_R is.",
-        check="non_negative",
-    )
-    lr_D: float | None = setting(
-        None,
-        help=(
-            "Learning rate for the defocus offset every particle shares. "
-            "Validated as --lr_R is."
-        ),
-        check="non_negative",
-    )
     # Constant offset in Angstrom added to every particle's dfu/dfv before the
-    # transfer function is built. The starting point for lr_D refinement.
+    # transfer function is built.
     defocus_offset: float = setting(
         0.0,
-        help=(
-            "Constant offset in Angstrom added to every particle's "
-            "dfu/dfv. The starting point when --lr_D refinement is enabled."
-        ),
+        help="Constant offset in Angstrom added to every particle's dfu/dfv.",
     )
 
     # --- Forward model ---
@@ -462,8 +422,7 @@ class ReconstructionConfig:
         check="non_negative",
     )
     # Unset pairs the mode with scattering_model (Propagation.rotation):
-    # surface for the single-scatter models, exact for multislice. Both
-    # carry pose gradients, so lr_R and lr_T keep the pairing.
+    # surface for the single-scatter models, exact for multislice.
     rotate_mode: PoseMode | None = setting(
         None,
         help=(

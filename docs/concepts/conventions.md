@@ -197,8 +197,7 @@ transform. Multislice and the kinematic model need the posed volume and take
 dressed with crowding, ice, damage, per-image atom rendering or an objective
 aperture needs the posed volume, so it takes `"exact"` for every model, as
 does `absorption_model="inelastic_mfp"`. Both modes carry gradients to the
-rotation and the shift, so a reconstruction that refines poses (`lr_R`,
-`lr_T`) keeps the pairing. A `rotate_mode` that is set is used as given.
+rotation and the shift. A `rotate_mode` that is set is used as given.
 
 `"real"` resamples the density with `grid_sample`, applying the
 rotation and the translation together in one trilinear pass. `"fourier"`

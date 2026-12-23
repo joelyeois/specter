@@ -53,11 +53,9 @@ def _train(
     batch_size: int = N_PARTICLES,
     device: Any = "cpu",
     precision: str = "32",
-    refine: bool = False,
     **kwargs: Any,
 ) -> Reconstructor:
     """One epoch, in file order, on a fresh model."""
-    lrs = dict(lr_R=1e-3, lr_T=1e-2, lr_D=10.0) if refine else {}
     model = Reconstructor(
         problem["V0"].clone(),
         PIXEL_SIZE,
@@ -73,7 +71,6 @@ def _train(
         propagation=Propagation(
             alpha=0.07, scattering_model="rytov", rotate_mode="real"
         ),
-        **lrs,
         **kwargs,
     )
     loader = DataLoader(
@@ -103,24 +100,23 @@ def problem64() -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def whole_batch(problem64: dict[str, Any]) -> Reconstructor:
-    return _train(problem64, refine=True)
+    return _train(problem64)
 
 
 @pytest.mark.parametrize("micro", [N_PARTICLES, N_PARTICLES // 2, 3, 1])
 def test_split_step_matches_the_whole_batch(
     problem64: dict[str, Any], whole_batch: Reconstructor, micro: int
 ) -> None:
-    """Volume, rotations, shifts and defocus: same gradients, same update,
-    for an even split, an uneven one (3 + 3 + 2) and single particles."""
-    split = _train(problem64, refine=True, micro_batchsize=micro)
+    """Same gradient, same update of the volume, for an even split, an uneven one (3 + 3 + 2) and single particles."""
+    split = _train(problem64, micro_batchsize=micro)
     reference = _refined(whole_batch)
     got = _refined(split)
     assert got.keys() == reference.keys()
-    assert len(reference) == 8  # V, rotations, translations, defocus_offset
+    assert set(reference) == {"V", "V.grad"}
     for name, value in reference.items():
         torch.testing.assert_close(got[name], value, rtol=1e-10, atol=1e-14, msg=name)
-    # One step per optimiser, however many chunks.
-    assert split.global_step == whole_batch.global_step == 4
+    # One step per batch, however many chunks.
+    assert split.global_step == whole_batch.global_step == 1
     # One logged loss per batch, the batch's.
     assert len(split.log_total_loss) == 1
     torch.testing.assert_close(
@@ -132,7 +128,7 @@ def test_whole_batch_chunk_is_bitwise_the_unsplit_step(
     problem64: dict[str, Any], whole_batch: Reconstructor
 ) -> None:
     """A chunk as large as the batch is the unsplit step, bit for bit."""
-    split = _train(problem64, refine=True, micro_batchsize=64)
+    split = _train(problem64, micro_batchsize=64)
     for name, value in _refined(whole_batch).items():
         assert torch.equal(_refined(split)[name], value), name
 
@@ -161,7 +157,7 @@ def test_auto_halves_on_out_of_memory(
         return forward(self, idx)
 
     monkeypatch.setattr(Reconstructor, "forward", tight)
-    split = _train(problem64, refine=True, micro_batchsize="auto")
+    split = _train(problem64, micro_batchsize="auto")
     assert sizes == [8, 4, 2, 2, 2, 2]
     assert split._auto_micro_batchsize == 2
     # A chunk that ran out of memory once is kept clear of the cache.
@@ -204,20 +200,15 @@ def test_split_step_matches_under_16_mixed() -> None:
     optimiser step: the same update to half-precision tolerance, the same
     scale afterwards."""
     problem = _problem(torch.float32)
-    whole = _train(problem, device=0, precision="16-mixed", refine=True)
-    split = _train(
-        problem, device=0, precision="16-mixed", refine=True, micro_batchsize=3
-    )
+    whole = _train(problem, device=0, precision="16-mixed")
+    split = _train(problem, device=0, precision="16-mixed", micro_batchsize=3)
     assert whole._training is not None and split._training is not None
     assert whole._training.scaler is not None and split._training.scaler is not None
     assert split._training.scaler.get_scale() == whole._training.scaler.get_scale()
-    assert split.global_step == whole.global_step == 4
+    assert split.global_step == whole.global_step == 1
     V0 = problem["V0"]
     rel = (split.V - whole.V).norm() / (whole.V - V0).norm()
     assert rel < 1e-3, f"16-mixed split moved V by {rel:.2e} of the step"
-    for name in ("rotations", "translations", "defocus_offset"):
-        a, b = getattr(split, name).detach(), getattr(whole, name).detach()
-        torch.testing.assert_close(a, b, rtol=1e-4, atol=1e-5, msg=name)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

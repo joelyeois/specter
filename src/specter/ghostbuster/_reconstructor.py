@@ -1,7 +1,7 @@
 """
 `Reconstructor`: reconstructs a 3-D volume from single-particle images with
-the same forward model as `imaging.Specimen`, optionally refining poses,
-shifts and defocus.
+the same forward model as `imaging.Specimen`, at fixed poses, shifts and
+defocus.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from typing import Any, Literal
 
 import torch
 import torch.nn as nn
-from torch.optim import AdamW
 from torch.optim.lr_scheduler import LRScheduler
 
 from .._defaults import LR_DECAY, SCHEDULER
@@ -83,12 +82,6 @@ class Reconstructor(_BaseReconstructor):
         zero tensor for this reconstruction.
     lr : float, optional
         Learning rate for volume V. None disables V optimisation.
-    lr_R : float, optional
-        Learning rate for rotations. None disables rotation refinement.
-    lr_T : float, optional
-        Learning rate for translations. None disables translation refinement.
-    lr_D : float, optional
-        Learning rate for defocus offset. None disables defocus refinement.
     ctf_groups : torch.Tensor, optional
         Integer group of each particle, shape (N,), values ``0 .. G-1``: the
         unit (a micrograph) that shares one astigmatism correction. Held
@@ -127,7 +120,7 @@ class Reconstructor(_BaseReconstructor):
         ``scattering_model`` (`Propagation.rotation`): ``"surface"`` for the
         single-scatter models and ``"exact"`` for multislice and kinematic,
         neither of which interpolates, and both of which carry gradients to
-        the rotations and shifts that `lr_R` and `lr_T` refine.
+        the rotations and shifts.
         ``absorption_model="inelastic_mfp"`` is rejected; absorption comes
         from `alpha` alone.
     optics : Optics, optional
@@ -178,9 +171,6 @@ class Reconstructor(_BaseReconstructor):
         propagation: Propagation = Propagation(),
         optics: Optics = Optics(),
         lr: float | None = None,
-        lr_R: float | None = None,
-        lr_T: float | None = None,
-        lr_D: float | None = None,
         ctf_groups: torch.Tensor | None = None,
         astigmatism_offset: torch.Tensor | None = None,
         lr_decay: float = LR_DECAY,
@@ -243,7 +233,7 @@ class Reconstructor(_BaseReconstructor):
         #: to its own `metrics<suffix>.json`.
         self._final_metrics: dict[str, Any] | None = None
 
-        self._setup_optimization_state(lr, lr_R, lr_T, lr_D, lr_decay, scheduler)
+        self._setup_optimization_state(lr, lr_decay, scheduler)
         self._setup_micro_batchsize(micro_batchsize)
         self._setup_symmetry(symmetry, symmetry_batchsize, symmetry_mode)
         self.register_buffer("kmask", kmask)
@@ -256,9 +246,10 @@ class Reconstructor(_BaseReconstructor):
         self._register_volume(V, lr)
         if defocus_offset is None:
             defocus_offset = V.new_zeros(())
-        self._register_ctf_params(ctf_params, defocus_offset, lr_D)
+        self._register_ctf_params(ctf_params, defocus_offset)
         self._register_astigmatism(ctf_groups, astigmatism_offset, quaternions.shape[0])
-        self._register_pose_params(quaternions, translations, lr_R, lr_T)
+        self.register_buffer("rotations", quaternions)
+        self.register_buffer("translations", translations)
         self._register_anisomag_and_scale(anisomag, scale, quaternions.shape[0])
 
         # imaging models
@@ -333,24 +324,11 @@ class Reconstructor(_BaseReconstructor):
     def _setup_optimization_state(
         self,
         lr: float | None,
-        lr_R: float | None,
-        lr_T: float | None,
-        lr_D: float | None,
         lr_decay: float,
         scheduler: Scheduler,
     ) -> None:
-        """Configure manual-optimisation mode, per-parameter LRs, and loss logs."""
-        if all(l_rate is None for l_rate in [lr, lr_R, lr_T, lr_D]):
-            logger.info("Non-optimization mode.")
-        elif sum(l_rate is None for l_rate in [lr, lr_R, lr_T, lr_D]) == 3:
-            logger.info("Single parameter optimization mode.")
-        else:
-            logger.info("Multi-parameter optimization mode.")
-
+        """Store the volume optimiser's settings and start the loss logs."""
         self.lr = lr
-        self.lr_R = lr_R
-        self.lr_T = lr_T
-        self.lr_D = lr_D
         self.lr_decay = lr_decay
         self.scheduler = scheduler
         self._init_loss_logs()
@@ -421,28 +399,12 @@ class Reconstructor(_BaseReconstructor):
         self,
         ctf_params: dict[str, torch.Tensor],
         defocus_offset: torch.Tensor,
-        lr_D: float | None,
     ) -> None:
-        """Register per-particle CTF parameter buffers and the defocus offset."""
+        """Register per-particle CTF parameter buffers, the defocus offset applied."""
         self.ctf_params = {}
-        self._defocus_names: list[str] = []
         for k, v in ctf_params.items():
-            v_adjusted = v + defocus_offset if k in ("dfu", "dfv") else v
-            self.register_buffer(k, v_adjusted)
+            self.register_buffer(k, v + defocus_offset if k in ("dfu", "dfv") else v)
             self.ctf_params[k] = getattr(self, k)
-            if k in ("dfu", "dfv"):
-                # The un-offset value, so :meth:`_ctf` can build the effective
-                # defocus from the *current* offset rather than the one this
-                # model happened to be constructed with.
-                base = torch.as_tensor(v)
-                if base.ndim == 0:
-                    base = base.unsqueeze(0)
-                self.register_buffer(f"_{k}_base", base.clone(), persistent=False)
-                self._defocus_names.append(k)
-        if lr_D is None:
-            self.register_buffer("defocus_offset", defocus_offset)
-        else:
-            self.defocus_offset = nn.Parameter(defocus_offset)
 
     def _register_astigmatism(
         self,
@@ -478,24 +440,6 @@ class Reconstructor(_BaseReconstructor):
         self.register_buffer("ctf_groups", groups)
         self.register_buffer("astigmatism_offset", offset)
 
-    def _register_pose_params(
-        self,
-        quaternions: torch.Tensor,
-        translations: torch.Tensor,
-        lr_R: float | None,
-        lr_T: float | None,
-    ) -> None:
-        """Register rotations/translations as trainable Parameters or fixed buffers."""
-        if lr_R is None:
-            self.register_buffer("rotations", quaternions)
-        else:
-            self.rotations = nn.Parameter(quaternions)
-
-        if lr_T is None:
-            self.register_buffer("translations", translations)
-        else:
-            self.translations = nn.Parameter(translations)
-
     def _register_anisomag_and_scale(
         self,
         anisomag: torch.Tensor | None,
@@ -526,21 +470,12 @@ class Reconstructor(_BaseReconstructor):
 
     def _ctf(self, idx: torch.Tensor | int | slice) -> CTF:
         """
-        The batch's transfer-function terms, with the current defocus offset.
+        The batch's transfer-function terms, astigmatism corrections applied.
 
-        Built from the refined parameters on every call, so an optimiser
-        step on ``defocus_offset`` reaches the forward model, through any
-        device move, with nothing to keep in sync.
+        Read from the module's buffers on every call, so a device move or an
+        in-place change reaches the forward model.
         """
-        offset: torch.Tensor = self.defocus_offset
-        if offset.ndim:
-            offset = offset[idx]
-        params = {}
-        for name in self.ctf_params:
-            if name in self._defocus_names:
-                params[name] = getattr(self, f"_{name}_base")[idx] + offset
-            else:
-                params[name] = getattr(self, name)[idx]
+        params = {name: getattr(self, name)[idx] for name in self.ctf_params}
         if self.astigmatism_offset is not None:
             params.update(self._corrected_astigmatism(idx, params))
         return CTF(params)
@@ -684,42 +619,8 @@ class Reconstructor(_BaseReconstructor):
     def configure_optimizers(
         self,
     ) -> tuple[list[torch.optim.Optimizer], list[LRScheduler]]:
-        """
-        Build optimizers and LR schedulers for all active parameters.
-
-        Returns
-        -------
-        tuple
-            (optimizers, lr_schedulers) — only the volume optimiser gets a
-            scheduler; rotation/translation/defocus optimisers use a fixed LR.
-
-        Notes
-        -----
-        No weight decay on the pose and defocus parameters. AdamW's default
-        (0.01) pulls each one towards zero by ``lr * 0.01 * value`` a step,
-        against an Adam step of about ``lr``, so a value settles where the
-        two balance, near 100 in its own units whatever the learning rate: a
-        defocus offset could not move more than ~100 A from zero.
-
-        Every optimiser is AdamW [2]_, Adam [1]_ with decoupled weight decay.
-
-        References
-        ----------
-        .. [1] Kingma, D. P., & Ba, J. (2015). Adam: A method for stochastic
-           optimization. *International Conference on Learning
-           Representations (ICLR)*. https://arxiv.org/abs/1412.6980
-        .. [2] Loshchilov, I., & Hutter, F. (2019). Decoupled weight decay
-           regularization. *International Conference on Learning
-           Representations (ICLR)*. https://arxiv.org/abs/1711.05101
-        """
-        opts, lr_schedulers = self._volume_optimizer()
-        if self.lr_R is not None:
-            opts.append(AdamW([self.rotations], lr=self.lr_R, weight_decay=0.0))
-        if self.lr_T is not None:
-            opts.append(AdamW([self.translations], lr=self.lr_T, weight_decay=0.0))
-        if self.lr_D is not None:
-            opts.append(AdamW([self.defocus_offset], lr=self.lr_D, weight_decay=0.0))
-        return opts, lr_schedulers
+        """Build AdamW optimiser and LR scheduler for V."""
+        return self._volume_optimizer()
 
     def _compute_loss(
         self, out: torch.Tensor, images: torch.Tensor, idx: torch.Tensor

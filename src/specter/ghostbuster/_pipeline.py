@@ -74,14 +74,8 @@ class Ghostbuster(_GhostbusterBase):
         ``ctf/amp_contrast``. Default None uses the ``.cs`` file's value.
     lr : float, optional
         Learning rate for the volume. ``None`` disables volume optimisation.
-    lr_R : float, optional
-        Learning rate for rotations.
-    lr_T : float, optional
-        Learning rate for translations.
-    lr_D : float, optional
-        Learning rate for defocus offset.
     defocus_offset : float, optional
-        Initial defocus offset in Å added to all particles' dfu and dfv.
+        Defocus offset in Å added to all particles' dfu and dfv.
     ctf_groups : {"micrograph", "exposure_group"}, optional
         What shares one astigmatism correction
         (`specter.io.particle_ctf_groups`). Set by ``specter refine ctf``,
@@ -197,9 +191,6 @@ class Ghostbuster(_GhostbusterBase):
         address_by_blob_idx: bool = False,
         alpha: float | None = None,
         lr: float | None = None,
-        lr_R: float | None = None,
-        lr_T: float | None = None,
-        lr_D: float | None = None,
         defocus_offset: float = 0.0,
         ctf_groups: Literal["micrograph", "exposure_group"] | None = None,
         bfactor: float | None = None,
@@ -307,9 +298,6 @@ class Ghostbuster(_GhostbusterBase):
 
         # training hyperparameters (stored for run() and test_run())
         self.lr = lr
-        self.lr_R = lr_R
-        self.lr_T = lr_T
-        self.lr_D = lr_D
         self.defocus_offset = defocus_offset
         self.bfactor = bfactor
         self.scheduler = scheduler
@@ -570,9 +558,6 @@ class Ghostbuster(_GhostbusterBase):
             propagation=self.propagation,
             optics=self.optics,
             lr=self.lr,
-            lr_R=self.lr_R,
-            lr_T=self.lr_T,
-            lr_D=self.lr_D,
             ctf_groups=self._ctf_groups,
             scheduler=self.scheduler,
             lr_decay=self.lr_decay,

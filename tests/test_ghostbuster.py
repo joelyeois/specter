@@ -548,9 +548,9 @@ def test_fsc_ref_and_cryosparc_ref_load_from_file(
 
 
 # ---------------------------------------------------------------------------
-# Refined-parameter binding
+# Parameter binding
 #
-# `Reconstructor` owns the refined parameters and renders from them. The
+# `Reconstructor` owns its map, poses and defocus and renders from them. The
 # handoff used to rely on the renderer and the reconstructor holding the same
 # tensor object, which `torch.nn.Module._apply` is free to break: it swaps a
 # Parameter's `.data` in place but replaces a buffer with a fresh `.to()`
@@ -570,9 +570,6 @@ def _binding_kwargs(tiny_volume: torch.Tensor, ctf: dict) -> dict:
         dose=2.0,
         propagation=Propagation(alpha=0.1, scattering_model="multislice"),
         lr=1e-2,
-        lr_R=1e-3,
-        lr_T=1e-3,
-        lr_D=1e-3,
     )
 
 
@@ -588,10 +585,10 @@ def _binding_kwargs(tiny_volume: torch.Tensor, ctf: dict) -> dict:
         ),
     ],
 )
-def test_refined_parameters_are_live_in_the_forward_model(
+def test_parameters_are_live_in_the_forward_model(
     tiny_volume: torch.Tensor, full_ctf_params: dict[str, torch.Tensor], device: str
 ) -> None:
-    """An in-place step on each refined parameter, after a device move, changes
+    """An in-place step on each parameter, after a device move, changes
     the rendered image: the forward model reads the module's own parameters."""
     gb = Reconstructor(**_binding_kwargs(tiny_volume, full_ctf_params)).to(device)
     idx = torch.tensor([0], device=device)
@@ -599,7 +596,7 @@ def test_refined_parameters_are_live_in_the_forward_model(
         "translations": torch.tensor([[5.0, 5.0]], device=device),
         "rotations": torch.tensor([[0.0, 0.1, 0.0, 0.0]], device=device),
         "V": torch.tensor(1.0, device=device),
-        "defocus_offset": torch.tensor(500.0, device=device),
+        "dfu": torch.tensor(500.0, device=device),
     }
     for name, step in steps.items():
         with torch.no_grad():
@@ -621,56 +618,42 @@ def test_refined_parameters_are_live_in_the_forward_model(
         ),
     ],
 )
-def test_every_refined_parameter_receives_a_gradient(
+def test_every_parameter_can_receive_a_gradient(
     tiny_volume: torch.Tensor, full_ctf_params: dict[str, torch.Tensor], device: str
 ) -> None:
-    """lr/lr_R/lr_T/lr_D each put a live leaf in the autograd graph."""
+    """The forward model is differentiable in the poses, shifts and defocus,
+    which no optimiser here refines, as well as in the map."""
     gb = Reconstructor(**_binding_kwargs(tiny_volume, full_ctf_params)).to(device)
     n = tiny_volume.shape[-1]
     idx = torch.tensor([0], device=device)
     observed = torch.rand(1, n, n, device=device)
 
+    names = ("V", "rotations", "translations", "dfu", "dfv")
+    for name in names:
+        getattr(gb, name).requires_grad_()
     loss, _, _ = gb._common_step((observed, idx), 0)
     loss.backward()
 
-    for name in ("V", "rotations", "translations", "defocus_offset"):
+    for name in names:
         grad = getattr(gb, name).grad
         assert grad is not None, f"{name} received no gradient"
         assert torch.isfinite(grad).all(), f"{name} gradient is not finite"
         assert grad.abs().sum() > 0, f"{name} gradient is identically zero"
 
 
-@pytest.mark.parametrize("lr_D", [None, 1e-3], ids=["fixed", "refined"])
-def test_default_defocus_offset_is_independent_between_reconstructors(
-    gb_kwargs: dict, lr_D: float | None
-) -> None:
-    kwargs = dict(
-        gb_kwargs, lr_D=lr_D, propagation=Propagation(scattering_model="projection")
-    )
-    first = Reconstructor(**kwargs)
-    sibling = Reconstructor(**kwargs)
-    with torch.no_grad():
-        first.defocus_offset.add_(5000.0)
-    later = Reconstructor(**kwargs)
-    for model in (sibling, later):
-        torch.testing.assert_close(model.defocus_offset, torch.tensor(0.0))
-
-
-def test_defocus_offset_changes_the_rendered_image(
+def test_defocus_offset_is_added_to_dfu_and_dfv(
     tiny_volume: torch.Tensor, full_ctf_params: dict[str, torch.Tensor]
 ) -> None:
-    """defocus_offset is re-applied per forward, not folded in once at construction."""
-    gb = Reconstructor(**_binding_kwargs(tiny_volume, full_ctf_params))
+    kwargs = _binding_kwargs(tiny_volume, full_ctf_params)
+    moved = {
+        k: v + 5000.0 if k in ("dfu", "dfv") else v for k, v in full_ctf_params.items()
+    }
     idx = torch.tensor([0])
-
-    torch.manual_seed(0)
-    before = gb.forward(idx)
+    offset = Reconstructor(**kwargs, defocus_offset=torch.tensor(5000.0))
+    expected = Reconstructor(**{**kwargs, "ctf_params": moved})
     with torch.no_grad():
-        gb.defocus_offset.add_(5000.0)
-    torch.manual_seed(0)
-    after = gb.forward(idx)
-
-    assert not torch.allclose(before, after)
+        torch.testing.assert_close(offset(idx), expected(idx), rtol=0, atol=0)
+        assert not torch.allclose(offset(idx), Reconstructor(**kwargs)(idx))
 
 
 def test_a_zero_offset_reproduces_the_constructed_defocus(

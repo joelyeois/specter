@@ -542,27 +542,8 @@ def _compute_and_save_gold_standard_fsc(
 
 
 def _uses_converged_solver(config: ReconstructionConfig) -> bool:
-    """
-    Whether a gold run follows its Adam stage with the converged solve.
-
-    The solve holds poses, shifts and defocus fixed, so a run refining any
-    of them keeps the Adam result: solving afterwards would discard the
-    refinement. That changes what the user gets, so it warns.
-    """
-    if config.solver != "converged" or config.halfset != "gold":
-        return False
-    refined = [
-        name for name in ("lr_R", "lr_T", "lr_D") if getattr(config, name) is not None
-    ]
-    if refined:
-        warnings.warn(
-            f"{', '.join(refined)} refine(s) parameters the converged solver holds "
-            "fixed; the Adam result is kept and the converged solve skipped. Set "
-            "solver = 'adam' to silence this.",
-            stacklevel=3,
-        )
-        return False
-    return True
+    """Whether a gold run follows its Adam stage with the converged solve."""
+    return config.solver == "converged" and config.halfset == "gold"
 
 
 def _user_mask(config: ReconstructionConfig, shape: tuple[int, ...]) -> Any:

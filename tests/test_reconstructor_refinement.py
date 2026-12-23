@@ -1,9 +1,10 @@
 """
-Pose, shift and defocus refinement in `Reconstructor`, against ground truth.
+Gradients of `Reconstructor`'s forward model in the poses, shifts and defocus,
+against ground truth: descending them finds the true values.
 
 Images are simulated noiselessly at known poses, shifts and defoci from a
-small synthetic volume; the reconstructor starts from the true volume,
-frozen, with one parameter group perturbed, and must refine it back. Each
+small synthetic volume; an optimiser here starts from the true volume,
+frozen, with one parameter group perturbed, and must bring it back. Each
 group recovers its truth to well under a tenth of its perturbation; with
 Poisson noise they settle where a start from the truth also settles, the
 noise-limited optimum (measured on 6BDF at 4 A, 16 particles at 50 e/A^2:
@@ -101,8 +102,10 @@ def _perturbed(
     return quaternions, shifts, params
 
 
-def _errors(model: Reconstructor, poses: Poses, defocus: float) -> dict[str, float]:
-    """Mean rotation (degrees) and shift (A) error, and the defocus error (A)."""
+def _errors(
+    model: Reconstructor, poses: Poses, true_dfu: torch.Tensor
+) -> dict[str, float]:
+    """Mean rotation (degrees), shift (A) and defocus (A) error."""
     q = F.normalize(model.rotations.detach(), dim=-1)
     angle = roma.rotmat_geodesic_distance(
         roma.unitquat_to_rotmat(q), roma.unitquat_to_rotmat(poses.quaternions)
@@ -110,7 +113,7 @@ def _errors(model: Reconstructor, poses: Poses, defocus: float) -> dict[str, flo
     return {
         "R": float(torch.rad2deg(angle).mean()),
         "T": float((model.translations.detach() - poses.shifts).norm(dim=-1).mean()),
-        "D": abs(float(model.defocus_offset.detach()) + defocus),
+        "D": float((model.dfu.detach() - true_dfu).abs().mean()),
     }
 
 
@@ -128,11 +131,6 @@ def _errors(model: Reconstructor, poses: Poses, defocus: float) -> dict[str, flo
 def test_refinement_recovers_the_true_parameters(
     truth, groups: str, steps: int, scattering_model: str
 ):
-    """
-    The defocus case is the one AdamW's default weight decay broke: it pulled
-    the offset towards zero by ``lr * 0.01 * offset`` a step against an Adam
-    step of ~``lr``, so a 300 A error stalled near 200 A at any learning rate.
-    """
     V, poses, ctf, images = truth
     rotation, shift, defocus = 3.0, 2.0, 300.0
     quaternions, shifts, params = _perturbed(
@@ -142,7 +140,6 @@ def test_refinement_recovers_the_true_parameters(
         shift if "T" in groups else 0.0,
         defocus if "D" in groups else 0.0,
     )
-    applied = defocus if "D" in groups else 0.0
     model = Reconstructor(
         V.clone(),
         voxel_size=VOXEL,
@@ -152,56 +149,32 @@ def test_refinement_recovers_the_true_parameters(
         voltage=VOLTAGE,
         dose=DOSE,
         lr=None,
-        lr_R=1e-2 if "R" in groups else None,
-        lr_T=0.1 if "T" in groups else None,
-        lr_D=20.0 if "D" in groups else None,
         propagation=Propagation(scattering_model=scattering_model),
     )
     if scattering_model == "rytov":
         assert model.propagation.rotate_mode == "surface"
-    before = _errors(model, poses, applied)
-    optimizers, _ = model.configure_optimizers()
+    before = _errors(model, poses, ctf.params["dfu"])
+    leaves = {
+        "R": ([model.rotations], 1e-2),
+        "T": ([model.translations], 0.1),
+        "D": ([model.dfu, model.dfv], 20.0),
+    }
+    optimizer = torch.optim.Adam(
+        [
+            {"params": [p.requires_grad_() for p in leaves[g][0]], "lr": leaves[g][1]}
+            for g in groups
+        ]
+    )
     index = torch.arange(N)
     target = _target(images, model)
     for _ in range(steps):
         loss = mse_loss(model(index), target)
-        for opt in optimizers:
-            opt.zero_grad()
+        optimizer.zero_grad()
         loss.backward()
-        for opt in optimizers:
-            opt.step()
-    after = _errors(model, poses, applied)
+        optimizer.step()
+    after = _errors(model, poses, ctf.params["dfu"])
 
     tolerance = {"R": 0.05, "T": 0.02, "D": 2.0}  # degrees, A, A
     for group in groups:
         assert before[group] > 20 * tolerance[group]
         assert after[group] < tolerance[group], (group, before[group], after[group])
-
-
-def test_a_fit_refines_shifts_and_defocus(truth):
-    """The production path: the training loop's manual-optimisation step over
-    several optimisers moves the refined parameters to their truth."""
-    from torch.utils.data import DataLoader, TensorDataset
-
-    from specter.ghostbuster import fit
-
-    V, poses, ctf, images = truth
-    _, shifts, params = _perturbed(poses, ctf, 0.0, 2.0, 300.0)
-    model = Reconstructor(
-        V.clone(),
-        voxel_size=VOXEL,
-        quaternions=poses.quaternions,
-        translations=shifts,
-        ctf_params=params,
-        voltage=VOLTAGE,
-        dose=DOSE,
-        lr=None,
-        lr_T=0.1,
-        lr_D=20.0,
-    )
-    target = _target(images, model)
-    loader = DataLoader(TensorDataset(target, torch.arange(N)), batch_size=N)
-    fit(model, loader, max_epochs=150, device="cpu", progress=False)
-    errors = _errors(model, poses, 300.0)
-    assert errors["T"] < 0.02
-    assert errors["D"] < 2.0

@@ -135,13 +135,11 @@ def test_beam_tilt_converted_to_milliradians(tmp_path) -> None:
     cs_angstrom = 2.7 * 1e7
     tilt_a = np.zeros((3, 2), dtype=np.float32)
     tilt_a[:, 0] = 0.5 * cs_angstrom  # arcsin(0.5) = pi/6 rad
-    _, particles = _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt_a})
+    optics, _ = _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt_a})
 
     expected_mrad = math.asin(0.5) * 1e3
-    assert particles["rlnBeamTiltX"].to_numpy() == pytest.approx(
-        expected_mrad, rel=1e-5
-    )
-    assert particles["rlnBeamTiltY"].to_numpy() == pytest.approx(0.0, abs=1e-9)
+    assert optics["rlnBeamTiltX"].to_numpy() == pytest.approx(expected_mrad, rel=1e-5)
+    assert optics["rlnBeamTiltY"].to_numpy() == pytest.approx(0.0, abs=1e-9)
 
 
 def test_optics_block_holds_one_row_for_uniform_particles(tmp_path) -> None:
@@ -197,15 +195,120 @@ def test_anisomag_is_not_folded_into_origins(tmp_path) -> None:
     assert particles["rlnOriginYAngst"].to_numpy() == pytest.approx(-3.0)
 
 
-def test_warns_when_dropping_higher_order_aberrations(tmp_path) -> None:
-    trefoil = np.full((3, 2), 1e-3, dtype=np.float32)
-    out = tmp_path / "out.star"
-    import specter.io._convert as mod
+def _relion_phase(optics, k: np.ndarray, phi: np.ndarray) -> tuple:
+    """
+    RELION 5.0.1's aberration phases for one optics group, even and odd.
 
-    mod.Dataset = fake_dataset(**{"ctf/trefoil_A": trefoil})
+    Written from its source: `Zernike::Z_cart`, the index orders of
+    `evenIndexToMN` and `oddIndexToMN`, and `TiltHelper::insertTilt`, which
+    adds the beam tilt to the odd coefficients.
+    """
+    radial = {
+        (0, 0): 1 + 0 * k,
+        (2, 0): 2 * k**2 - 1,
+        (2, 2): k**2,
+        (4, 0): 6 * k**4 - 6 * k**2 + 1,
+        (4, 2): 4 * k**4 - 3 * k**2,
+        (4, 4): k**4,
+        (1, 1): k,
+        (3, 1): 3 * k**3 - 2 * k,
+        (3, 3): k**3,
+    }
 
-    with pytest.warns(UserWarning, match="trefoil"):
-        convert_csfile_to_starfile("fake.cs", str(out))
+    def z(n: int, m: int) -> np.ndarray:
+        turn = np.cos(m * phi) if m >= 0 else np.sin(-m * phi)
+        return radial[n, abs(m)] * turn
+
+    def vector(name: str, size: int) -> np.ndarray:
+        text = optics.get(name, "[" + ",".join("0" * size) + "]")
+        return np.array([float(v) for v in str(text).strip("[]").split(",")])
+
+    even = vector("rlnEvenZernike", 9)
+    odd = vector("rlnOddZernike", 6)
+    volts = optics["rlnVoltage"] * 1e3
+    wavelength = 12.2643247 / math.sqrt(volts * (1 + volts * 0.978466e-6))
+    scale = optics["rlnSphericalAberration"] * 20000 * wavelength**2 * math.pi
+    for tilt, first, third in (("X", 1, 4), ("Y", 0, 3)):
+        term = -scale * optics[f"rlnBeamTilt{tilt}"] / 3
+        odd[first] += 2 * term
+        odd[third] += term
+    order = [(0, 0), (2, -2), (2, 0), (2, 2)]
+    order += [(4, -4), (4, -2), (4, 0), (4, 2), (4, 4)]
+    third = [(1, -1), (1, 1), (3, -3), (3, -1), (3, 1), (3, 3)]
+    return (
+        sum(c * z(*nm) for c, nm in zip(even, order, strict=True)),
+        sum(c * z(*nm) for c, nm in zip(odd, third, strict=True)),
+    )
+
+
+def test_higher_order_aberrations_give_relion_the_same_phase(tmp_path) -> None:
+    """
+    Beam tilt, trefoil and tetrafoil, read by RELION's rules from the optics
+    block, give the phase specter's own aberration functions compute from
+    the same .cs values.
+    """
+    import torch
+
+    from specter.aberrations import _functions as fn
+    from specter.io._cryosparc import _load_csfile_parameters
+
+    values = {
+        "ctf/tilt_A": np.array([[900.0, -400.0]] * 3, dtype=np.float32),
+        "ctf/trefoil_A": np.array([[300.0, -150.0]] * 3, dtype=np.float32),
+        "ctf/tetra_A": np.array([[3e4, -2e4, 1e4, 1.5e4]] * 3, dtype=np.float32),
+    }
+    optics, particles = _convert_and_read(tmp_path, **values)
+    assert len(optics) == 1
+    assert "rlnBeamTiltX" not in particles.columns  # RELION ignores it there
+
+    f = np.fft.fftfreq(64, 1.5)
+    y, x = np.meshgrid(f, f, indexing="ij")
+    k, phi = np.hypot(x, y), np.arctan2(y, x)
+    even, odd = _relion_phase(optics.iloc[0], k, phi)
+
+    import specter.io._cryosparc as reader
+
+    reader_dataset = reader.Dataset
+    reader.Dataset = fake_dataset(**values)
+    try:
+        ctf = _load_csfile_parameters("fake.cs", "quaternion")[5]
+    finally:
+        reader.Dataset = reader_dataset
+    ky, kx, kt = torch.tensor(y), torch.tensor(x), torch.tensor(k)
+    radian = torch.arctan2(kx, ky)  # as Aberration measures it
+    wavelength = 12.2643247 / math.sqrt(3e5 * (1 + 3e5 * 0.978466e-6))
+    term = {name: value[0].double() for name, value in ctf.items()}
+    tetrafoil = fn.tetrafoil(kt, radian, *(term[f"tetrafoil{i}"] for i in range(1, 5)))
+    expected_odd = fn.beamtilt(
+        kt**2, ky, kx, wavelength, term["cs"], term["tiltx"], term["tilty"]
+    ) + fn.trefoil(kt, radian, term["trefoil1"], term["trefoil2"])
+    for got, want in ((even, tetrafoil.numpy()), (odd, expected_odd.numpy())):
+        assert np.abs(want).max() > 0.05
+        np.testing.assert_allclose(got, want, atol=1e-4 * np.abs(want).max())
+
+
+def test_particles_with_different_tilt_fall_into_different_optics_groups(
+    tmp_path,
+) -> None:
+    tilt = np.array([[900.0, 0.0], [900.0, 0.0], [-900.0, 0.0]], dtype=np.float32)
+    optics, particles = _convert_and_read(tmp_path, **{"ctf/tilt_A": tilt})
+    assert len(optics) == 2
+    assert particles["rlnOpticsGroup"].tolist() == [1, 1, 2]
+
+
+def test_the_micrograph_is_named_from_its_motion_file(tmp_path) -> None:
+    paths = np.array(["m/7.npy", "m/7.npy", "m/3.npy"])
+    _, particles = _convert_and_read(tmp_path, **{"motion/path": paths})
+    assert particles["rlnMicrographName"].tolist() == paths.tolist()
+
+
+def test_reading_zernike_coefficients_back_warns(tmp_path) -> None:
+    from specter.io import extract_parameters_from_starfile
+
+    values = {"ctf/trefoil_A": np.full((3, 2), 100.0, dtype=np.float32)}
+    _convert_and_read(tmp_path, **values)
+    with pytest.warns(UserWarning, match="rlnOddZernike"):
+        extract_parameters_from_starfile(str(next(tmp_path.glob("*.star"))))
 
 
 def test_rotations_round_trip_through_the_star_reader(tmp_path) -> None:

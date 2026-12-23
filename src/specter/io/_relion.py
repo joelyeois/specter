@@ -6,6 +6,7 @@ writes particle and micrograph star files for simulated data.
 from __future__ import annotations
 
 import os
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -122,6 +123,18 @@ def _load_starfile_parameters(
     if "rlnBeamTiltX" in particles.columns or "rlnBeamTiltY" in particles.columns:
         ctf_params["tiltx"] = col("rlnBeamTiltX") * 1e-3
         ctf_params["tilty"] = col("rlnBeamTiltY") * 1e-3
+
+    dropped = [
+        name
+        for name in ("rlnOddZernike", "rlnEvenZernike")
+        if name in particles.columns
+    ]
+    if dropped:
+        warnings.warn(
+            f"{starfile_path}: {' and '.join(dropped)} (higher-order aberrations) "
+            "are not read, so the transfer function is computed without them.",
+            stacklevel=2,
+        )
 
     # extract rotations (RELION ZYZ Euler convention: rot, tilt, psi)
     if {"rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"} <= set(particles.columns):

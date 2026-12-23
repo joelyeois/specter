@@ -86,11 +86,9 @@ def build_convert_group() -> click.RichGroup:
 
         Writes one file holding the two data blocks RELION 3.1 expects,
         `optics` and `particles`. Pose, origins, defocus, astigmatism, phase
-        shift, beam tilt, anisotropic magnification, half-set labels and the
-        per-particle scale factor are all carried over. Trefoil and tetrafoil
-        are dropped, with a warning naming them, because RELION expresses
-        higher-order aberrations in a basis that depends on a chosen maximum
-        resolution.
+        shift, half-set labels, micrograph names and the per-particle scale
+        factor go into `particles`; beam tilt, trefoil, tetrafoil and
+        anisotropic magnification go into `optics`, where RELION reads them.
         """
         # Checked here rather than in the library call so that the guard is
         # the command line's, where a clobbered file is unrecoverable and

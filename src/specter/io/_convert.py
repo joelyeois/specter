@@ -26,7 +26,14 @@ Beam tilt
     lambda^2 * tilt_A * k^3 * cos(theta)``. specter parameterises the same
     term as ``sin(tilt)`` with a ``2*pi*Cs*lambda^2`` prefactor (see
     :func:`specter.aberrations._functions.beamtilt`), so the angle is
-    ``arcsin(tilt_A / Cs)``. RELION stores it in milliradians.
+    ``arcsin(tilt_A / Cs)``. RELION stores it in milliradians, and since
+    version 3.1 reads it from the optics block alone: in the particles block
+    it is silently ignored.
+Trefoil and tetrafoil
+    RELION writes them as coefficients of Zernike polynomials evaluated at the
+    frequency in 1/Å, with no normalisation to a maximum resolution, so
+    CryoSPARC's terms convert exactly (`_odd_zernike`, `_even_zernike`).
+    RELION's angle runs from the image's x axis.
 Anisotropic magnification
     CryoSPARC and RELION both define the matrix in Fourier space, so the
     conversion is the identity offset alone -- CryoSPARC stores ``M - I``,
@@ -39,7 +46,6 @@ from __future__ import annotations
 
 import glob
 import os
-import warnings
 from typing import Any
 
 import numpy as np
@@ -49,6 +55,8 @@ import starfile
 import torch
 from cryosparc.dataset import Dataset
 from rich.console import Console
+
+from ..constants import energy_to_wavelength
 
 _console = Console()
 
@@ -62,15 +70,6 @@ _OPTICS_COLUMNS = (
     "rlnImageSize",
     "rlnImageDimensionality",
 )
-
-# Aberrations CryoSPARC records that have no resolution-independent RELION
-# equivalent. RELION's rlnOddZernike/rlnEvenZernike coefficients are defined
-# against proper Zernike radial polynomials normalised to a user-set maximum
-# resolution, so there is no box-size-independent mapping from these.
-_UNMAPPED_ABERRATIONS = {
-    "ctf/trefoil_A": "trefoil",
-    "ctf/tetra_A": "tetrafoil",
-}
 
 
 def _has(dataset: Any, key: str) -> bool:
@@ -156,22 +155,42 @@ def _euler_degrees(pose: np.ndarray) -> np.ndarray:
     return roma.rotmat_to_euler("ZYZ", R, degrees=True).numpy()
 
 
-def _warn_unmapped(dataset: Any) -> None:
-    dropped = [
-        name
-        for key, name in _UNMAPPED_ABERRATIONS.items()
-        if _has(dataset, key) and not np.allclose(dataset[key], 0.0)
-    ]
-    if dropped:
-        warnings.warn(
-            f"Dropping {' and '.join(dropped)} coefficients: RELION expresses "
-            "higher-order aberrations as Zernike coefficients normalised to a "
-            "chosen maximum resolution, so there is no box-size-independent "
-            "conversion from CryoSPARC's Angstrom-scale coefficients. Every "
-            "other CTF term is preserved.",
-            UserWarning,
-            stacklevel=3,
-        )
+def _zernike_text(columns: np.ndarray) -> list[str]:
+    """Rows of coefficients as RELION writes a vector: ``[a,b,c]``."""
+    return ["[" + ",".join(f"{v:.8g}" for v in row) + "]" for row in columns]
+
+
+def _odd_zernike(trefoil_a: np.ndarray, wavelength: np.ndarray) -> np.ndarray:
+    """
+    ``ctf/trefoil_A`` as ``rlnOddZernike``, shape (N, 6).
+
+    RELION's order is (n, m) = (1, -1), (1, 1), (3, -3), (3, -1), (3, 1),
+    (3, 3); the beam tilt is added to the coefficients when it is read, so
+    only the (3, +-3) terms, ``k^3 sin(3 phi)`` and ``k^3 cos(3 phi)``, are set.
+    """
+    scale = 2 * np.pi / 3 * wavelength**2
+    out = np.zeros((len(trefoil_a), 6))
+    out[:, 5] = -scale * trefoil_a[:, 0]
+    out[:, 2] = -scale * trefoil_a[:, 1]
+    return out
+
+
+def _even_zernike(tetra_a: np.ndarray, wavelength: np.ndarray) -> np.ndarray:
+    """
+    ``ctf/tetra_A`` as ``rlnEvenZernike``, shape (N, 9).
+
+    RELION's order is (0, 0), (2, -2), (2, 0), (2, 2), (4, -4), (4, -2),
+    (4, 0), (4, 2), (4, 4). A pure fourth-power two-fold term is
+    ``k^4 cos(2 phi) = (Z(4, 2) + 3 Z(2, 2)) / 4``, and sines likewise.
+    """
+    scale = np.pi / 2 * wavelength**3
+    out = np.zeros((len(tetra_a), 9))
+    cos2, sin2 = 4 * scale * tetra_a[:, 0], 4 * scale * tetra_a[:, 1]
+    out[:, 7], out[:, 3] = cos2 / 4, 3 * cos2 / 4
+    out[:, 5], out[:, 1] = sin2 / 4, 3 * sin2 / 4
+    out[:, 8] = scale * tetra_a[:, 2]
+    out[:, 4] = scale * tetra_a[:, 3]
+    return out
 
 
 def _optics_per_particle(dataset: Any, n: int) -> pd.DataFrame:
@@ -200,6 +219,30 @@ def _optics_per_particle(dataset: Any, n: int) -> pd.DataFrame:
             for i, name in enumerate(("00", "01", "10", "11")):
                 columns[f"rlnMagMat{name}"] = magmat[:, i]
 
+    if _has(dataset, "ctf/tilt_A"):
+        cs_angstrom = columns["rlnSphericalAberration"] * 1e7
+        tilt = np.asarray(dataset["ctf/tilt_A"], dtype=np.float64)
+        tilt_mrad = np.arcsin(tilt / cs_angstrom[:, None]) * 1e3
+        columns["rlnBeamTiltX"] = tilt_mrad[:, 0]
+        columns["rlnBeamTiltY"] = tilt_mrad[:, 1]
+
+    voltages, which = np.unique(columns["rlnVoltage"], return_inverse=True)
+    wavelength = np.array([float(energy_to_wavelength(float(v))) for v in voltages])[
+        which.reshape(-1)
+    ]
+    for key, label, convert in (
+        ("ctf/trefoil_A", "rlnOddZernike", _odd_zernike),
+        ("ctf/tetra_A", "rlnEvenZernike", _even_zernike),
+    ):
+        if _has(dataset, key) and not np.allclose(dataset[key], 0.0):
+            values = np.asarray(dataset[key], dtype=np.float64)
+            # One row of text per distinct value: the text is what groups them.
+            unique, inverse = np.unique(
+                np.c_[values, wavelength], axis=0, return_inverse=True
+            )
+            text = _zernike_text(convert(unique[:, :-1], unique[:, -1]))
+            columns[label] = [text[i] for i in inverse.reshape(-1)]
+
     return pd.DataFrame(columns)
 
 
@@ -220,7 +263,6 @@ def _particles_table(
     dataset: Any,
     n: int,
     group_ids: np.ndarray,
-    cs_angstrom: np.ndarray,
     image_prefix: str | None = None,
     image_basename: bool = False,
 ) -> pd.DataFrame:
@@ -264,12 +306,6 @@ def _particles_table(
             np.asarray(dataset["ctf/phase_shift_rad"], dtype=np.float64)
         )
 
-    if _has(dataset, "ctf/tilt_A"):
-        tilt = np.asarray(dataset["ctf/tilt_A"], dtype=np.float64)
-        tilt_rad = np.arcsin(tilt / cs_angstrom[:, None])
-        columns["rlnBeamTiltX"] = tilt_rad[:, 0] * 1e3
-        columns["rlnBeamTiltY"] = tilt_rad[:, 1] * 1e3
-
     if _has(dataset, "alignments3D/alpha"):
         columns["rlnCtfScalefactor"] = np.asarray(
             dataset["alignments3D/alpha"], dtype=np.float64
@@ -281,8 +317,14 @@ def _particles_table(
             np.asarray(dataset["alignments3D/split"], dtype=np.int64) + 1
         )
 
-    if _has(dataset, "micrograph_blob/path"):
-        columns["rlnMicrographName"] = _as_str_array(dataset["micrograph_blob/path"])
+    # RELION groups particles by this name (its per-micrograph CTF refinement
+    # and polishing need it). Reference-based motion correction writes one
+    # motion file per micrograph, which names the micrograph where an export
+    # carries no location.
+    for key in ("micrograph_blob/path", "location/micrograph_path", "motion/path"):
+        if _has(dataset, key):
+            columns["rlnMicrographName"] = _as_str_array(dataset[key])
+            break
 
     return pd.DataFrame(columns)
 
@@ -336,9 +378,11 @@ def convert_csfile_to_starfile(
 
     Notes
     -----
-    Trefoil and tetrafoil are dropped with a warning; see
-    ``_UNMAPPED_ABERRATIONS``. Every other CTF term, the pose, the half-set
-    labels and the per-particle scale factor are preserved.
+    Every CTF term, the pose, the half-set labels and the per-particle scale
+    factor are preserved. Beam tilt, trefoil, tetrafoil and anisotropic
+    magnification are written to the optics block, the only place RELION
+    reads them from, so particles that differ in any of them fall into
+    different optics groups.
     """
     required = ("alignments3D/pose", "alignments3D/shift", "alignments3D/psize_A")
 
@@ -366,13 +410,8 @@ def convert_csfile_to_starfile(
         )
 
     n = len(np.asarray(dataset["alignments3D/psize_A"]))
-    _warn_unmapped(dataset)
-
-    cs_angstrom = np.asarray(dataset["ctf/cs_mm"], dtype=np.float64) * 1e7
     optics, group_ids = _group_optics(_optics_per_particle(dataset, n))
-    particles = _particles_table(
-        dataset, n, group_ids, cs_angstrom, image_prefix, image_basename
-    )
+    particles = _particles_table(dataset, n, group_ids, image_prefix, image_basename)
 
     starfile.write(
         {"optics": optics, "particles": particles}, star_path, overwrite=overwrite

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import rich_click as click
 
-from specter.config import CTF_REFINEMENT_HELP, CTFRefinementConfig
+from specter.config import (
+    CTF_REFINEMENT_HELP,
+    POSE_REFINEMENT_HELP,
+    CTFRefinementConfig,
+    PoseRefinementConfig,
+)
 
 from ._click_options import CONTEXT_SETTINGS, build_config_command, load_cli_config
 
@@ -30,12 +35,41 @@ _REFINE_CTF_GROUPS: list[tuple[str, list[str]]] = [
     ("Advanced", ["scattering_model", "ews_curvature_sign"]),
 ]
 
+# (panel title, field names) for `specter refine poses`, basic first.
+_REFINE_POSES_GROUPS: list[tuple[str, list[str]]] = [
+    (
+        "Data",
+        [
+            "cs_path",
+            "images_path",
+            "map_A",
+            "map_B",
+            "dose",
+            "max_resolution",
+            "start_resolution",
+            "image_units",
+            "address_by_blob_idx",
+            "n_particles",
+        ],
+    ),
+    ("Compute", ["device", "batchsize"]),
+    ("Output & job tracking", ["output_dir", "project", "job_id"]),
+    ("Advanced", ["scattering_model", "ews_curvature_sign"]),
+]
+
 
 def _ctf_callback(config: str | None, **_overrides_raw: object) -> None:
     """Handle `specter refine ctf`."""
     from specter.pipelines import run_ctf_refinement
 
     run_ctf_refinement(load_cli_config(CTFRefinementConfig, config))
+
+
+def _poses_callback(config: str | None, **_overrides_raw: object) -> None:
+    """Handle `specter refine poses`."""
+    from specter.pipelines import run_pose_refinement
+
+    run_pose_refinement(load_cli_config(PoseRefinementConfig, config))
 
 
 def build_refine_group() -> click.RichGroup:
@@ -59,6 +93,24 @@ def build_refine_group() -> click.RichGroup:
             "rate or iteration count to set.\n\n"
             "Writes particles.cs, the input with only the defocus values and "
             "astigmatism angle changed. Reconstruct from it again to get the "
+            "improved map; other software can match it to its own particles by uid.",
+        )
+    )
+    group.add_command(
+        build_config_command(
+            "poses",
+            PoseRefinementConfig,
+            POSE_REFINEMENT_HELP,
+            _REFINE_POSES_GROUPS,
+            _poses_callback,
+            summary="Refine each particle's rotation and shift against the half maps.",
+            help="Takes the particles and the two half maps of a `specter "
+            "reconstruct particles` run, and refines every particle's rotation "
+            "and in-plane shift, each half against its own map. It is a local "
+            "refinement: the poses must already be within a degree or two. There "
+            "is no learning rate or iteration count to set.\n\n"
+            "Writes particles.cs, the input with only alignments3D/pose and "
+            "alignments3D/shift changed. Reconstruct from it again to get the "
             "improved map; other software can match it to its own particles by uid.",
         )
     )

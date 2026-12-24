@@ -15,6 +15,7 @@
 | [`specter reconstruct tomogram`](reconstruct.md#specter-reconstruct-tomogram) | Reconstruct a tomogram from an AreTomo3-aligned tilt series. |
 | [`specter refine`](refine.md#specter-refine) | Refine imaging parameters against a reconstruction. |
 | [`specter refine ctf`](refine.md#specter-refine-ctf) | Refine each micrograph's astigmatism against the half maps. |
+| [`specter refine poses`](refine.md#specter-refine-poses) | Refine each particle's rotation and shift against the half maps. |
 | [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset. |
 | [`specter match particles`](match.md#specter-match-particles) | Derive a simulation config that matches a real particle set. |
 | [`specter align`](align.md#specter-align) | Align a map to its symmetry axes, or to another map. |

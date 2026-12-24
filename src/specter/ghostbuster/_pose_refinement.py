@@ -1,0 +1,346 @@
+"""
+Per-particle rotations and shifts refined against a fixed map, by Gauss-Newton.
+
+A particle has five unknowns, a rotation vector applied on the left of its
+quaternion and an in-plane shift, and shares none of them with another
+particle, so the normal equations are one 5 x 5 block per particle. The
+Jacobian of the predicted image is a finite difference in each rotation
+component, every stencil pose of a batch in one scatter call, and a phase
+ramp on the predicted image in each shift component. The forward model is
+only ever evaluated, never back-propagated, so the refinement runs under
+every scattering model and holds no graph.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from typing import Any
+
+import roma
+import torch
+
+from specter import logger
+from specter.imaging import Poses, Specimen
+
+from ._reconstructor import Reconstructor
+
+#: Longest step of one iteration: rotation in degrees, shift in Angstrom. The
+#: objective is quadratic near its minimum and not beyond.
+MAX_ROTATION_STEP = 1.0
+MAX_SHIFT_STEP = 2.0
+#: Iterations with the band widening from ``start_resolution``, and at the limit.
+COARSE_ITERATIONS = 4
+FINE_ITERATIONS = 3
+#: Particles the noise power is measured on.
+_NOISE_PARTICLES = 2000
+#: A feature at the band limit on the particle's rim moves by this fraction of
+#: its period under the finite-difference rotation; the one-sided stencil's
+#: gradient is then within about 2% of a central one's.
+_STENCIL_FRACTION = 1.0 / 64.0
+#: Initial Levenberg-Marquardt damping, its growth on a rejected step and its
+#: decay on an accepted one.
+_DAMPING = (1e-3, 10.0, 1.0 / 3.0)
+
+
+@dataclass
+class PoseRefinement:
+    """
+    What a refinement did to every particle, on the host.
+
+    Attributes
+    ----------
+    rotation : torch.Tensor
+        Total correction as a rotation vector in radians, shape (N, 3). The
+        refined quaternion is ``exp(rotation) * start``.
+    shift : torch.Tensor
+        Total correction of the in-plane shift in Angstrom, shape (N, 2).
+    covariance : torch.Tensor
+        Inverse of the Gauss-Newton matrix at the refined pose, shape
+        (N, 5, 5), rotation first: the covariance of the correction that the
+        particle's own noise allows, in radians and Angstrom.
+    """
+
+    rotation: torch.Tensor
+    shift: torch.Tensor
+    covariance: torch.Tensor
+
+
+class PoseRefiner:
+    """
+    Gauss-Newton refinement of a `Reconstructor`'s rotations and translations.
+
+    The objective is the particles' negative log-likelihood under Gaussian
+    noise of the measured power, over ``min_resolution`` to
+    ``max_resolution``. Each iteration solves every particle's damped normal
+    equations and keeps the step only where the objective fell.
+
+    Parameters
+    ----------
+    model : Reconstructor
+        Its ``rotations`` and ``translations`` are refined in place. Its map
+        and every transfer-function term are held fixed.
+    images : torch.Tensor
+        The particles in counts, shape (N, H, W), in the model's order. May
+        stay on the host.
+    max_resolution : float
+        Finest resolution fitted, in Angstrom.
+    min_resolution : float, optional
+        Coarsest resolution fitted, in Angstrom. Default 20.
+    radius : float, optional
+        Radius of the particle in Angstrom, which sets the finite-difference
+        angle. Default 0.35 of the box width.
+    batchsize : int, optional
+        Particles per scatter call, which poses each of them four times.
+        Default 32 at a box of 432 under the surface rotation, scaled by the
+        image area, which takes about 6 GiB; a quarter of that under the
+        other rotation modes.
+    """
+
+    def __init__(
+        self,
+        model: Reconstructor,
+        images: torch.Tensor,
+        max_resolution: float,
+        min_resolution: float = 20.0,
+        radius: float | None = None,
+        batchsize: int | None = None,
+    ) -> None:
+        if not 0 < max_resolution < min_resolution:
+            raise ValueError(
+                f"max_resolution={max_resolution} must be positive and finer than "
+                f"min_resolution={min_resolution}."
+            )
+        self.model: Reconstructor = model.eval()
+        self.images: torch.Tensor = images
+        self.max_resolution: float = max_resolution
+        device = model.rotations.device
+        self.device: torch.device = device
+        height, width = images.shape[-2:]
+        voxel = model.voxel_size
+        if batchsize is None:
+            batchsize = int(32 * 432**2 / (height * width))
+            if model.propagation.rotate_mode != "surface":
+                batchsize //= 4
+            batchsize = min(max(batchsize, 1), 128)
+        self.batchsize: int = batchsize
+        if radius is None:
+            radius = 0.35 * width * voxel
+        self._angle: float = _STENCIL_FRACTION * max_resolution / radius
+        fy = torch.fft.fftfreq(height, d=voxel, device=device)
+        fx = torch.fft.fftfreq(width, d=voxel, device=device)
+        self._k: torch.Tensor = torch.sqrt(fy[:, None] ** 2 + fx[None] ** 2)
+        self._ring: torch.Tensor = torch.round(self._k * width * voxel).long()
+        band = (self._k >= 1 / min_resolution) & (self._k <= 1 / max_resolution)
+        if not bool(band.any()):
+            raise ValueError("no Fourier coefficient lies in the fitted band.")
+        # The image is displaced by minus the shift, so its derivative in the
+        # shift is its own gradient: a ramp on its transform.
+        self._ramp: torch.Tensor = torch.stack(
+            [
+                2j * torch.pi * fx[None].expand(height, width),
+                2j * torch.pi * fy[:, None].expand(height, width),
+            ]
+        )
+        volume = model.V if model.support is None else model.V * model.support
+        self._volume: torch.Tensor = volume.detach()
+        self._scatter: dict[str, Any] = asdict(model.propagation)
+        self._start_rotations: torch.Tensor = model.rotations.detach().clone()
+        self._start_shifts: torch.Tensor = model.translations.detach().clone()
+        self._weight: torch.Tensor = self._noise_weight(band)
+
+    @torch.no_grad()
+    def _predict(
+        self, idx: torch.Tensor, quaternions: torch.Tensor, shifts: torch.Tensor
+    ) -> torch.Tensor:
+        """Particles ``idx`` predicted at the given poses, in the data's units."""
+        model = self.model
+        poses = Poses(quaternions, shifts, torch.arange(len(quaternions)))
+        waves = Specimen(self._volume, model.voxel_size).scatter(
+            poses, voltage=model.voltage, **self._scatter
+        )
+        out = model.images_from_waves(waves, idx).float()
+        level = model.dose * model.voxel_size**2
+        return level + model.scale[idx][:, None, None] * (out - level)
+
+    def _data(self, idx: torch.Tensor) -> torch.Tensor:
+        """The measured images of particles ``idx``, on the model's device."""
+        return self.images[idx.to(self.images.device)].to(self.device).float()
+
+    @torch.no_grad()
+    def _noise_weight(self, band: torch.Tensor) -> torch.Tensor:
+        """``1 / (2 P)`` per coefficient in the band, P its ring's residual power."""
+        generator = torch.Generator().manual_seed(0)
+        chosen = torch.randperm(len(self.images), generator=generator)
+        chosen = chosen[:_NOISE_PARTICLES].to(self.device)
+        rings = int(self._ring.max()) + 1
+        power = torch.zeros(rings, dtype=torch.float64, device=self.device)
+        model = self.model
+        for idx in chosen.split(4 * self.batchsize):
+            predicted = self._predict(
+                idx, model.rotations[idx], model.translations[idx]
+            )
+            square = torch.fft.fft2(self._data(idx) - predicted).abs().double().square()
+            power.index_add_(0, self._ring.flatten(), square.sum(0).flatten())
+        count = torch.bincount(self._ring.flatten(), minlength=rings) * len(chosen)
+        mean = (power / count.clamp(min=1)).float()[self._ring]
+        # A coefficient and its Friedel mate are one measurement: hence 1 / 2.
+        return torch.where(band, 0.5 / mean, torch.zeros_like(mean))
+
+    @torch.no_grad()
+    def _normal_equations(
+        self,
+        idx: torch.Tensor,
+        quaternions: torch.Tensor,
+        shifts: torch.Tensor,
+        weight: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The objective (B,), its gradient (B, 5) and Gauss-Newton matrix (B, 5, 5)."""
+        b = len(idx)
+        axes = torch.eye(3, device=self.device, dtype=quaternions.dtype) * self._angle
+        stencil = [quaternions] + [
+            roma.quat_product(roma.rotvec_to_unitquat(axis.expand(b, 3)), quaternions)
+            for axis in axes
+        ]
+        predicted = self._predict(
+            idx.repeat(4), torch.cat(stencil), shifts.repeat(4, 1)
+        )
+        predicted = torch.fft.fft2(predicted).view(4, b, *predicted.shape[-2:])
+        base = predicted[0]
+        jacobian = torch.cat(
+            [(predicted[1:] - base) / self._angle, self._ramp[:, None] * base]
+        )
+        residual = torch.fft.fft2(self._data(idx)) - base
+        power = residual.real.square() + residual.imag.square()
+        objective = (weight * power).double().sum((-2, -1))
+        weighted = weight * jacobian
+        gradient = -2 * (weighted.conj() * residual).real.double().sum((-2, -1)).T
+        matrix = 2 * torch.einsum("abhw,cbhw->bac", weighted.conj(), jacobian).real
+        return objective, gradient, matrix.double()
+
+    def _correction(
+        self, idx: torch.Tensor, quaternions: torch.Tensor, shifts: torch.Tensor
+    ) -> torch.Tensor:
+        """Total correction (B, 5) from the starting poses: radians, then Angstrom."""
+        turn = roma.quat_product(
+            quaternions, roma.quat_conjugation(self._start_rotations[idx])
+        )
+        moved = shifts - self._start_shifts[idx]
+        return torch.cat([roma.unitquat_to_rotvec(turn), moved], dim=-1).double()
+
+    def schedule(self, start_resolution: float | None = None) -> list[float]:
+        """
+        The resolution each iteration fits to, in Angstrom.
+
+        Parameters
+        ----------
+        start_resolution : float, optional
+            Coarser than ``max_resolution``: the band widens geometrically
+            from it over `COARSE_ITERATIONS` before the `FINE_ITERATIONS` at
+            the limit. None, the default, starts at the limit.
+        """
+        end = self.max_resolution
+        if start_resolution is None or start_resolution <= end:
+            return [end] * FINE_ITERATIONS
+        ratio = (end / start_resolution) ** (1 / COARSE_ITERATIONS)
+        coarse = [start_resolution * ratio**i for i in range(COARSE_ITERATIONS)]
+        return coarse + [end] * FINE_ITERATIONS
+
+    @torch.no_grad()
+    def refine_batch(
+        self, idx: torch.Tensor, resolutions: list[float]
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        Refine the particles ``idx`` and write their poses back to the model.
+
+        Parameters
+        ----------
+        idx : torch.Tensor
+            Particle indices, on the model's device.
+        resolutions : list of float
+            From `schedule`: one iteration each.
+
+        Returns
+        -------
+        correction : torch.Tensor
+            Total correction, shape (B, 5): rotation vector in radians, then
+            shift in Angstrom.
+        covariance : torch.Tensor
+            Inverse Gauss-Newton matrix at the refined poses, shape (B, 5, 5).
+        """
+        model, device = self.model, self.device
+        q = model.rotations[idx].clone()
+        t = model.translations[idx].clone()
+        b = len(idx)
+        start, grow, decay = _DAMPING
+        damping = torch.full((b,), start, dtype=torch.float64, device=device)
+        best = torch.full((b,), float("inf"), dtype=torch.float64, device=device)
+        kept_q, kept_t = q.clone(), t.clone()
+        kept_g = torch.zeros(b, 5, dtype=torch.float64, device=device)
+        kept_m = torch.eye(5, dtype=torch.float64, device=device).repeat(b, 1, 1)
+        cap = (torch.deg2rad(torch.tensor(MAX_ROTATION_STEP)).item(), MAX_SHIFT_STEP)
+        fitted: float | None = None
+        weight = self._weight
+        # One evaluation more than there are steps: the last one only judges
+        # the last step.
+        for resolution in [*resolutions, resolutions[-1]]:
+            if resolution != fitted:
+                # A new band is a new objective: the current point is kept.
+                fitted = resolution
+                weight = self._weight * (self._k <= 1 / resolution)
+                best.fill_(float("inf"))
+            objective, g, m = self._normal_equations(idx, q, t, weight)
+            better = objective <= best
+            best = torch.where(better, objective, best)
+            kept_q = torch.where(better[:, None], q, kept_q)
+            kept_t = torch.where(better[:, None], t, kept_t)
+            kept_g = torch.where(better[:, None], g, kept_g)
+            kept_m = torch.where(better[:, None, None], m, kept_m)
+            # A rejected step is retried from the kept point, damped harder.
+            damping = torch.where(better, damping * decay, damping * grow)
+            damping = damping.clamp(1e-6, 1e6)
+            diagonal = torch.diagonal(kept_m, dim1=1, dim2=2)
+            lhs = kept_m + torch.diag_embed(damping[:, None] * diagonal)
+            step = -torch.linalg.solve(lhs, kept_g[..., None])[..., 0]
+            for part, longest in zip((step[:, :3], step[:, 3:]), cap, strict=True):
+                part *= (longest / part.norm(dim=-1).clamp(min=1e-12)).clamp(max=1.0)[
+                    :, None
+                ]
+            q = roma.quat_product(
+                roma.rotvec_to_unitquat(step[:, :3].to(kept_q.dtype)), kept_q
+            )
+            t = kept_t + step[:, 3:].to(kept_t.dtype)
+        model.rotations[idx] = kept_q
+        model.translations[idx] = kept_t
+        return self._correction(idx, kept_q, kept_t), torch.linalg.inv(kept_m)
+
+    def refine(self, start_resolution: float | None = None) -> PoseRefinement:
+        """
+        Refine every particle's rotation and shift, in place on the model.
+
+        Parameters
+        ----------
+        start_resolution : float, optional
+            Resolution the first iteration fits to, in Angstrom, for poses
+            that may be more than about half a degree off; see `schedule`.
+            Default None.
+
+        Returns
+        -------
+        PoseRefinement
+        """
+        resolutions = self.schedule(start_resolution)
+        n = len(self.images)
+        corrections, covariances = [], []
+        batches = torch.arange(n, device=self.device).split(self.batchsize)
+        report = max(1, len(batches) // 10)
+        for i, idx in enumerate(batches):
+            correction, covariance = self.refine_batch(idx, resolutions)
+            corrections.append(correction.cpu())
+            covariances.append(covariance.cpu())
+            if (i + 1) % report == 0:
+                done = min(n, (i + 1) * self.batchsize)
+                logger.info(f"pose refinement: {done} of {n} particles")
+        correction = torch.cat(corrections)
+        return PoseRefinement(
+            correction[:, :3], correction[:, 3:], torch.cat(covariances)
+        )

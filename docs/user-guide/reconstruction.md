@@ -400,7 +400,8 @@ The rotations, shifts and defocus values of the `.cs` file are held fixed.
 
 The astigmatism of each micrograph is refined by a separate command,
 [`specter refine ctf`](ctf-refinement.md), against the two half maps of a
-finished reconstruction.
+finished reconstruction, and the rotation and shift of each particle by
+[`specter refine poses`](pose-refinement.md).
 
 ## Pairing rows to images
 

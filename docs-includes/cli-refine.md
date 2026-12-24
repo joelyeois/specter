@@ -11,6 +11,7 @@ specter refine [OPTIONS] COMMAND [ARGS]...
 | Command | Description |
 | --- | --- |
 | [`ctf`](#specter-refine-ctf) | Refine each micrograph's astigmatism against the half maps. |
+| [`poses`](#specter-refine-poses) | Refine each particle's rotation and shift against the half maps. |
 
 ## `specter refine ctf` { #specter-refine-ctf }
 
@@ -62,6 +63,63 @@ specter refine ctf [OPTIONS]
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 
 **Advanced**{ #specter-refine-ctf-advanced }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--scattering_model` | `multislice` \| `rytov` \| `firstborn` \| `projection` \| `ctf` | `rytov` | Forward model, the one the half maps were reconstructed with. |
+| `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Ewald-sphere curvature sign, the one the half maps were reconstructed with. |
+
+## `specter refine poses` { #specter-refine-poses }
+
+Refine each particle's rotation and shift against the half maps.
+
+Takes the particles and the two half maps of a `specter reconstruct particles` run, and refines every particle's rotation and in-plane shift, each half against its own map. It is a local refinement: the poses must already be within a degree or two. There is no learning rate or iteration count to set.
+
+Writes particles.cs, the input with only alignments3D/pose and alignments3D/shift changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
+
+```text
+specter refine poses [OPTIONS]
+```
+
+**Config**{ #specter-refine-poses-config }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
+
+**Data**{ #specter-refine-poses-data }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--cs_path` | `TEXT` | _required_ | CryoSPARC .cs file the two half maps were reconstructed from. |
+| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the .cs file's row order. |
+| `--map_A` | `TEXT` | _required_ | Half map A, unfiltered (volume_A.mrc of a `specter reconstruct particles` run). Half A's particles are refined against it alone, so the half-map FSC stays a fair measure afterwards. |
+| `--map_B` | `TEXT` | _required_ | Half map B (volume_B.mrc), for half B's particles. |
+| `--dose` | `FLOAT` | _required_ | Total fluence per image in e-/Angstrom^2, as in the reconstruction. |
+| `--max_resolution` | `FLOAT` | _required_ | Finest resolution fitted, in Angstrom. Use about the half maps' resolution: beyond it they hold no signal to compare against. |
+| `--start_resolution` | `FLOAT` | _none_ | Resolution the first iterations fit to, in Angstrom, widening to max_resolution. Set it (to about 8) when the poses may be more than half a degree off; poses from a converged refinement do not need it. |
+| `--image_units` | `normalized` \| `counts` | `normalized` | What images_path's values are: 'normalized' (a CryoSPARC/RELION stack) or 'counts' (electrons per pixel). |
+| `--address_by_blob_idx` | `True` \| `False` | `False` | Read images_path at the .cs file's blob/idx instead of by row, for a stack that is not in row order (a CryoSPARC restack). |
+| `--n_particles` | `INTEGER` | _none_ | Use only the first N particles of each half, for a quick check. |
+
+**Compute**{ #specter-refine-poses-compute }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| two GPU indices (0,1), one per half. On one device the halves share it. |
+| `--batchsize` | `INTEGER` | _none_ | Particles per forward pass, each posed four times. Unset: 32 at a box of 432, scaled by the image area (about 6 GiB). |
+
+**Output & job tracking**{ #specter-refine-poses-output-job-tracking }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--output_dir` | `TEXT` | _none_ | Root of the numbered job tree. Unset: $SPECTER_JOBS_DIR, or without it the project root found by walking up from cwd for a .specter marker. |
+| `--project` | `TEXT` | _none_ | Project folder the run is filed under, inside output_dir. |
+| `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
+
+**Advanced**{ #specter-refine-poses-advanced }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |

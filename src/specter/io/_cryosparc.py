@@ -479,3 +479,42 @@ def particle_ctf_groups(
         f"{Path(csfile_path).name} has none of {', '.join(_CTF_GROUP_COLUMNS[by])}; "
         f"its particles cannot be grouped by {by}."
     )
+
+
+def write_poses_to_dataset(
+    dataset: Dataset,
+    rows: np.ndarray,
+    quaternions: torch.Tensor,
+    translations_angstrom: torch.Tensor,
+) -> None:
+    """
+    Store poses in a CryoSPARC dataset, in the form the reader took them from.
+
+    The inverse of what `extract_parameters_from_csfile` does to
+    ``alignments3D/pose`` and ``alignments3D/shift``: a pose it returned,
+    written here and read again, comes back unchanged. The reader subtracts
+    ``ctf/shift_A`` from the shift and, where ``ctf/anisomag`` is recorded,
+    applies the real-space magnification matrix to it; both are undone.
+
+    Parameters
+    ----------
+    dataset : cryosparc.dataset.Dataset
+        Changed in place.
+    rows : numpy.ndarray
+        Rows of `dataset` the poses belong to, shape (n,).
+    quaternions : torch.Tensor
+        Unit quaternions in roma's convention, shape (n, 4).
+    translations_angstrom : torch.Tensor
+        In-plane shifts in Angstrom, shape (n, 2), as the reader returns them.
+    """
+    shifts = translations_angstrom.detach().cpu().double().numpy()
+    raw = np.asarray(dataset["ctf/anisomag"], dtype=np.float64).reshape(-1, 2, 2)
+    if not np.isclose(raw.sum(), 0.0):
+        # The reader applies inv((raw + 1)^T); its inverse is (raw + 1)^T.
+        fourier = np.swapaxes(raw[rows] + np.eye(2), 1, 2)
+        shifts = np.einsum("nij,nj->ni", fourier, shifts)
+    shifts = shifts + np.asarray(dataset["ctf/shift_A"], dtype=np.float64)[rows]
+    psize = np.asarray(dataset["alignments3D/psize_A"], dtype=np.float64)[rows]
+    pose = roma.unitquat_to_rotvec(quaternions.detach().cpu().float()).numpy()
+    dataset["alignments3D/pose"][rows] = pose
+    dataset["alignments3D/shift"][rows] = shifts / psize[:, None]

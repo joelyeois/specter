@@ -14,6 +14,7 @@ import pytest
 from specter import options
 from specter.config import (
     CTFRefinementConfig,
+    PoseRefinementConfig,
     MatchConfig,
     MicrographConfig,
     ParticleStackConfig,
@@ -46,6 +47,7 @@ _CONFIGS = [
     TomogramConfig,
     ReconstructionConfig,
     CTFRefinementConfig,
+    PoseRefinementConfig,
     MatchConfig,
 ]
 

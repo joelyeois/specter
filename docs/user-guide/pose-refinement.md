@@ -1,0 +1,126 @@
+# Refine the poses per particle
+
+`specter refine poses` refines the rotation and in-plane shift of every
+particle against a reconstruction. It reads the particles and the two half
+maps of a [`specter reconstruct particles`](reconstruction.md) run, and writes
+the same `.cs` file with corrected poses. A second reconstruction from that
+file gives the improved map.
+
+The refinement is local. It corrects poses that are already within a degree
+or two of the truth, such as those of a converged refinement in other
+software, and does not search for the pose of a particle that has none.
+
+## Basic usage
+
+```bash
+specter reconstruct particles --config reconstruct.toml
+specter refine poses \
+    --cs_path particles.cs --images_path particles.mrcs --dose 40 \
+    --map_A reconstructions/J001/volume_A.mrc \
+    --map_B reconstructions/J001/volume_B.mrc \
+    --max_resolution 2.0
+specter reconstruct particles --config reconstruct.toml \
+    --cs_path pose_refinements/J002/particles.cs
+```
+
+`--max_resolution` is the finest resolution compared, and should be about the
+resolution of the half maps. `--dose`, `--scattering_model` and
+`--ews_curvature_sign` take the values of the reconstruction. There is no
+learning rate or number of iterations to choose.
+
+`--start_resolution` is for poses that may be more than half a degree off.
+The first iterations then fit a band that widens from that resolution to
+`--max_resolution`, which keeps a particle from settling in a neighbouring
+minimum of the fine band. A value near 8 Å suits errors of a few degrees.
+
+`--device 0,1` places each half on its own GPU. On one device the two halves
+share it.
+
+## Outputs
+
+Each run writes a numbered directory under `pose_refinements/`:
+
+| File | Contents |
+|---|---|
+| `particles.cs` | The input file with only `alignments3D/pose` and `alignments3D/shift` changed |
+| `corrections.png` | The distribution of the corrections, beside the size that noise alone would give |
+| `corrections.npz` | Each particle's rotation correction (degrees), shift correction (Å) and their standard deviations |
+| `job.json` | Settings, the RMS corrections and the RMS that noise alone would give |
+
+The run reports the RMS rotation and shift it applied beside the RMS that the
+noise of the particles alone would produce. Corrections several times larger
+than that noise are errors of the input poses. Corrections of about the same
+size mean that the input poses were already as precise as the particles
+allow, and the command warns that a second reconstruction is unlikely to
+improve.
+
+Other software can use the poses by matching `uid`.
+
+## Method
+
+The correction of a particle has five components: a rotation vector
+$\boldsymbol\omega$ in radians and a shift $\boldsymbol\delta$ in Å. The rotation
+is applied on the left of the particle's rotation, $R \to \exp([\boldsymbol\omega]_\times)\,R$,
+and is folded into $R$ after every step, so the unknown is always a small
+vector about the current pose. This parameterisation has no singular
+orientation and no constraint to maintain.
+
+The corrections minimise the negative log-likelihood of each particle under
+Gaussian noise of the measured power spectrum, from 20 Å to
+`--max_resolution`, with the map and the transfer function held fixed.
+Particles share no parameter, so the normal equations are one $5 \times 5$
+system per particle. With $J$ the derivative of the predicted image in the
+five components, $W$ the noise weights and $r$ the residual, each iteration
+solves
+
+\[
+\left(J^\mathsf{T} W J + \lambda\,\operatorname{diag}(J^\mathsf{T} W J)\right)\,\Delta = J^\mathsf{T} W r
+\]
+
+for every particle. A step is kept where it lowered that particle's
+objective. Where it did not, the particle returns to its previous pose and
+its damping $\lambda$ is raised. A step is limited to 1° and 2 Å.
+
+The derivative in each rotation component is a finite difference of the
+forward model, and the four poses of a particle are computed in one
+scattering call. The derivative in the shift is exact: the image is displaced
+by the shift, so its derivative is a phase ramp on the predicted image.
+Nothing is back-propagated, so the refinement runs under every scattering
+model and its memory does not grow with the model's depth.
+
+The inverse of $J^\mathsf{T} W J$ at the refined pose is the covariance that the
+noise of the particle allows. On simulated particles refined from their true
+poses, the RMS displacement equals the value it predicts.
+
+Each half is refined against its own half map and the halves exchange
+nothing, so the half-map FSC of the second reconstruction remains a fair
+measure.
+
+## Limitations
+
+The gain depends on how wrong the input poses are. One dataset has been
+measured: EMPIAR-10551, 39,647 particles at a box of 432, with the Rytov
+model, starting from CryoSPARC's poses. The rotations moved by 0.15° RMS and
+the shifts by 0.07 Å, against 0.04° and 0.04 Å for noise alone. The bands are
+those below the resolution $r = 1.60$ Å of the first map ($1.26\,r$ to
+$1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
+
+| Poses | Mask-corrected resolution (Å) | Map-to-model FSC in the three bands |
+|---|---|---|
+| CryoSPARC | 1.603 | 0.727, 0.487, 0.298 |
+| Refined once | 1.583 | 0.742, 0.529, 0.343 |
+| Refined twice | 1.581 | 0.742, 0.530, 0.344 |
+
+A second round against the new half maps moved the poses by 0.01° and did not
+change the map. The refinement took 26 ms per particle and 5.6 GiB on one
+GPU per half.
+
+A particle whose pose is far outside the capture range is not recovered and
+is left near where it started. `--start_resolution` widens that range to a
+few degrees and no further.
+
+Multislice is supported and is about thirty times slower per particle than
+the Rytov model at the same box.
+
+The `.cs` file must assign its particles to two half-sets and must hold the
+image columns (`blob/idx`).

@@ -5,6 +5,7 @@ from ._cryosparc import (
     particle_ctf_groups,
     particle_data_signs,
     particle_stack_references,
+    write_poses_to_dataset,
 )
 from ._images import (
     ASSUMED_DATA_SIGN,
@@ -27,6 +28,7 @@ from ._relion import (
 __all__ = [
     "ParticleParameters",
     "particle_ctf_groups",
+    "write_poses_to_dataset",
     "load_dose_weights",
     "read_mrc",
     "write_mrc",

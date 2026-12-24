@@ -118,6 +118,7 @@ nav:
               - Reconstruct a volume: user-guide/reconstruction.md
               - Reconstruct a tomogram: user-guide/tomogram-reconstruction.md
               - Refine the CTF per micrograph: user-guide/ctf-refinement.md
+              - Refine the poses per particle: user-guide/pose-refinement.md
               - Align maps: user-guide/align-maps.md
           - Manage runs:
               - Configure a run: user-guide/configuration.md

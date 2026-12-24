@@ -3,6 +3,7 @@ from ._ice import run_build_ice_cache
 from ._match import run_match
 from ._micrograph import run_micrograph
 from ._particles import run_particle_stack
+from ._pose_refinement import run_pose_refinement
 from ._potential import run_build_potential
 from ._reconstruct import run_reconstruction
 from ._tomogram_reconstruct import run_tomogram_reconstruction
@@ -20,6 +21,7 @@ __all__ = [
     "run_match",
     "run_micrograph",
     "run_particle_stack",
+    "run_pose_refinement",
     "run_reconstruction",
     "run_tomogram_reconstruction",
     "run_tilt_series",

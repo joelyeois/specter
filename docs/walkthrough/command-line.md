@@ -232,6 +232,7 @@ pattern of an optional TOML config, flag overrides and an output folder. The
 | `specter reconstruct particles` | A gold-standard reconstruction from real images; also `specter ghostbuster particles` | [Reconstruct a volume](../user-guide/reconstruction.md) |
 | `specter reconstruct tomogram` | A tomogram from an AreTomo3-aligned tilt series; also `specter ghostbuster tomogram` | [Reconstruct a tomogram](../user-guide/tomogram-reconstruction.md) |
 | `specter refine ctf` | A `.cs` file with each micrograph's astigmatism refined | [Refine the CTF per micrograph](../user-guide/ctf-refinement.md) |
+| `specter refine poses` | A `.cs` file with each particle's rotation and shift refined | [Refine the poses per particle](../user-guide/pose-refinement.md) |
 | `specter match particles` | A config whose simulations match a real particle set | [Match an experimental dataset](../user-guide/dataset-twin.md) |
 | `specter align symmetry`, `specter align volumes` | A map moved onto its symmetry axes, or onto another map | [Align maps](../user-guide/align-maps.md) |
 | `specter convert cs2star` | A CryoSPARC `.cs` file as a RELION `.star` file | [specter convert](../api/cli/convert.md) |

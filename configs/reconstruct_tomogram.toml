@@ -45,8 +45,8 @@ tilt_batch = 8                                 # tilts per forward pass; memory,
 [job]
 # project = "my-project"
 # job_id = "J001"
-# output_dir defaults to the project root found by walking up from cwd for a
-# .specter marker; the run lands in [<project>/]tomogram_reconstructions/J00N/.
+# output_dir defaults to $SPECTER_JOBS_DIR, or without it to the project root
+# found by walking up from cwd for a .specter marker; the run lands in [<project>/]tomogram_reconstructions/J00N/.
 
 [advanced]
 scattering_model = "rytov"                     # rytov | firstborn | projection | ctf

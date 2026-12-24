@@ -71,8 +71,9 @@ filename = "micrographs"
 # job_id = "J001"
 # Tracked runs read output_dir above as the ROOT of the numbered tree
 # rather than as the folder files land in directly. Leave output_dir
-# unset to default that root to the project root found by walking up
-# from cwd for an existing .specter marker, like git finds .git.
+# unset to default that root to $SPECTER_JOBS_DIR, or without it to the
+# project root found by walking up from cwd for an existing .specter
+# marker, like git finds .git.
 
 # The `Advanced: ...` panels of --help, one comment section each, in order.
 [advanced]

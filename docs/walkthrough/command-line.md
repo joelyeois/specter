@@ -150,8 +150,9 @@ specter simulate particles --pdb_source 6bdf --project ring
 
 writes to `ring/particles/J001/` under the project root, with a `job.json`
 that records every setting and the SPECTER version and git commit that
-produced it. The project root is the nearest directory at or above the
-current one that holds a `.specter` marker, found the way `git` finds `.git`.
+produced it. The project root is `$SPECTER_JOBS_DIR` when that is set, and
+otherwise the nearest directory at or above the current one that holds a
+`.specter` marker, found the way `git` finds `.git`.
 When there is none, the current directory becomes the root, after a
 confirmation when the command runs at a terminal. Inspect past runs with
 `specter jobs list`, `specter jobs show J001` and `specter jobs diff J001 J002`.

@@ -46,8 +46,8 @@ def output_dir_setting(writes: str, job_type: str) -> Any:
             "--job_id instead makes this the root of the numbered job tree, so "
             "tracking organises output within the folder you chose rather than "
             f"moving it elsewhere. Unset defaults to {job_type}/ untracked, and "
-            "to the project root found by walking up from cwd for an existing "
-            ".specter marker when tracked."
+            "to $SPECTER_JOBS_DIR when tracked, or without it to the project root "
+            "found by walking up from cwd for an existing .specter marker."
         ),
     )
 

@@ -321,7 +321,7 @@ class ReconstructionConfig:
     job_id: str | None = job_id_setting(
         "This is how two halfset runs share one job.",
     )
-    # Defaults to the project root discovered by walking up from cwd looking
+    # Defaults to $SPECTER_JOBS_DIR, else to the project root discovered by walking up from cwd looking
     # for an existing .specter marker (find_specter_project_root()), the
     # same way `git` resolves the nearest ancestor containing .git -- so
     # running from a subdirectory of an already-initialised project still
@@ -333,7 +333,7 @@ class ReconstructionConfig:
         help=(
             "The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered "
             "job tree ([<project>/]reconstructions/J00N/), never the leaf the "
-            "files land in directly. Defaults to the project root found by "
+            "files land in directly. Defaults to $SPECTER_JOBS_DIR, or without it to the project root found by "
             "walking up from cwd looking for an existing .specter marker, the same "
             "way git finds the nearest .git, so running from a subdirectory of "
             "an already-initialised project lands in the same project."

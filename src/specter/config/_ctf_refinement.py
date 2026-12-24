@@ -94,7 +94,7 @@ class CTFRefinementConfig:
     output_dir: str | None = setting(
         None,
         help=(
-            "Root of the numbered job tree. Unset: the project root found by "
+            "Root of the numbered job tree. Unset: $SPECTER_JOBS_DIR, or without it the project root found by "
             "walking up from cwd for a .specter marker."
         ),
     )

@@ -89,7 +89,7 @@ specter reconstruct particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered job tree ([&lt;project&gt;/]reconstructions/J00N/), never the leaf the files land in directly. Defaults to the project root found by walking up from cwd looking for an existing .specter marker, the same way git finds the nearest .git, so running from a subdirectory of an already-initialised project lands in the same project. |
+| `--output_dir` | `TEXT` | _none_ | The one directory this run writes under. Every reconstruction is tracked, so this is always the root of the numbered job tree ([&lt;project&gt;/]reconstructions/J00N/), never the leaf the files land in directly. Defaults to $SPECTER_JOBS_DIR, or without it to the project root found by walking up from cwd looking for an existing .specter marker, the same way git finds the nearest .git, so running from a subdirectory of an already-initialised project lands in the same project. |
 | `--project` | `TEXT` | _none_ | Name for a group of jobs, e.g. one structure's worth of runs. Optional. Every run is numbered and gets a job.json regardless; omitting it drops only the project-name segment and uses output_dir's implicit default project instead of a named one. Pass this to split one output_dir into several, e.g. one shared scratch directory used across structures. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. This is how two halfset runs share one job. |
 
@@ -188,7 +188,7 @@ specter reconstruct tomogram [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | The directory this run writes under, the root of the numbered job tree ([&lt;project&gt;/]tomogram_reconstructions/J00N/). Defaults to the project root found by walking up from cwd for a .specter marker. |
+| `--output_dir` | `TEXT` | _none_ | The directory this run writes under, the root of the numbered job tree ([&lt;project&gt;/]tomogram_reconstructions/J00N/). Defaults to $SPECTER_JOBS_DIR, or without it to the project root found by walking up from cwd for a .specter marker. |
 | `--project` | `TEXT` | _none_ | Name for a group of jobs. Optional: every run is numbered and gets a job.json regardless; this only adds a project segment to the path. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 

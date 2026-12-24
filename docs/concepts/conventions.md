@@ -550,7 +550,8 @@ A `.specter` file marks the root of a project. `specter` creates it the
 first time a tracked run needs one, and locates it by walking up from the
 current directory the way `git` locates the nearest `.git`. Running from
 a subdirectory continues that project's job numbering rather than
-starting a second, disconnected sequence.
+starting a second, disconnected sequence. When `SPECTER_JOBS_DIR` is set,
+tracked runs are rooted there instead, whatever the current directory.
 
 `specter` caches structures fetched by accession code outside the
 project, at `$SPECTER_PDB_CACHE`, else `$XDG_CACHE_HOME/specter/pdb`,

@@ -35,7 +35,8 @@ particles/proteasome-trial/particles/J002/{job.json,particles.mrcs,particles.sta
 ```
 
 The `specter jobs` commands read those records. They take the root of the
-job tree as `--base_dir`, or from `$SPECTER_JOBS_DIR`:
+job tree as `--base_dir`; see [Locating `--base_dir`](#locating-base_dir) for
+the default:
 
 ```bash
 specter jobs list --base_dir particles
@@ -125,13 +126,23 @@ on whether the run is tracked:
 
 | `output_dir` | Untracked | Tracked |
 |---|---|---|
-| Unset | `<job_type>/` | The project root: the nearest directory at or above the current one that holds a `.specter` marker |
+| Unset | `<job_type>/` | `$SPECTER_JOBS_DIR` when it is set; otherwise the project root, the nearest directory at or above the current one that holds a `.specter` marker |
 | Set (TOML or `--output_dir`) | The directory the files are written to | The root of the `[project/]job_type/J00N/` tree |
 
 Untracked, `output_dir` is the folder the files are written to directly.
 Tracked, it is the root under which the numbered job tree is created. The
 unset default differs between the two columns because the tracked layout
 supplies its own `job_type` segment.
+
+Setting `SPECTER_JOBS_DIR` collects every tracked run in one tree, whatever
+directory each is launched from:
+
+```bash
+export SPECTER_JOBS_DIR=/data/specter-jobs
+```
+
+An `output_dir` given in the TOML file or as a flag takes precedence over the
+variable, and an untracked run ignores it.
 
 !!! note "The example simulation configs set `output_dir`"
 
@@ -154,7 +165,8 @@ supplies its own `job_type` segment.
 ## The `.specter` project marker
 
 `.specter` is an empty marker file that names the root of a project. Its
-contents are never read. A tracked run whose `output_dir` is unset searches
+contents are never read. A tracked run whose `output_dir` and
+`SPECTER_JOBS_DIR` are both unset searches
 upward from the current directory for the marker, and creates it in the
 current directory when none is found. At an interactive terminal the command
 asks first (`Start a new project here?`); otherwise it creates the marker
@@ -254,43 +266,48 @@ the jobs of every project under `--base_dir`.
 
 ### Locating `--base_dir`
 
-`specter jobs` does not search for a `.specter` marker. The root of the job
-tree is given as `--base_dir` or in the environment as `SPECTER_JOBS_DIR`;
-from Python, `jobs.base_directory(...)` sets it. Without either, the command
-stops with:
+The root of the job tree is `--base_dir`, else `SPECTER_JOBS_DIR`, else the
+nearest directory at or above the current one that holds a `.specter` marker.
+The last two are the defaults of a tracked run with no `output_dir`, so
+`specter jobs list` finds such runs without a flag. From Python,
+`jobs.base_directory(...)` sets the root. When none of the three applies, the
+command stops with:
 
 ```text
 No job directory given. Pass --base_dir with the directory a run wrote its
-jobs to (for example --base_dir particles), or set SPECTER_JOBS_DIR.
+jobs to (for example --base_dir particles), set SPECTER_JOBS_DIR, or run
+inside a project with a .specter marker.
 ```
 
 The value is whatever `output_dir` resolved to for the runs to inspect (see
 [Resolving `output_dir`](#resolving-output_dir)): the root of the job tree,
-which is neither a job directory nor necessarily the project root. For a
-project whose `output_dir` was left unset, the root is the project root, and
-`export SPECTER_JOBS_DIR=$(pwd)` there serves every later `specter jobs`
-call.
+which is neither a job directory nor necessarily the project root.
 
 ### Choosing the columns
 
 The `Params` column shows the first four scalar parameters in the order
-they were logged. `--show` names the keys to display:
+they were logged, with a path shortened to its file name. When a listed job
+is a gold-standard reconstruction, a `Resolution` column shows its resolution
+and how it was measured: `corrected` for the mask-corrected value when one was
+recorded, else `masked`, else `unmasked`. `--show` replaces both with one
+column for each key named:
 
 ```bash
 specter jobs list --base_dir particles --show n_particles,defocus
 ```
 
 ```text
-┏━━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ Project          ┃ ID   ┃ Type      ┃ Status   ┃ Created          ┃ Params                                   ┃
-┡━━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┩
-│ proteasome-trial │ J001 │ particles │ complete │ 2026-08-24 20:44 │ n_particles=2  defocus=[5000.0, 15000.0] │
-│ proteasome-trial │ J002 │ particles │ complete │ 2026-08-24 20:44 │ n_particles=4  defocus=8000              │
-└──────────────────┴──────┴───────────┴──────────┴──────────────────┴──────────────────────────────────────────┘
+┏━━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━┓
+┃ Project          ┃ ID   ┃ Type      ┃ Status   ┃ Created          ┃ n_particles ┃ defocus           ┃
+┡━━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━┩
+│ proteasome-trial │ J001 │ particles │ complete │ 2026-08-24 20:44 │ 2           │ [5000.0, 15000.0] │
+│ proteasome-trial │ J002 │ particles │ complete │ 2026-08-24 20:44 │ 4           │ 8000              │
+└──────────────────┴──────┴───────────┴──────────┴──────────────────┴─────────────┴───────────────────┘
 ```
 
-A key that is missing from a job's `params`, such as a key of another job
-type, is printed as `key=-`. Passing every field of interest
+A dot reaches inside a nested value, as in `--show mask_check.too_tight`. A
+key that is missing from a job's `params`, such as a key of another job type,
+is printed as `-`. Passing every field of interest
 (`--show resolution_gold_standard,lr,epochs`) compares many runs in one
 table.
 
@@ -350,6 +367,12 @@ specter jobs diff J001 J002 --project proteasome-trial --base_dir particles
 │ n_particles │ 2                 │ 4    │
 └─────────────┴───────────────────┴──────┘
 ```
+
+A value inside a nested one is compared on its own and has a dotted key, such
+as `mask_check.too_tight`. The progress log of a reconstruction (per-epoch
+losses and resolutions, solver iterations) differs between any two runs, so
+its entries are counted below the table, and values longer than 100
+characters are cut. `--all` prints both in full.
 
 Keys on which both jobs agree are omitted. A key present in the `params` of
 one job and absent from the other is shown with `None` on the missing side.

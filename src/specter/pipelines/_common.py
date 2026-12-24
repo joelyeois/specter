@@ -182,12 +182,12 @@ def resolve_output_dir(
     from whether the run is tracked, which the user has already decided by
     setting (or not setting) ``project``/``job_id``:
 
-    ==========  =================  =================
+    ==========  =================  ================================================
     output_dir  untracked          tracked
-    ==========  =================  =================
-    unset       ``<job_type>/``    ``<project root>``
+    ==========  =================  ================================================
+    unset       ``<job_type>/``    ``$SPECTER_JOBS_DIR``, else ``<project root>``
     set         used verbatim      the job tree's root
-    ==========  =================  =================
+    ==========  =================  ================================================
 
     Untracked, it is the leaf directory the files land in. Tracked, it is
     the root a ``[project/]<job_type>/J00N/`` tree grows under, so turning
@@ -230,6 +230,10 @@ def resolve_output_dir(
     if config.output_dir is not None:
         return str(config.output_dir)
     if is_tracked(config) if tracked is None else tracked:
+        # The same order `specter jobs` looks in, so that it lists the runs
+        # made with the same settings.
+        if jobs_dir := os.environ.get("SPECTER_JOBS_DIR"):
+            return jobs_dir
         root = ensure_project_root() if create else find_specter_project_root()
         return str(root)
     return default_output_dir(job_type)

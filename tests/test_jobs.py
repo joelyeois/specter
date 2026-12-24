@@ -392,25 +392,76 @@ def test_database_diff_missing_key(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("params", "keys", "expected"),
-    [
-        ({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}, None, "a=1  b=2  c=3  d=4"),
-        # A result logged after training (e.g. e=5, added last) is still
-        # shown when explicitly asked for, even though it'd be cut by the
-        # default first-4 behaviour.
-        ({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}, ["e", "a"], "e=5  a=1"),
-        ({"a": 1}, ["a", "missing"], "a=1  missing=-"),
-    ],
-    ids=["default_first_four", "keys_override_order", "missing_key_dash"],
-)
-def test_short_params(
-    params: dict[str, int], keys: list[str] | None, expected: str
+def test_short_params_shows_the_first_scalars_and_shortens_paths() -> None:
+    params = {"path": "/data/set/p.cs", "nested": {"x": 1}, "b": 2, "c": 3, "d": 4}
+    assert _short_params(params, max_items=3) == "path=p.cs  b=2  c=3"
+
+
+def _run_cli(*args: str, cwd: Path | None = None, **env: str) -> str:
+    """Stdout of a successful `specter jobs` call in a wide terminal."""
+    result = proc.run(
+        [sys.executable, "-m", "specter.jobs._cli", *args],
+        capture_output=True,
+        encoding="utf-8",
+        cwd=cwd,
+        env={**os.environ, "COLUMNS": "300", **env},
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_cli_list_shows_the_best_resolution_by_default(tmp_path: Path) -> None:
+    """The mask-corrected resolution where one was measured, and no column
+    at all when no listed job has a resolution."""
+    _make_job(tmp_path, "sim", "particles", {"a": 1})
+    assert "Resolution" not in _run_cli("list", "--base_dir", str(tmp_path))
+    recorded = {"resolution_gold_standard": "3.2 Å"}
+    _make_job(tmp_path, "rec", "reconstructions", recorded)
+    recorded["resolution_gold_standard_corrected"] = "2.9 Å"
+    _make_job(tmp_path, "rec", "reconstructions", recorded)
+    out = _run_cli("list", "--base_dir", str(tmp_path))
+    assert "3.2 Å (unmasked)" in out
+    assert "2.9 Å (corrected)" in out
+
+
+def test_cli_list_show_reaches_nested_values_and_marks_missing_ones(
+    tmp_path: Path,
 ) -> None:
-    if keys is None:
-        assert _short_params(params) == expected
-    else:
-        assert _short_params(params, keys=keys) == expected
+    _make_job(tmp_path, "p", "reconstructions", {"mask_check": {"gap": 0.93}})
+    out = _run_cli("list", "--show", "mask_check.gap,typo", "--base_dir", str(tmp_path))
+    row = next(line for line in out.splitlines() if "J001" in line)
+    assert [cell.strip() for cell in row.strip("│").split("│")][-2:] == ["0.93", "-"]
+
+
+def test_cli_finds_the_project_root_from_a_subdirectory(tmp_path: Path) -> None:
+    """With no --base_dir or SPECTER_JOBS_DIR, the listing reads the project
+    that a tracked run launched from the same place would write to."""
+    (tmp_path / ".specter").touch()
+    _make_job(tmp_path, "p", "particles", {"a": 1})
+    subdir = tmp_path / "analysis"
+    subdir.mkdir()
+    assert "J001" in _run_cli("list", cwd=subdir, SPECTER_JOBS_DIR="")
+
+
+def test_database_diff_opens_nested_values(tmp_path: Path) -> None:
+    _make_job(tmp_path, "p", "r", {"check": {"gap": 1.0, "same": 2}})
+    _make_job(tmp_path, "p", "r", {"check": {"gap": 0.5, "same": 2}})
+    diff = JobDatabase(base_dir=tmp_path).diff("p", "J001", "J002")
+    assert diff == {"check.gap": (1.0, 0.5)}
+
+
+def test_cli_diff_counts_the_progress_log_and_prints_it_on_request(
+    tmp_path: Path,
+) -> None:
+    for loss, backend in ((1.25, "legacy"), (1.75, "torch_ctf")):
+        half = {"optics": {"backend": backend}, "metrics": {"loss": loss}}
+        _make_job(tmp_path, "p", "reconstructions", {"results": {"A": half}})
+    args = ("diff", "J001", "J002", "--project", "p", "--base_dir", str(tmp_path))
+    out = _run_cli(*args)
+    assert "results.A.optics.backend" in out
+    assert "metrics" not in out
+    assert "1 progress-log values also differ" in out
+    assert "results.A.metrics.loss" in _run_cli(*args, "--all")
 
 
 def test_cli_list_smoke(tmp_path: Path) -> None:

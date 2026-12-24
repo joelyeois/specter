@@ -12,6 +12,18 @@ from typing import Any
 from ._job import _resolve_base_dir
 
 
+def _flatten(params: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """``params`` with nested dicts opened into dotted keys (``results.B.lr``).
+    An empty dict stays a value; lists are not opened."""
+    flat: dict[str, Any] = {}
+    for key, value in params.items():
+        if isinstance(value, dict) and value:
+            flat.update(_flatten(value, f"{prefix}{key}."))
+        else:
+            flat[f"{prefix}{key}"] = value
+    return flat
+
+
 class JobDatabase:
     """
     Read-only view over all job folders under a base directory.
@@ -105,11 +117,13 @@ class JobDatabase:
         -------
         dict
             Keys where values differ, mapped to ``(value_in_a, value_in_b)``.
+            A value inside a nested dict has a dotted key, e.g.
+            ``"mask_check.too_tight"``.
             Keys present in one job but not the other have ``None`` on the
             missing side.
         """
-        params_a = self.get(project, job_id_a).get("params", {})
-        params_b = self.get(project, job_id_b).get("params", {})
+        params_a = _flatten(self.get(project, job_id_a).get("params", {}))
+        params_b = _flatten(self.get(project, job_id_b).get("params", {}))
         all_keys = set(params_a) | set(params_b)
         return {
             k: (params_a.get(k), params_b.get(k))

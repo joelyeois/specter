@@ -27,8 +27,8 @@ specter jobs list [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--project` | `TEXT` | _none_ | List only the jobs of this project. |
-| `--show` | `TEXT` | _none_ | Comma-separated parameter keys to display in the Params column, e.g. resolution_gold_standard,lr. Unset shows the first 4 scalar parameters, in the order they were logged. |
-| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |
+| `--show` | `TEXT` | _none_ | Comma-separated parameter keys to display, one column each, e.g. lr,mask_check.too_tight; a dot reaches inside a nested value. Unset shows the resolution of any reconstruction and the first 4 scalar parameters, in the order they were logged. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR, or without it the project root found by walking up from cwd for a .specter marker. |
 
 ## `specter jobs show` { #specter-jobs-show }
 
@@ -49,7 +49,7 @@ specter jobs show [OPTIONS] JOB_ID
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--project` | `TEXT` | _none_ | Project the job belongs to. Omit for a job outside any project. |
-| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR, or without it the project root found by walking up from cwd for a .specter marker. |
 
 ## `specter jobs diff` { #specter-jobs-diff }
 
@@ -70,5 +70,6 @@ specter jobs diff [OPTIONS] JOB_ID_A JOB_ID_B
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--all` | flag | `False` | Include a reconstruction's progress log (per-epoch losses and resolutions, solver iterations), which differs between any two runs, and print long values in full. |
 | `--project` | `TEXT` | _none_ | Project the job belongs to. Omit for a job outside any project. |
-| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR. |
+| `--base_dir` | `TEXT` | _none_ | Root of the job tree. Unset uses $SPECTER_JOBS_DIR, or without it the project root found by walking up from cwd for a .specter marker. |

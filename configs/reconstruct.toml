@@ -76,9 +76,10 @@ num_workers = 0       # images are already resident; worker processes add IPC ov
 [job]
 # project = "empiar-10202"   # optional: splits one output_dir into named projects
 # job_id = "J001"
-# output_dir = "."           # the ROOT of the numbered job tree. Defaults to the project
-                             # root found by walking up from cwd for an existing .specter
-                             # marker, like git finds .git.
+# output_dir = "."           # the ROOT of the numbered job tree. Defaults to
+                             # $SPECTER_JOBS_DIR, or without it to the project root found
+                             # by walking up from cwd for an existing .specter marker,
+                             # like git finds .git.
 
 # Reporting only -- these are never optimised against. cryosparc_ref is only
 # plotted when fsc_ref is given too, and takes a comma-separated "<A>,<B>" pair

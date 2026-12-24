@@ -219,7 +219,7 @@ class TomogramReconstructionConfig:
         help=(
             "The directory this run writes under, the root of the numbered "
             "job tree ([<project>/]tomogram_reconstructions/J00N/). Defaults "
-            "to the project root found by walking up from cwd for a .specter "
+            "to $SPECTER_JOBS_DIR, or without it to the project root found by walking up from cwd for a .specter "
             "marker."
         ),
     )

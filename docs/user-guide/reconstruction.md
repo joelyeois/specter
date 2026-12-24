@@ -42,8 +42,8 @@ The run reconstructs half-sets A and B independently, solves each to
 convergence, and computes the Fourier shell correlation (FSC) between the two
 half-maps. Every reconstruction is a tracked job: the files are written to
 `reconstructions/J001/` (then `J002`, and so on) under the project root,
-which is the nearest parent directory holding a `.specter` marker. On first
-use the command offers to create the marker in the current directory. See
+which is `$SPECTER_JOBS_DIR` when that is set, and otherwise the nearest
+parent directory holding a `.specter` marker. On first use the command offers to create the marker in the current directory. See
 [Outputs](#outputs) for the files and [Manage jobs](jobs.md) for the
 directory layout.
 

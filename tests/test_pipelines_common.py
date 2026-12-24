@@ -59,6 +59,21 @@ def test_resolve_output_dir_unset_defaults_differ_by_tracking(
     assert resolve_output_dir(_Config(project="p"), "particles") == str(tmp_path)
 
 
+def test_jobs_dir_roots_tracked_runs_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`SPECTER_JOBS_DIR` comes before the project marker and after an
+    explicit `output_dir`, and an untracked run ignores it."""
+    (tmp_path / ".specter").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SPECTER_JOBS_DIR", "/jobs")
+    tracked = _Config(project="p")
+    assert resolve_output_dir(tracked, "particles", create=True) == "/jobs"
+    assert resolve_output_dir(_Config(), "particles") == "particles"
+    chosen = _Config(project="p", output_dir="chosen")
+    assert resolve_output_dir(chosen, "particles") == "chosen"
+
+
 def test_a_command_that_always_tracks_defaults_to_the_project_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -57,7 +57,7 @@ specter refine ctf [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | Root of the numbered job tree. Unset: the project root found by walking up from cwd for a .specter marker. |
+| `--output_dir` | `TEXT` | _none_ | Root of the numbered job tree. Unset: $SPECTER_JOBS_DIR, or without it the project root found by walking up from cwd for a .specter marker. |
 | `--project` | `TEXT` | _none_ | Project folder the run is filed under, inside output_dir. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
 

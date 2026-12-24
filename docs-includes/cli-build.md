@@ -90,7 +90,7 @@ specter build tomogram [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | Directory to save output files when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to tomograms/ untracked, and to the project root found by walking up from cwd for an existing .specter marker when tracked. |
+| `--output_dir` | `TEXT` | _none_ | Directory to save output files when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to tomograms/ untracked, and to $SPECTER_JOBS_DIR when tracked, or without it to the project root found by walking up from cwd for an existing .specter marker. |
 | `--filename` | `TEXT` | `tomogram` | Base name for the output volume (no extension). |
 | `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]tomograms/J00N/ with a job.json recording every parameter, the git commit and the run's status. When chained via --tomogram_config on `specter simulate tiltseries`, leaving this unset while tracking the tiltseries run cascades that project here automatically. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |
@@ -209,7 +209,7 @@ specter build potential [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--output_dir` | `TEXT` | _none_ | Directory to save the .mrc file when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to potentials/ untracked, and to the project root found by walking up from cwd for an existing .specter marker when tracked. |
+| `--output_dir` | `TEXT` | _none_ | Directory to save the .mrc file when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to potentials/ untracked, and to $SPECTER_JOBS_DIR when tracked, or without it to the project root found by walking up from cwd for an existing .specter marker. |
 | `--filename` | `TEXT` | _none_ | Output filename, without the .mrc extension. Unset names the map after the structure: 6bdf.mrc for the accession code 6bdf or for a local 6bdf.cif. |
 | `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]potentials/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
 | `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |

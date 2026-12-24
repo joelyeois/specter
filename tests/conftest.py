@@ -22,6 +22,10 @@ import pytest
 if TYPE_CHECKING:
     import torch
 
+# A developer's own job tree must neither receive the suite's runs nor change
+# the defaults it asserts.
+os.environ.pop("SPECTER_JOBS_DIR", None)
+
 FIXTURE_DIR = Path(__file__).parent / "test_data"
 
 # Threads per xdist worker. Tuned against the ``-n 32`` in pyproject.toml's

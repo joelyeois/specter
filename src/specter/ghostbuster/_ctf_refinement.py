@@ -1,49 +1,57 @@
 """
-Per-group astigmatism refined against a fixed map, by Newton's method.
+Per-group astigmatism refined against a fixed map, by the Gauss-Newton method.
 
 A micrograph has two unknowns (`Reconstructor`'s ``astigmatism_offset``) and
-tens of particles, and no two micrographs share a parameter, so the Hessian is
-one 2 x 2 block per micrograph. Automatic differentiation through the transfer
-function gives every block in one pass over the particles, and Newton steps on
-them converge in a few passes with no learning rate to choose.
+tens of particles, and no two micrographs share a parameter. Forward-mode
+automatic differentiation of the model's own images gives every pixel's
+response to both unknowns, for all micrographs at once, in one run.
+The least-squares step on those responses needs no second derivative and has
+no learning rate, and a few of them converge.
+
+Nothing here depends on the scattering or aberration model: the responses are
+those of whatever `Reconstructor.images_from_waves` computes.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import torch
 
+from ..imaging import ExitWave
 from ._reconstructor import Reconstructor
 
-#: Longest step one pass may take in either component, in Angstrom. The
-#: objective is quadratic near its minimum and not beyond.
+#: Longest step one iteration may take in either component, in Angstrom. The
+#: images respond linearly near the minimum and not beyond.
 MAX_STEP = 60.0
 #: Particles the noise power is measured on.
 _NOISE_PARTICLES = 6000
 
 
 @dataclass
-class NewtonPass:
+class Refinement:
     """
-    What one pass over the particles measured, and the step it took.
+    How a run of `AstigmatismRefiner.refine` ended.
 
     Attributes
     ----------
-    objective : float
-        Negative log posterior before the step, in nats, up to a constant.
-    rms_step, max_step : float
-        The step's root mean square and largest component, in Angstrom.
+    iterations : float
+        Mean number of steps a particle's group took.
+    rms_step : float
+        Root mean square of every group's last step, in Angstrom.
+    unconverged : int
+        Groups whose last step was still longer than the tolerance.
     """
 
-    objective: float
+    iterations: float
     rms_step: float
-    max_step: float
+    unconverged: int
 
 
 class AstigmatismRefiner:
     """
-    Newton refinement of a `Reconstructor`'s per-group astigmatism, map held fixed.
+    Gauss-Newton refinement of a `Reconstructor`'s per-group astigmatism, map held fixed.
 
     The objective is the particles' negative log-likelihood under Gaussian
     noise of the measured power, over ``min_resolution`` to
@@ -63,8 +71,8 @@ class AstigmatismRefiner:
     min_resolution : float, optional
         Coarsest resolution fitted, in Angstrom. Default 20.
     batchsize : int, optional
-        Particles per forward and backward pass. Default 96 at a box of 300,
-        scaled by the image area, which takes about 6 GiB.
+        Particles per run of the model. Default 96 at a box of 300, scaled by
+        the image area, which takes about 6 GiB.
     """
 
     def __init__(
@@ -85,7 +93,8 @@ class AstigmatismRefiner:
             )
         self.model: Reconstructor = model.eval()
         self.images: torch.Tensor = images
-        self.offset: torch.Tensor = offset.requires_grad_(True)
+        self.offset: torch.Tensor = offset
+        self.groups: torch.Tensor = model.ctf_groups
         height, width = images.shape[-2:]
         if batchsize is None:
             batchsize = max(1, int(96 * 300**2 / (height * width)))
@@ -98,21 +107,39 @@ class AstigmatismRefiner:
         self._band: torch.Tensor = (k >= 1 / min_resolution) & (k <= 1 / max_resolution)
         if not bool(self._band.any()):
             raise ValueError("no Fourier coefficient lies in the fitted band.")
-        # Batches of whole micrographs, near enough: a group split between two
-        # batches contributes to its block from both.
-        self._order: torch.Tensor = torch.argsort(model.ctf_groups, stable=True)
+        self._blocks: list[list[torch.Tensor]] = self._make_blocks()
         self._weight: torch.Tensor = self._noise_weight()
 
-    def _residual(self, idx: torch.Tensor) -> torch.Tensor:
-        """The Fourier transform of image minus prediction, for one batch."""
+    def _make_blocks(self) -> list[list[torch.Tensor]]:
+        """
+        Particle indices, cut so that every group lies in one block.
+
+        A block is iterated to convergence on its own. It is one batch of
+        whole groups, or one group too large for a batch, in several.
+        """
+        order = torch.argsort(self.groups, stable=True)
+        sizes = torch.unique_consecutive(self.groups[order], return_counts=True)[1]
+        blocks: list[list[torch.Tensor]] = []
+        start = stop = 0
+        for size in sizes.tolist():
+            if stop > start and stop + size - start > self.batchsize:
+                blocks.append([order[start:stop]])
+                start = stop
+            stop += size
+            if stop - start > self.batchsize:
+                blocks.append(list(order[start:stop].split(self.batchsize)))
+                start = stop
+        if stop > start:
+            blocks.append([order[start:stop]])
+        return blocks
+
+    def _residual(self, prediction: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+        """The Fourier transform of image minus scaled prediction, for one batch."""
         model = self.model
-        with torch.no_grad():
-            waves = model.exit_waves(idx)
-        out = model.images_from_waves(waves, idx).float()
         level = model.dose * model.voxel_size**2
         scale = model.scale[idx][:, None, None]
-        images = self.images[idx.to(self.images.device)].to(out.device).float()
-        return torch.fft.fft2(images - (level + scale * (out - level)))
+        images = self.images[idx.to(self.images.device)].to(prediction.device).float()
+        return torch.fft.fft2(images - (level + scale * (prediction - level)))
 
     @torch.no_grad()
     def _noise_weight(self) -> torch.Tensor:
@@ -123,71 +150,160 @@ class AstigmatismRefiner:
         rings = int(self._ring.max()) + 1
         power = torch.zeros(rings, dtype=torch.float64, device=self.offset.device)
         for idx in chosen.to(self.offset.device).split(self.batchsize):
-            square = self._residual(idx).abs().double().square().sum(0)
+            residual = self._residual(self.model(idx).float(), idx)
+            square = residual.abs().double().square().sum(0)
             power.index_add_(0, self._ring.flatten(), square.flatten())
         count = torch.bincount(self._ring.flatten(), minlength=rings) * len(chosen)
         mean = (power / count.clamp(min=1)).float()[self._ring]
         # A coefficient and its Friedel mate are one measurement: hence 1 / 2.
         return torch.where(self._band, 0.5 / mean, torch.zeros_like(mean))
 
-    def _derivatives(self) -> tuple[float, torch.Tensor, torch.Tensor]:
-        """The likelihood term, its gradient (G, 2) and Hessian blocks (G, 2, 2)."""
-        offset = self.offset
-        gradient = torch.zeros_like(offset, dtype=torch.float64)
-        hessian = gradient.new_zeros((len(offset), 2, 2))
-        total = 0.0
-        for idx in self._order.split(self.batchsize):
-            residual = self._residual(idx)
-            loss = (
-                (residual.real.square() + residual.imag.square()) * self._weight
-            ).sum()
-            (g,) = torch.autograd.grad(loss, offset, create_graph=True)
-            # Groups do not couple, so the gradient of a component summed over
-            # groups is that component's row of every group's block.
-            for c in range(2):
-                (row,) = torch.autograd.grad(g[:, c].sum(), offset, retain_graph=c == 0)
-                hessian[:, c] += row.double()
-            gradient += g.detach().double()
-            total += float(loss.detach())
-        return total, gradient, 0.5 * (hessian + hessian.transpose(1, 2))
-
-    def step(self, tau: tuple[float, float] | None = None) -> NewtonPass:
+    def _responses(
+        self, waves: ExitWave, idx: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         """
-        One pass over the particles and one Newton step on every group.
+        The predicted images and their derivative by each of the two components.
+
+        Forward-mode automatic differentiation: a unit tangent in one
+        component of every group's offset is carried through the model.
+        Groups do not couple, so an image's tangent is its response to its
+        own group's component. Both tangents share one run of the model.
+
+        Returns
+        -------
+        images : torch.Tensor
+            Shape (B, H, W).
+        responses : torch.Tensor
+            Shape (2, B, H, W), per Angstrom.
+        """
+        unit = torch.zeros(2, *self.offset.shape, device=self.offset.device)
+        unit[0, :, 0] = unit[1, :, 1] = 1.0
+
+        def predict(offset: torch.Tensor) -> torch.Tensor:
+            self.model.astigmatism_offset = offset
+            return self.model.images_from_waves(waves, idx)
+
+        try:
+            images, responses = torch.func.vmap(
+                lambda tangent: torch.func.jvp(predict, (self.offset,), (tangent,)),
+                out_dims=(None, 0),
+            )(unit)
+        finally:
+            self.model.astigmatism_offset = self.offset
+        return images.float(), responses.float()
+
+    def _normal_equations(
+        self, waves: ExitWave, idx: torch.Tensor, members: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """
+        The likelihood term, gradient and Gauss-Newton matrix of each of `members`.
+
+        Parameters
+        ----------
+        waves : ExitWave
+            The batch's exit waves.
+        idx : torch.Tensor
+            Its particles.
+        members : torch.Tensor
+            The groups in the batch's block, sorted.
+
+        Returns
+        -------
+        tuple of torch.Tensor
+            Shapes (M,), (M, 2) and (M, 2, 2).
+        """
+        prediction, responses = self._responses(waves, idx)
+        residual = self._residual(prediction, idx)
+        scale = self.model.scale[idx][:, None, None]
+        response = torch.fft.fft2(responses * scale)
+
+        def product(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+            weighted = (a.real * b.real + a.imag * b.imag) * self._weight
+            return weighted.sum((-2, -1), dtype=torch.float64)
+
+        x, y = response[0], response[1]
+        gradient = -2 * torch.stack([product(x, residual), product(y, residual)], -1)
+        xy = product(x, y)
+        matrix = 2 * torch.stack([product(x, x), xy, xy, product(y, y)], -1)
+        where = torch.searchsorted(members, self.groups[idx])
+        zeros = gradient.new_zeros
+        return (
+            zeros(len(members)).index_add_(0, where, product(residual, residual)),
+            zeros((len(members), 2)).index_add_(0, where, gradient),
+            zeros((len(members), 4)).index_add_(0, where, matrix).view(-1, 2, 2),
+        )
+
+    @torch.no_grad()
+    def refine(
+        self,
+        tau: tuple[float, float] | None = None,
+        max_iterations: int = 8,
+        tolerance: float = 0.1,
+        report: Callable[[float], None] | None = None,
+    ) -> Refinement:
+        """
+        Step every group until its steps are shorter than `tolerance`.
+
+        Starts from the model's current corrections. A block's exit waves do
+        not depend on them, so they are computed once and kept for its
+        iterations, unless one group fills several batches.
 
         Parameters
         ----------
         tau : tuple of float, optional
             Standard deviation of the Gaussian prior on each component, in
             Angstrom. None is no prior: maximum likelihood.
+        max_iterations : int, optional
+            Most steps a group takes. Default 8.
+        tolerance : float, optional
+            Root-mean-square step of a block's groups, in Angstrom, that ends
+            its iterations. Default 0.1.
+        report : callable, optional
+            Called with the fraction of the particles done after each block.
 
         Returns
         -------
-        NewtonPass
+        Refinement
         """
-        objective, gradient, hessian = self._derivatives()
-        current = self.offset.detach().double()
+        precision = self.offset.new_zeros(2, dtype=torch.float64)
         if tau is not None:
-            precision = current.new_tensor(tau) ** -2
-            gradient = gradient + current * precision
-            hessian = hessian + torch.diag(precision)
-            prior = 0.5 * current.square() * precision
-            objective = objective + float(prior.sum())
-        # Move along each block's eigenvectors by |curvature|, so that a group
-        # away from its minimum, where the curvature can be negative, still
-        # descends.
-        curvature, axes = torch.linalg.eigh(hessian)
-        curvature = curvature.abs()
-        floor = 1e-6 * curvature.max(1, keepdim=True).values
-        curvature = curvature.maximum(floor).clamp(min=1e-12)
-        along = (axes.transpose(1, 2) @ gradient[..., None])[..., 0] / curvature
-        step = -(axes @ along[..., None])[..., 0]
-        longest = step.abs().max(1, keepdim=True).values.clamp(min=1e-12)
-        step = step * (MAX_STEP / longest).clamp(max=1.0)
-        with torch.no_grad():
-            self.offset.add_(step.to(self.offset.dtype))
-        return NewtonPass(
-            objective, float(step.square().mean().sqrt()), float(step.abs().max())
+            precision = precision.new_tensor(tau) ** -2
+        particles = steps = 0
+        last = torch.zeros_like(self.offset, dtype=torch.float64)
+        for block in self._blocks:
+            members = torch.unique(self.groups[torch.cat(block)])
+            kept = self.model.exit_waves(block[0]) if len(block) == 1 else None
+            taken = 0
+            for _ in range(max_iterations):
+                taken += 1
+                gradient = last.new_zeros((len(members), 2))
+                matrix = last.new_zeros((len(members), 2, 2))
+                for idx in block:
+                    waves = kept if kept is not None else self.model.exit_waves(idx)
+                    _, g, m = self._normal_equations(waves, idx, members)
+                    gradient += g
+                    matrix += m
+                gradient += self.offset[members].double() * precision
+                matrix += torch.diag(precision)
+                # A group whose images do not respond keeps its correction.
+                floor = 1e-6 * matrix.diagonal(dim1=1, dim2=2).amax(1).clamp(min=1e-12)
+                matrix += floor[:, None, None] * torch.eye(2, device=matrix.device)
+                step = -torch.linalg.solve(matrix, gradient)
+                longest = step.abs().amax(1, keepdim=True).clamp(min=1e-12)
+                step *= (MAX_STEP / longest).clamp(max=1.0)
+                self.offset[members] += step.to(self.offset.dtype)
+                if float(step.square().mean().sqrt()) < tolerance:
+                    break
+            last[members] = step
+            size = sum(len(idx) for idx in block)
+            particles += size
+            steps += size * taken
+            if report is not None:
+                report(particles / len(self.groups))
+        return Refinement(
+            iterations=steps / particles,
+            rms_step=float(last.square().mean().sqrt()),
+            unconverged=int((last.abs().amax(1) > tolerance).sum()),
         )
 
 

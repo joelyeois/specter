@@ -140,3 +140,30 @@ def test_sample_transform_is_twice_differentiable(dtype: torch.dtype) -> None:
 
     assert torch.autograd.gradcheck(transform, (grid,))
     assert torch.autograd.gradgradcheck(transform, (grid,))
+
+
+def test_sample_transform_carries_tangents_of_the_grid_only() -> None:
+    """
+    Forward mode, alone and under vmap, agrees with transforming the tangent;
+    a tangent on the sample points raises rather than being dropped.
+    """
+    torch.manual_seed(0)
+    freqs = (torch.rand(5, 2, dtype=torch.float64) - 0.5) * 0.8
+    grid, tangents = torch.randn(3, 6, 6).double(), torch.randn(4, 3, 6, 6).double()
+
+    def transform(x: torch.Tensor) -> torch.Tensor:
+        return nufft.sample_transform(x, freqs, eps=1e-10)
+
+    _, moved = torch.func.vmap(
+        lambda t: torch.func.jvp(transform, (grid,), (t,)), out_dims=(None, 0)
+    )(tangents)
+    expected = torch.stack([transform(t) for t in tangents])
+    torch.testing.assert_close(moved, expected, rtol=1e-8, atol=1e-8)
+
+    pts = freqs.T.contiguous()
+    with pytest.raises(NotImplementedError, match="sample points"):
+        torch.func.jvp(
+            lambda p: nufft._SampleTransform.apply(grid, p, 1e-6),
+            (pts,),
+            (torch.ones_like(pts),),
+        )

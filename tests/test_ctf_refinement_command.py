@@ -1,5 +1,5 @@
 """
-`specter refine ctf`: the Newton refiner, the prior width, and the command.
+`specter refine ctf`: the Gauss-Newton refiner, the prior width, and the command.
 
 Particles are simulated through known per-micrograph corrections, with noise,
 so the fit has a truth to be compared with.
@@ -7,6 +7,7 @@ so the fit has a truth to be compared with.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,7 @@ import torch
 from specter.config import CTFRefinementConfig
 from specter.ghostbuster import Reconstructor
 from specter.ghostbuster._ctf_refinement import AstigmatismRefiner, prior_width
-from specter.imaging import CTF, Poses
+from specter.imaging import CTF, Exposure, Poses
 from specter.settings import Propagation
 
 BOX, VOXEL, DOSE, GROUPS, PER_GROUP = 32, 1.5, 1600.0, 6, 8
@@ -36,7 +37,11 @@ def _volume() -> torch.Tensor:
     return volume
 
 
-def _model(groups: torch.Tensor, truth: torch.Tensor | None = None) -> Reconstructor:
+def _model(
+    groups: torch.Tensor,
+    truth: torch.Tensor | None = None,
+    scattering_model: str = "rytov",
+) -> Reconstructor:
     n = len(groups)
     poses = Poses.random(n, shift=1.0, seed=0)
     ctf = CTF.from_values(
@@ -53,7 +58,7 @@ def _model(groups: torch.Tensor, truth: torch.Tensor | None = None) -> Reconstru
         dict(ctf.params),
         300.0,
         DOSE,
-        propagation=Propagation(scattering_model="rytov"),
+        propagation=Propagation(scattering_model=scattering_model),
         ctf_groups=groups,
         astigmatism_offset=truth,
         micro_batchsize=None,
@@ -73,35 +78,123 @@ def _data() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     return groups, truth, images + noise
 
 
-def test_newton_reaches_the_minimum_a_grid_finds():
+def _objective(refiner: AstigmatismRefiner) -> float:
+    idx = torch.arange(N)
+    with torch.no_grad():
+        residual = refiner._residual(refiner.model(idx).float(), idx)
+    return float((residual.abs().double() ** 2 * refiner._weight).sum())
+
+
+def _equations(refiner: AstigmatismRefiner) -> tuple[torch.Tensor, torch.Tensor]:
+    """The whole set's gradient and Gauss-Newton matrices, block by block."""
+    members = torch.arange(GROUPS)
+    gradient = torch.zeros(GROUPS, 2, dtype=torch.float64)
+    matrix = torch.zeros(GROUPS, 2, 2, dtype=torch.float64)
+    with torch.no_grad():
+        for idx in (i for block in refiner._blocks for i in block):
+            waves = refiner.model.exit_waves(idx)
+            _, g, m = refiner._normal_equations(waves, idx, members)
+            gradient += g
+            matrix += m
+    return gradient, matrix
+
+
+def test_the_refinement_reaches_the_minimum_a_grid_finds():
     """The converged corrections are where a scan of the objective is lowest."""
     groups, truth, images = _data()
     model = _model(groups)
     refiner = AstigmatismRefiner(model, images, 2 * VOXEL, batchsize=20)
-    for _ in range(8):
-        last = refiner.step()
-    assert last.rms_step < 0.05
+    result = refiner.refine(tolerance=0.02)
+    assert result.rms_step < 0.02 and result.iterations < 8
     found = model.astigmatism_offset.detach().clone()
-    assert (
-        float(torch.corrcoef(torch.stack([found.ravel(), truth.ravel()]))[0, 1]) > 0.9
-    )
-    best = refiner._derivatives()[0]
+    r = torch.corrcoef(torch.stack([found.ravel(), truth.ravel()]))[0, 1]
+    assert float(r) > 0.9
+    best = _objective(refiner)
     for c in range(2):
         for delta in (-8.0, 8.0):
             with torch.no_grad():
                 model.astigmatism_offset.copy_(found)
                 model.astigmatism_offset[:, c] += delta
-            assert refiner._derivatives()[0] > best
+            assert _objective(refiner) > best
 
 
-def test_batching_does_not_change_the_derivatives():
-    """A micrograph split between batches gets the same gradient and block."""
+@pytest.mark.parametrize(
+    "scattering_model", ["rytov", "projection", "firstborn", "ctf", "multislice"]
+)
+@pytest.mark.parametrize("warped", [False, True], ids=["plain", "anisomag"])
+def test_the_derivatives_follow_the_forward_model(
+    scattering_model: str, warped: bool
+) -> None:
+    """
+    The gradient assembled from forward-mode responses is the one
+    backpropagation takes through the same model, whichever model it is.
+    """
+    groups, truth, images = _data()
+    model = _model(groups, 0.3 * truth, scattering_model)
+    if warped:
+        matrix = torch.tensor([[1.01, 0.004], [0.003, 0.995]])
+        model.anisomag = matrix.expand(N, 2, 2).clone()
+    refiner = AstigmatismRefiner(model, images, 2 * VOXEL)
+    gradient, _ = _equations(refiner)
+
+    idx = torch.arange(N)
+    offset = model.astigmatism_offset = refiner.offset.clone().requires_grad_(True)
+    residual = refiner._residual(model(idx).float(), idx)
+    loss = ((residual.real**2 + residual.imag**2) * refiner._weight).sum()
+    (expected,) = torch.autograd.grad(loss, offset)
+    torch.testing.assert_close(
+        gradient.float(), expected, rtol=1e-3, atol=1e-3 * float(expected.abs().max())
+    )
+
+
+def test_the_responses_match_their_closed_form() -> None:
+    """
+    For a model that images an exit wave, the astigmatism's derivative is
+    known: ``i pi lambda k^2 cos 2(phi - t)`` times the wave's transform.
+    """
+    import math
+
+    from specter.constants import energy_to_wavelength
+
+    groups, _, images = _data()
+    model = _model(groups)
+    refiner = AstigmatismRefiner(model, images, 2 * VOXEL)
+    idx = torch.arange(N)
+    with torch.no_grad():
+        waves = model.exit_waves(idx)
+        _, responses = refiner._responses(waves, idx)
+        wave = waves.apply_ctf(model._ctf(idx), backend=model.optics.aberration_backend)
+        n = wave.array.shape[-1]
+        f = torch.fft.fftfreq(n, waves.pad_nxy * waves.pixel_size / n)
+        y, x = torch.meshgrid(f, f, indexing="ij")
+        turn = 2 * (torch.atan2(y, x) - torch.deg2rad(model.dfang)[:, None, None])
+        chi = math.pi * float(energy_to_wavelength(300.0)) * (x**2 + y**2)
+        for c, pattern in enumerate((torch.cos(turn), torch.sin(turn))):
+            change = torch.fft.ifft2(1j * chi * pattern * torch.fft.fft2(wave.array))
+            wave_change = 2 * (wave.array.conj() * change).real
+            density = wave.intensity(cc=None)
+            density = replace(density, array=wave_change)
+            expected = density.detect(Exposure(DOSE), noise=None).array
+            torch.testing.assert_close(
+                responses[c], expected, rtol=0, atol=2e-3 * float(expected.abs().max())
+            )
+
+
+@pytest.mark.parametrize("batchsize", [3, 5, 20])
+def test_batching_does_not_change_the_result(batchsize: int) -> None:
+    """Also when a micrograph fills several batches (8 particles, 3 or 5 a batch)."""
     groups, _, images = _data()
     whole = AstigmatismRefiner(_model(groups), images, 2 * VOXEL, batchsize=N)
-    split = AstigmatismRefiner(_model(groups), images, 2 * VOXEL, batchsize=5)
+    split = AstigmatismRefiner(_model(groups), images, 2 * VOXEL, batchsize=batchsize)
     split._weight = whole._weight
-    for a, b in zip(whole._derivatives()[1:], split._derivatives()[1:], strict=True):
-        torch.testing.assert_close(a, b, rtol=2e-3, atol=2e-3 * float(a.abs().max()))
+    seen = torch.cat([idx for block in split._blocks for idx in block])
+    assert torch.equal(seen.sort().values, torch.arange(N))
+    for block in split._blocks:
+        inside = torch.unique(groups[torch.cat(block)])
+        assert int(torch.isin(groups, inside).sum()) == sum(map(len, block))
+    for refiner in (whole, split):
+        refiner.refine(tolerance=1e-3, max_iterations=20)
+    torch.testing.assert_close(whole.offset, split.offset, atol=0.05, rtol=0)
 
 
 def test_the_prior_shrinks_the_corrections():
@@ -109,9 +202,7 @@ def test_the_prior_shrinks_the_corrections():
     sizes = []
     for tau in (None, (5.0, 5.0), (0.001, 0.001)):
         model = _model(groups)
-        refiner = AstigmatismRefiner(model, images, 2 * VOXEL)
-        for _ in range(8):
-            refiner.step(tau)
+        AstigmatismRefiner(model, images, 2 * VOXEL).refine(tau)
         sizes.append(float(model.astigmatism_offset.detach().abs().mean()))
     assert sizes[0] > sizes[1] > sizes[2]
     assert sizes[2] < 0.01

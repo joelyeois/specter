@@ -486,21 +486,59 @@ def _execute_each(
 
 
 class _SampleTransform(torch.autograd.Function):
-    """Type-2 forward; its adjoint, a type-1 with the opposite sign, is the backward."""
+    """
+    Type-2 forward; its adjoint, a type-1 with the opposite sign, is the backward.
+
+    Differentiable in the grid alone, backwards and forwards, and usable under
+    `torch.func.vmap` over grids that share their sample points.
+    """
 
     @staticmethod
     def forward(  # type: ignore[override]
-        ctx: Any, volume: torch.Tensor, pts: torch.Tensor, eps: float
+        volume: torch.Tensor, pts: torch.Tensor, eps: float
     ) -> torch.Tensor:
         cdtype = torch.complex128 if pts.dtype == torch.float64 else torch.complex64
-        ctx.save_for_backward(pts)
         # The grid is the trailing len(pts) axes; anything before it is a batch.
+        shape = tuple(volume.shape[volume.ndim - pts.shape[0] :])
+        return _execute(2, volume.to(cdtype), pts, shape, eps)
+
+    @staticmethod
+    def setup_context(ctx: Any, inputs: Any, output: Any) -> None:  # type: ignore[override]
+        volume, pts, eps = inputs
+        # An absent tangent then arrives as None, not as zeros, so that `jvp`
+        # can refuse one on the sample points.
+        ctx.set_materialize_grads(False)
+        ctx.save_for_backward(pts)
+        ctx.save_for_forward(pts)
         ctx.shape = tuple(volume.shape[volume.ndim - pts.shape[0] :])
         ctx.eps, ctx.real = eps, not volume.is_complex()
-        return _execute(2, volume.to(cdtype), pts, ctx.shape, eps)
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: Any, volume: torch.Tensor | None, pts: torch.Tensor | None, _: Any
+    ) -> torch.Tensor:
+        if pts is not None or volume is None:
+            raise NotImplementedError(
+                "a NUFFT is not differentiated by its sample points in forward mode."
+            )
+        # Linear in the grid, so a tangent is transformed as the grid is.
+        return _SampleTransform.apply(volume, ctx.saved_tensors[0], ctx.eps)
+
+    @staticmethod
+    def vmap(  # type: ignore[override]
+        info: Any, in_dims: Any, volume: torch.Tensor, pts: torch.Tensor, eps: float
+    ) -> tuple[torch.Tensor, int]:
+        if in_dims[0] is None or in_dims[1] is not None:
+            raise NotImplementedError("vmap over a NUFFT's sample points.")
+        volume = volume.movedim(in_dims[0], 0)
+        lead = volume.shape[: volume.ndim - pts.shape[0]]
+        flat = volume.reshape(-1, *volume.shape[len(lead) :])
+        return _SampleTransform.apply(flat, pts, eps).reshape(*lead, -1), 0
 
     @staticmethod
     def backward(ctx: Any, grad: torch.Tensor) -> tuple[Any, ...]:  # type: ignore[override]
+        if grad is None:
+            return None, None, None
         (pts,) = ctx.saved_tensors
         eps = ctx.eps if _ADJOINT_EPS is None else max(ctx.eps, _ADJOINT_EPS)
         # The adjoint is itself a differentiable Function, so a gradient taken

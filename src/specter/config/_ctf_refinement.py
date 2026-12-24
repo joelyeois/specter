@@ -16,7 +16,7 @@ class CTFRefinementConfig:
     """Parameters for per-micrograph astigmatism refinement.
 
     Drives `specter.pipelines.run_ctf_refinement` (the `specter refine ctf`
-    command). Nothing here names an optimiser: the fit is Newton's method,
+    command). Nothing here names an optimiser: the fit is Gauss-Newton,
     whose steps are set by the data.
     """
 

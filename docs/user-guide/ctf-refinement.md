@@ -62,13 +62,17 @@ unchanged.
 The corrections minimise the negative log-likelihood of the particles under
 Gaussian noise of the measured power spectrum, from 20 Å to
 `--max_resolution`, with the map and poses held fixed. Groups share no
-parameter, so the Hessian is one $2 \times 2$ block per group. Automatic
-differentiation gives every gradient and block in one pass over the
-particles, and Newton's method converges in a few passes.
+parameter, so each has a least-squares problem of its own in two unknowns.
+Forward-mode automatic differentiation of the forward model gives the
+response of every pixel to both unknowns, for all groups at once, and the
+Gauss-Newton method solves the problem in a few
+steps. The derivatives are those of whichever forward model is selected, so
+`--scattering_model` changes them with it. The exit waves do not depend on the
+astigmatism and are computed once for all the steps of a group.
 
 A micrograph holds tens of particles, so its correction carries their noise.
 A zero-mean Gaussian prior shrinks a correction determined to $s$ by its data
-by the factor $\tau^2/(\tau^2 + s^2)$. The width $\tau$ is measured: after two passes
+by the factor $\tau^2/(\tau^2 + s^2)$. The width $\tau$ is measured: after two steps
 without a prior, the covariance between the two halves' corrections is the
 variance of the real errors alone.
 

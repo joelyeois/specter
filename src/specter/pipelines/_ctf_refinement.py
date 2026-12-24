@@ -20,11 +20,8 @@ from ._common import resolve_output_dir
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
-#: Passes without a prior, whose half-to-half covariance gives its width.
-_FREE_PASSES = 2
-#: The most passes in all, and the RMS step (Angstrom) that ends them sooner.
-_MAX_PASSES = 8
-_TOLERANCE = 0.1
+#: Steps without a prior, whose half-to-half covariance gives its width.
+_FREE_ITERATIONS = 2
 
 
 def _refine_half(
@@ -36,7 +33,7 @@ def _refine_half(
     """
     One half's refinement, in a process of its own.
 
-    Sends ``("free", groups, corrections)`` after the passes without a prior,
+    Sends ``("free", groups, corrections)`` after the steps without a prior,
     waits for the prior's width, and sends ``("done", groups, corrections,
     dfu, dfv, dfang, rows, passes)`` once converged; ``("error", traceback)``
     if anything fails. The width is all the halves share.
@@ -79,23 +76,28 @@ def _refine_half(
         def corrections() -> np.ndarray:
             return refiner.offset.detach().cpu().numpy()
 
-        passes: list[dict[str, float]] = []
-        tau: tuple[float, float] | None = None
-        for i in range(_MAX_PASSES):
-            if i == _FREE_PASSES:
-                pipe.send(("free", groups, corrections()))
-                tau = pipe.recv()
-                if tau is None:
-                    return
-            start = time.time()
-            done = refiner.step(tau)
-            passes.append({**vars(done), "seconds": time.time() - start})
+        def stage(name: str, **options: Any) -> dict[str, Any]:
+            start, shown = time.time(), [0.0]
+
+            def report(done: float) -> None:
+                if done - shown[0] >= 0.25 and done < 1.0:
+                    shown[0] = done
+                    console.print(f"  half {half}  {name}: {done:.0%}")
+
+            result = refiner.refine(report=report, **options)
+            seconds = time.time() - start
             console.print(
-                f"  half {half}  pass {i + 1}: RMS step {done.rms_step:.2f} Å"
-                f"  |  {format_elapsed(time.time() - start)}"
+                f"  half {half}  {name}: {result.iterations:.1f} steps per group, "
+                f"last RMS step {result.rms_step:.2f} Å  |  {format_elapsed(seconds)}"
             )
-            if tau is not None and done.rms_step < _TOLERANCE:
-                break
+            return {"stage": name, **vars(result), "seconds": seconds}
+
+        passes = [stage("measuring errors", max_iterations=_FREE_ITERATIONS)]
+        pipe.send(("free", groups, corrections()))
+        tau: tuple[float, float] | None = pipe.recv()
+        if tau is None:
+            return
+        passes.append(stage("refining", tau=tau))
         ctf = {k: v.numpy() for k, v in model.refined_ctf().items()}
         result = (ctf["dfu"], ctf["dfv"], ctf["dfang"], rows, passes)
         pipe.send(("done", groups, corrections(), *result))
@@ -167,10 +169,10 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
 
     Notes
     -----
-    Each half is refined against its own map. The first passes run without a
+    Each half is refined against its own map. The first steps run without a
     prior; the covariance between the two halves' corrections then gives the
     spread of the real errors, which becomes the standard deviation of the
-    prior for the passes that follow. That number is all the halves exchange.
+    prior for the steps that follow. That number is all the halves exchange.
 
     Raises
     ------

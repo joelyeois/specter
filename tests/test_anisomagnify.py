@@ -164,3 +164,33 @@ def test_the_batched_transform_has_a_consistent_adjoint() -> None:
     (gx,) = torch.autograd.grad((y * r).sum(), x)
     lhs, rhs = float((y * r).sum()), float((x * gx).sum())
     assert abs(lhs - rhs) < 1e-8 * max(abs(lhs), 1.0)
+
+
+@pytest.mark.parametrize("shape", [(5, 24, 24), (4, 24, 25), (3, 25, 24), (2, 25, 25)])
+def test_images_transformed_in_pairs_do_not_mix(shape: tuple[int, int, int]) -> None:
+    """
+    Images sharing a matrix are packed two to a transform. White noise fills
+    the Nyquist coefficients, whose lone copy on an even axis would leak each
+    image into its partner by about 0.04; the reference sums each image's own
+    DFT directly, which the transform matches to its accuracy of 1e-6.
+    """
+    n, h, w = shape
+    g = torch.Generator().manual_seed(5)
+    x = torch.randn(shape, generator=g, dtype=torch.float64)
+    warped = _detector().anisomagnify(x.to(DEVICE), A_PLAIN.expand(n, 2, 2).to(DEVICE))
+
+    centre = torch.tensor([(w - 1) / 2, (h - 1) / 2], dtype=torch.float64)
+    half = torch.tensor([w / 2, h / 2], dtype=torch.float64)
+    yy, xx = torch.meshgrid(
+        torch.arange(h).double(), torch.arange(w).double(), indexing="ij"
+    )
+    pixel = torch.stack([xx.flatten(), yy.flatten()], -1) - centre
+    u = pixel @ (half[:, None] * A_PLAIN / half).T + centre
+    ky = torch.fft.fftfreq(h, 1 / h).double()
+    kx = torch.fft.fftfreq(w, 1 / w).double()
+    # At an even axis's lone Nyquist the frequency is -n / 2, as in the code.
+    wave_y = torch.exp(2j * torch.pi * u[:, 1:] * ky / h)
+    wave_x = torch.exp(2j * torch.pi * u[:, :1] * kx / w)
+    spectrum = torch.fft.fft2(x)
+    expected = torch.einsum("pa,nab,pb->np", wave_y, spectrum, wave_x).real / (h * w)
+    torch.testing.assert_close(warped.cpu().reshape(n, -1), expected, rtol=0, atol=1e-5)

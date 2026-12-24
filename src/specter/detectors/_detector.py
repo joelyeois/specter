@@ -106,6 +106,39 @@ _ANISOMAG_GROUP_COST = 3
 _ANISOMAG_BATCHED_EPS = {torch.float32: 1e-5, torch.float64: 1e-12}
 
 
+def _pack_pairs(coeffs: torch.Tensor) -> torch.Tensor:
+    """
+    Pairs of real images' centred spectra as one, ``a + i b``, shape (ceil(B / 2), ...).
+
+    A real image's interpolant is real, so the packed spectrum's interpolant
+    has the first image's as its real part and the second's as its imaginary
+    part. On an even axis that needs the coefficient at ``-n / 2`` shared
+    equally with ``+n / 2``, or its interpolant is complex and leaks into the
+    partner; the axis then has ``n + 1`` coefficients, about the same centre.
+    The shared spectrum's interpolant is the real part of the original's.
+    An odd last image is packed with zeros.
+    """
+    corner = coeffs[:, :1, :1]
+    even = [size % 2 == 0 for size in coeffs.shape[1:]]
+    for axis in (1, 2):
+        if even[axis - 1]:
+            edge = 0.5 * coeffs.narrow(axis, 0, 1)
+            inner = coeffs.narrow(axis, 1, coeffs.shape[axis] - 1)
+            coeffs = torch.cat([edge, inner, edge], dim=axis)
+    if all(even):
+        # Halving along both axes leaves a quarter on each corner. The real
+        # part of the corner's wave needs a half on two opposite ones.
+        signs = []
+        for size in coeffs.shape[1:]:
+            sign = torch.zeros(size, device=coeffs.device, dtype=coeffs.real.dtype)
+            sign[0], sign[-1] = 1.0, -1.0
+            signs.append(sign)
+        coeffs = coeffs + 0.25 * corner * signs[0][:, None] * signs[1]
+    if coeffs.shape[0] % 2:
+        coeffs = torch.cat([coeffs, torch.zeros_like(coeffs[:1])])
+    return coeffs[0::2] + 1j * coeffs[1::2]
+
+
 def _warp_grouped(
     coeffs: torch.Tensor,
     groups: torch.Tensor,
@@ -118,7 +151,7 @@ def _warp_grouped(
     `Detector.anisomagnify`'s warp as one 2D transform per distinct matrix.
 
     Images sharing a matrix share their sample points, which are set once
-    for the group.
+    for the group, and go through the transform two at a time (`_pack_pairs`).
     """
     from ..nufft import sample_transform
 
@@ -130,8 +163,9 @@ def _warp_grouped(
         # sum_m F[m] exp(+2 pi i m . u / box) is the transform at -u / box,
         # which is 1-periodic: wrapped into [-1/2, 1/2) for the NUFFT.
         q = -u / box
-        vals = sample_transform(coeffs[idx], q - torch.round(q))
-        out[idx] = vals.real.reshape(-1, H, W) / (H * W)
+        vals = sample_transform(_pack_pairs(coeffs[idx]), q - torch.round(q))
+        pairs = torch.stack([vals.real, vals.imag], dim=1).reshape(-1, H, W)
+        out[idx] = pairs[: len(idx)] / (H * W)
     return out
 
 

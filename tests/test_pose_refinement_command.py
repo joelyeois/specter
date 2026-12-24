@@ -19,7 +19,7 @@ from specter.config import PoseRefinementConfig
 from specter.ghostbuster import Reconstructor
 from specter.ghostbuster._pose_refinement import PoseRefiner
 from specter.imaging import CTF, Poses
-from specter.settings import Propagation
+from specter.settings import Optics, Propagation
 
 BOX, VOXEL, DOSE, N = 32, 1.5, 1600.0, 16
 
@@ -155,6 +155,67 @@ def test_batching_does_not_change_the_refinement():
     PoseRefiner(many, images, 2.2 * VOXEL, batchsize=5).refine()
     assert torch.allclose(one.rotations, many.rotations, atol=1e-4)
     assert torch.allclose(one.translations, many.translations, atol=1e-3)
+
+
+def test_the_default_batch_follows_the_volume_when_every_pose_is_one():
+    """
+    Under multislice a stencil pose is a whole posed volume: a batch scaled
+    by the image area alone ran a 44 GiB GPU out of memory at a box of 560.
+    """
+    from specter.ghostbuster._pose_refinement import _default_batchsize
+
+    assert _default_batchsize(432, "surface") == 32
+    assert _default_batchsize(560, "surface") == 19
+    assert _default_batchsize(560, "exact") == 1
+    assert _default_batchsize(128, "exact") < _default_batchsize(128, "surface")
+
+
+@pytest.mark.parametrize(
+    "scattering_model, optics",
+    [
+        ("rytov", Optics()),
+        ("rytov", Optics(aberration_backend="legacy")),
+        ("rytov", Optics(phase_plate="volta", phase_plate_cuton=0.02)),
+        ("firstborn", Optics()),
+        ("projection", Optics()),
+        ("multislice", Optics()),
+        ("ctf", Optics()),
+    ],
+)
+def test_a_reused_transfer_function_gives_the_forward_models_images(
+    scattering_model: str, optics: Optics
+):
+    """
+    The transfer function read off a point's response, against the forward
+    model evaluating its own, whatever the scattering model and the optics.
+    """
+    poses, ctf = _truth()
+    params = dict(ctf.params) | {
+        "phaseshift": torch.linspace(0.2, 1.2, N),
+        "tiltx": torch.full((N,), 2e-4),
+    }
+    model = Reconstructor(
+        _volume(),
+        VOXEL,
+        poses.quaternions,
+        poses.shifts,
+        params,
+        300.0,
+        DOSE,
+        bfactor=20.0,
+        propagation=Propagation(scattering_model=scattering_model),
+        optics=optics,
+        micro_batchsize=None,
+    )
+    refiner = PoseRefiner(model, torch.zeros(N, BOX, BOX), 2.2 * VOXEL)
+    idx = torch.arange(3, 9)
+    twice = idx.repeat(2)
+    waves = refiner._waves(model.rotations[twice], model.translations[twice])
+    images = refiner._images(waves, idx, refiner._transfer(idx))
+    expected = model(idx).detach()
+    contrast = (expected - expected.mean()).std()
+    for part in images.unflatten(0, (2, len(idx))):
+        assert (part - expected).abs().max() < 1e-3 * contrast
 
 
 def _columns(

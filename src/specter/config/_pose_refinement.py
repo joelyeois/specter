@@ -95,7 +95,8 @@ class PoseRefinementConfig:
         None,
         help=(
             "Particles per forward pass, each posed four times. Unset: 32 at a "
-            "box of 432, scaled by the image area (about 6 GiB)."
+            "box of 432, scaled by the image area (about 6 GiB); under multislice, "
+            "what fits in about 8 GiB, and at least one."
         ),
         check="positive",
     )

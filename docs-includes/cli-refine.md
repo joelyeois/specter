@@ -109,7 +109,7 @@ specter refine poses [OPTIONS]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| two GPU indices (0,1), one per half. On one device the halves share it. |
-| `--batchsize` | `INTEGER` | _none_ | Particles per forward pass, each posed four times. Unset: 32 at a box of 432, scaled by the image area (about 6 GiB). |
+| `--batchsize` | `INTEGER` | _none_ | Particles per forward pass, each posed four times. Unset: 32 at a box of 432, scaled by the image area (about 6 GiB); under multislice, what fits in about 8 GiB, and at least one. |
 
 **Output & job tracking**{ #specter-refine-poses-output-job-tracking }
 

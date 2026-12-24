@@ -13,14 +13,15 @@ every scattering model and holds no graph.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import roma
 import torch
 
 from specter import logger
-from specter.imaging import Poses, Specimen
+from specter.imaging import ExitWave, Poses, Specimen
+from specter.imaging import _stages as stages
 
 from ._reconstructor import Reconstructor
 
@@ -37,9 +38,22 @@ _NOISE_PARTICLES = 2000
 #: its period under the finite-difference rotation; the one-sided stencil's
 #: gradient is then within about 2% of a central one's.
 _STENCIL_FRACTION = 1.0 / 64.0
+#: Memory the default batch may take when each pose is a posed volume, and what
+#: a pose takes per voxel (measured: 7.4 GiB for 224 poses of a box of 128).
+_VOLUME_BUDGET = 8 * 2**30
+_BYTES_PER_VOXEL = 17
 #: Initial Levenberg-Marquardt damping, its growth on a rejected step and its
 #: decay on an accepted one.
 _DAMPING = (1e-3, 10.0, 1.0 / 3.0)
+
+
+def _default_batchsize(box: int, rotate_mode: str | None) -> int:
+    """Particles per scatter call, four poses each, for a cubic map of side ``box``."""
+    batchsize = 32 * 432**2 / box**2
+    if rotate_mode != "surface":
+        # Every stencil pose is then a whole posed volume.
+        batchsize = min(batchsize, _VOLUME_BUDGET / (4 * _BYTES_PER_VOXEL * box**3))
+    return min(max(int(batchsize), 1), 128)
 
 
 @dataclass
@@ -55,7 +69,7 @@ class PoseRefinement:
     shift : torch.Tensor
         Total correction of the in-plane shift in Angstrom, shape (N, 2).
     covariance : torch.Tensor
-        Inverse of the Gauss-Newton matrix at the refined pose, shape
+        Inverse of the Gauss-Newton matrix of the last iteration, shape
         (N, 5, 5), rotation first: the covariance of the correction that the
         particle's own noise allows, in radians and Angstrom.
     """
@@ -92,8 +106,9 @@ class PoseRefiner:
     batchsize : int, optional
         Particles per scatter call, which poses each of them four times.
         Default 32 at a box of 432 under the surface rotation, scaled by the
-        image area, which takes about 6 GiB; a quarter of that under the
-        other rotation modes.
+        image area, which takes about 6 GiB. The other rotation modes hold a
+        volume per pose, so the default there is what fits in 8 GiB, and at
+        least one particle.
     """
 
     def __init__(
@@ -118,10 +133,7 @@ class PoseRefiner:
         height, width = images.shape[-2:]
         voxel = model.voxel_size
         if batchsize is None:
-            batchsize = int(32 * 432**2 / (height * width))
-            if model.propagation.rotate_mode != "surface":
-                batchsize //= 4
-            batchsize = min(max(batchsize, 1), 128)
+            batchsize = _default_batchsize(width, model.propagation.rotate_mode)
         self.batchsize: int = batchsize
         if radius is None:
             radius = 0.35 * width * voxel
@@ -146,21 +158,61 @@ class PoseRefiner:
         self._scatter: dict[str, Any] = asdict(model.propagation)
         self._start_rotations: torch.Tensor = model.rotations.detach().clone()
         self._start_shifts: torch.Tensor = model.translations.detach().clone()
+        #: One exit wave, for the grid and the reference plane all of them share.
+        self._like: ExitWave = self._waves(model.rotations[:1], model.translations[:1])
         self._weight: torch.Tensor = self._noise_weight(band)
 
     @torch.no_grad()
-    def _predict(
-        self, idx: torch.Tensor, quaternions: torch.Tensor, shifts: torch.Tensor
-    ) -> torch.Tensor:
-        """Particles ``idx`` predicted at the given poses, in the data's units."""
-        model = self.model
+    def _waves(self, quaternions: torch.Tensor, shifts: torch.Tensor) -> ExitWave:
+        """The map's exit waves at the given poses."""
         poses = Poses(quaternions, shifts, torch.arange(len(quaternions)))
-        waves = Specimen(self._volume, model.voxel_size).scatter(
-            poses, voltage=model.voltage, **self._scatter
+        return Specimen(self._volume, self.model.voxel_size).scatter(
+            poses, voltage=self.model.voltage, **self._scatter
         )
-        out = model.images_from_waves(waves, idx).float()
+
+    @torch.no_grad()
+    def _transfer(self, idx: torch.Tensor) -> torch.Tensor | None:
+        """
+        Each particle's transfer function on the image grid, shape (B, Y, X).
+
+        A particle keeps it through every stencil pose and iteration, and
+        evaluating it costs about as much as scattering. It is read off the
+        forward model as the transform of its response to a point, so no
+        aberration, phase plate or backend is treated separately here. None
+        for the linear model, whose stage returns a contrast and not a wave.
+        """
+        like = self._like
+        if like.linear:
+            return None
+        n = like.pad_nxy * like.oversample
+        point = like.array.new_zeros(len(idx), n, n)
+        point[:, 0, 0] = 1
+        probe = replace(like, array=point, ids=torch.arange(len(idx)))
+        return torch.fft.fft2(self.model.aberrate_waves(probe, idx).array)
+
+    @torch.no_grad()
+    def _images(
+        self, waves: ExitWave, idx: torch.Tensor, transfer: torch.Tensor | None
+    ) -> torch.Tensor:
+        """Images of ``waves``, whole sets of particles ``idx``, in the data's units."""
+        model = self.model
+        repeats = len(waves.ids) // len(idx)
+        every = idx.repeat(repeats)
+        if transfer is None:
+            waves = model.aberrate_waves(waves, every)
+        else:
+
+            def apply(wave: torch.Tensor, _: dict[str, torch.Tensor]) -> torch.Tensor:
+                spectrum = torch.fft.fft2(wave).unflatten(0, (repeats, len(idx)))
+                return torch.fft.ifft2((spectrum * transfer).flatten(0, 1))
+
+            array = stages.aberrate(
+                waves.array, apply, {}, waves.oversample, waves.pad_nxy
+            )
+            waves = replace(waves, array=array, aberrated=True)
+        out = model.images_from_aberrated(waves, every).float()
         level = model.dose * model.voxel_size**2
-        return level + model.scale[idx][:, None, None] * (out - level)
+        return level + model.scale[every][:, None, None] * (out - level)
 
     def _data(self, idx: torch.Tensor) -> torch.Tensor:
         """The measured images of particles ``idx``, on the model's device."""
@@ -176,9 +228,8 @@ class PoseRefiner:
         power = torch.zeros(rings, dtype=torch.float64, device=self.device)
         model = self.model
         for idx in chosen.split(4 * self.batchsize):
-            predicted = self._predict(
-                idx, model.rotations[idx], model.translations[idx]
-            )
+            waves = self._waves(model.rotations[idx], model.translations[idx])
+            predicted = self._images(waves, idx, None)
             square = torch.fft.fft2(self._data(idx) - predicted).abs().double().square()
             power.index_add_(0, self._ring.flatten(), square.sum(0).flatten())
         count = torch.bincount(self._ring.flatten(), minlength=rings) * len(chosen)
@@ -187,9 +238,27 @@ class PoseRefiner:
         return torch.where(band, 0.5 / mean, torch.zeros_like(mean))
 
     @torch.no_grad()
+    def _objective(
+        self,
+        idx: torch.Tensor,
+        data: torch.Tensor,
+        transfer: torch.Tensor | None,
+        quaternions: torch.Tensor,
+        shifts: torch.Tensor,
+        weight: torch.Tensor,
+    ) -> torch.Tensor:
+        """The objective (B,) alone; ``data`` is the images' transform."""
+        waves = self._waves(quaternions, shifts)
+        residual = data - torch.fft.fft2(self._images(waves, idx, transfer))
+        power = residual.real.square() + residual.imag.square()
+        return (weight * power).double().sum((-2, -1))
+
+    @torch.no_grad()
     def _normal_equations(
         self,
         idx: torch.Tensor,
+        data: torch.Tensor,
+        transfer: torch.Tensor | None,
         quaternions: torch.Tensor,
         shifts: torch.Tensor,
         weight: torch.Tensor,
@@ -201,15 +270,15 @@ class PoseRefiner:
             roma.quat_product(roma.rotvec_to_unitquat(axis.expand(b, 3)), quaternions)
             for axis in axes
         ]
-        predicted = self._predict(
-            idx.repeat(4), torch.cat(stencil), shifts.repeat(4, 1)
-        )
-        predicted = torch.fft.fft2(predicted).view(4, b, *predicted.shape[-2:])
+        waves = self._waves(torch.cat(stencil), shifts.repeat(4, 1))
+        predicted = torch.fft.fft2(self._images(waves, idx, transfer))
+        del waves
+        predicted = predicted.unflatten(0, (4, b))
         base = predicted[0]
         jacobian = torch.cat(
             [(predicted[1:] - base) / self._angle, self._ramp[:, None] * base]
         )
-        residual = torch.fft.fft2(self._data(idx)) - base
+        residual = data - base
         power = residual.real.square() + residual.imag.square()
         objective = (weight * power).double().sum((-2, -1))
         weighted = weight * jacobian
@@ -265,7 +334,7 @@ class PoseRefiner:
             Total correction, shape (B, 5): rotation vector in radians, then
             shift in Angstrom.
         covariance : torch.Tensor
-            Inverse Gauss-Newton matrix at the refined poses, shape (B, 5, 5).
+            Inverse Gauss-Newton matrix of the last iteration, shape (B, 5, 5).
         """
         model, device = self.model, self.device
         q = model.rotations[idx].clone()
@@ -280,15 +349,15 @@ class PoseRefiner:
         cap = (torch.deg2rad(torch.tensor(MAX_ROTATION_STEP)).item(), MAX_SHIFT_STEP)
         fitted: float | None = None
         weight = self._weight
-        # One evaluation more than there are steps: the last one only judges
-        # the last step.
-        for resolution in [*resolutions, resolutions[-1]]:
+        data = torch.fft.fft2(self._data(idx))
+        transfer = self._transfer(idx)
+        for resolution in resolutions:
             if resolution != fitted:
                 # A new band is a new objective: the current point is kept.
                 fitted = resolution
                 weight = self._weight * (self._k <= 1 / resolution)
                 best.fill_(float("inf"))
-            objective, g, m = self._normal_equations(idx, q, t, weight)
+            objective, g, m = self._normal_equations(idx, data, transfer, q, t, weight)
             better = objective <= best
             best = torch.where(better, objective, best)
             kept_q = torch.where(better[:, None], q, kept_q)
@@ -309,6 +378,10 @@ class PoseRefiner:
                 roma.rotvec_to_unitquat(step[:, :3].to(kept_q.dtype)), kept_q
             )
             t = kept_t + step[:, 3:].to(kept_t.dtype)
+        # The last step has only to be judged, which needs no derivatives.
+        better = self._objective(idx, data, transfer, q, t, weight) <= best
+        kept_q = torch.where(better[:, None], q, kept_q)
+        kept_t = torch.where(better[:, None], t, kept_t)
         model.rotations[idx] = kept_q
         model.translations[idx] = kept_t
         return self._correction(idx, kept_q, kept_t), torch.linalg.inv(kept_m)

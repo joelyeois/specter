@@ -83,12 +83,13 @@ its damping $\lambda$ is raised. A step is limited to 1° and 2 Å.
 
 The derivative in each rotation component is a finite difference of the
 forward model, and the four poses of a particle are computed in one
-scattering call. The derivative in the shift is exact: the image is displaced
+scattering call. The transfer function of a particle does not depend on its
+pose and is computed once. The derivative in the shift is exact: the image is displaced
 by the shift, so its derivative is a phase ramp on the predicted image.
 Nothing is back-propagated, so the refinement runs under every scattering
 model and its memory does not grow with the model's depth.
 
-The inverse of $J^\mathsf{T} W J$ at the refined pose is the covariance that the
+The inverse of $J^\mathsf{T} W J$ in the last iteration is the covariance that the
 noise of the particle allows. On simulated particles refined from their true
 poses, the RMS displacement equals the value it predicts.
 
@@ -112,15 +113,18 @@ $1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
 | Refined twice | 1.581 | 0.742, 0.530, 0.344 |
 
 A second round against the new half maps moved the poses by 0.01° and did not
-change the map. The refinement took 26 ms per particle and 5.6 GiB on one
+change the map. The refinement takes 17 ms per particle and 5.8 GiB on one
 GPU per half.
 
 A particle whose pose is far outside the capture range is not recovered and
 is left near where it started. `--start_resolution` widens that range to a
 few degrees and no further.
 
-Multislice is supported and is about thirty times slower per particle than
-the Rytov model at the same box.
+Multislice is supported, but it is much slower and has not been found to give
+different poses. On 300 particles of the P22 capsid (EMPIAR-10083, 650 Å across,
+300 kV, a box of 560, fitted to 3.5 Å), refined against one map under both
+models, the poses differed by 0.002° and 0.003 Å RMS, against 0.05° and 0.13 Å
+for noise alone. Multislice took 3.2 s per particle and the Rytov model 44 ms.
 
 The `.cs` file must assign its particles to two half-sets and must hold the
 image columns (`blob/idx`).

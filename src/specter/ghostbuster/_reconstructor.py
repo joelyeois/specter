@@ -586,8 +586,14 @@ class Reconstructor(_BaseReconstructor):
         torch.Tensor
             Simulated images, shape (B, H, W).
         """
+        return self.images_from_aberrated(self.aberrate_waves(waves, idx), idx)
+
+    def aberrate_waves(
+        self, waves: ExitWave, idx: torch.Tensor | int | slice
+    ) -> ExitWave:
+        """`images_from_waves`' first stage: the particles' transfer functions."""
         bfactor = self.bfactor_per_particle
-        waves = waves.apply_ctf(
+        return waves.apply_ctf(
             self._ctf(idx),
             bfactor=None if bfactor is None else bfactor[idx],
             backend=self.optics.aberration_backend,
@@ -595,6 +601,11 @@ class Reconstructor(_BaseReconstructor):
             phase_plate=self.optics.phase_plate,
             phase_plate_cuton=self.optics.phase_plate_cuton,
         )
+
+    def images_from_aberrated(
+        self, waves: ExitWave, idx: torch.Tensor | int | slice
+    ) -> torch.Tensor:
+        """`images_from_waves`' second stage: intensity and detection."""
         anisomag = None if self.anisomag is None else self.anisomag[idx]
         return (
             waves.intensity(cc=None)

@@ -182,6 +182,23 @@ into a RELION 3.1 `.star`. It converts metadata only and leaves the image
 stacks where they are; `--image_basename` writes image paths in the form
 CryoSPARC's particle importer expects.
 
+A symmetric structure gives every particle several equivalent poses, which
+predict the same image. RELION samples one asymmetric unit of view directions,
+and its local searches start at a wrong in-plane angle for a pose recorded
+outside it, without reporting an error. The converter therefore writes each
+pose as the equivalent one inside RELION's unit. It reads the symmetry from
+the `job.json` files of the CryoSPARC project that holds the `.cs` file and
+prints what it found, together with the `--sym` value to use in RELION.
+`--symmetry` gives the group for a file copied out of its project, and
+`--symmetry C1` leaves the poses unchanged. Poses of a symmetry-expanded or
+symmetry-relaxed set are left unchanged, since their copies are distinct.
+
+CryoSPARC's `I` is RELION's `I1`. For a dihedral group of odd order, such as
+D7, the two programs place the 2-fold axis 90° apart, so the converted poses
+belong to the map turned by 90° about z. RELION's own local search is less
+reliable where the asymmetric unit surrounds the pole, which affects `I2`
+most.
+
 The command does not fit a B-factor, a potential scale or a coincidence
 radius to the classification. A fitted value of any of these compensates for
 something the model lacks, and the report names the residual instead.

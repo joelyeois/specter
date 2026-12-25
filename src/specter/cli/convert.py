@@ -56,6 +56,13 @@ def build_convert_group() -> click.RichGroup:
         "filename, so use this when importing back into CryoSPARC.",
     )
     @click.option(
+        "--symmetry",
+        default=None,
+        help="The structure's symmetry, as CryoSPARC names it (I, D7, C4). "
+        "Found by itself when CSFILE is in its CryoSPARC project; needed only "
+        "for a file copied elsewhere. C1 writes the poses as they are.",
+    )
+    @click.option(
         "--overwrite",
         "-f",
         is_flag=True,
@@ -68,6 +75,7 @@ def build_convert_group() -> click.RichGroup:
         passthrough: str | None,
         image_prefix: str | None,
         image_basename: bool,
+        symmetry: str | None,
         overwrite: bool,
     ) -> None:
         """Convert a CryoSPARC particle .cs file to a RELION .star file.
@@ -89,6 +97,11 @@ def build_convert_group() -> click.RichGroup:
         shift, half-set labels, micrograph names and the per-particle scale
         factor go into `particles`; beam tilt, trefoil, tetrafoil and
         anisotropic magnification go into `optics`, where RELION reads them.
+
+        Poses of a symmetric structure are written as the equivalent copies
+        RELION expects, which predict the same images: a local refinement in
+        RELION goes wrong without an error on the others. The symmetry is read
+        from the CryoSPARC project, and what was found is printed.
         """
         # Checked here rather than in the library call so that the guard is
         # the command line's, where a clobbered file is unrecoverable and
@@ -108,7 +121,10 @@ def build_convert_group() -> click.RichGroup:
                 image_prefix=image_prefix,
                 image_basename=image_basename,
                 overwrite=True,
+                symmetry=symmetry,
             )
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
         except KeyError as exc:
             # A .cs missing the columns this needs is the user's input being
             # wrong, not a crash. args[0] avoids KeyError's repr quoting.

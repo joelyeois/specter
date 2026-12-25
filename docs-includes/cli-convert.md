@@ -38,6 +38,11 @@ shift, half-set labels, micrograph names and the per-particle scale
 factor go into `particles`; beam tilt, trefoil, tetrafoil and
 anisotropic magnification go into `optics`, where RELION reads them.
 
+Poses of a symmetric structure are written as the equivalent copies
+RELION expects, which predict the same images: a local refinement in
+RELION goes wrong without an error on the others. The symmetry is read
+from the CryoSPARC project, and what was found is printed.
+
 ```text
 specter convert cs2star [OPTIONS] CSFILE STARFILE_PATH
 ```
@@ -56,4 +61,5 @@ specter convert cs2star [OPTIONS] CSFILE STARFILE_PATH
 | `--passthrough`, `-p` | `FILE` | _none_ | The job's *_passthrough_particles.cs, for jobs that split the image address and the pose/CTF across two files. |
 | `--image_prefix` | `DIRECTORY` | _none_ | Prepended to each image path. CryoSPARC records them relative to the project directory, so pass that directory to get a .star readable from anywhere. |
 | `--image_basename` | flag | `False` | Write image paths as bare filenames. CryoSPARC's particle importer takes the stack directory separately and matches on filename, so use this when importing back into CryoSPARC. |
+| `--symmetry` | `TEXT` | _none_ | The structure's symmetry, as CryoSPARC names it (I, D7, C4). Found by itself when CSFILE is in its CryoSPARC project; needed only for a file copied elsewhere. C1 writes the poses as they are. |
 | `--overwrite`, `-f` | flag | `False` | Overwrite the output file if it already exists. |

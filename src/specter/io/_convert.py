@@ -67,6 +67,11 @@ from cryosparc.dataset import Dataset
 from rich.console import Console
 
 from ..constants import energy_to_wavelength
+from ._asymmetric_unit import (
+    find_pose_symmetry,
+    relion_symmetry_name,
+    to_relion_asymmetric_unit,
+)
 
 _console = Console()
 
@@ -159,9 +164,15 @@ def _as_str_array(values: Any) -> list[str]:
     return [v.decode() if isinstance(v, bytes) else str(v) for v in values]
 
 
-def _euler_degrees(pose: np.ndarray) -> np.ndarray:
-    """``alignments3D/pose`` (Rodrigues rotvec) to RELION ZYZ Euler degrees."""
+def _euler_degrees(pose: np.ndarray, symmetry: str = "C1") -> np.ndarray:
+    """
+    ``alignments3D/pose`` (Rodrigues rotvec) to RELION ZYZ Euler degrees.
+
+    Under a ``symmetry`` each pose becomes its equivalent inside RELION's
+    asymmetric unit (`to_relion_asymmetric_unit`).
+    """
     R = roma.rotvec_to_rotmat(torch.as_tensor(pose, dtype=torch.float64))
+    R = to_relion_asymmetric_unit(R, symmetry)
     return roma.rotmat_to_euler("ZYZ", R, degrees=True).numpy()
 
 
@@ -275,15 +286,16 @@ def _particles_table(
     group_ids: np.ndarray,
     image_prefix: str | None = None,
     image_basename: bool = False,
+    symmetry: str = "C1",
 ) -> pd.DataFrame:
-    """Per-particle pose, CTF and image-address columns."""
+    """Per-particle pose, CTF and image-address columns; ``symmetry`` as RELION names it."""
     psize = np.asarray(dataset["alignments3D/psize_A"], dtype=np.float64)
     shift_px = np.asarray(dataset["alignments3D/shift"], dtype=np.float64)
     origins = shift_px * psize[:, None]
     if _has(dataset, "ctf/shift_A"):
         origins = origins - np.asarray(dataset["ctf/shift_A"], dtype=np.float64)
 
-    euler = _euler_degrees(np.asarray(dataset["alignments3D/pose"]))
+    euler = _euler_degrees(np.asarray(dataset["alignments3D/pose"]), symmetry)
     idx = np.asarray(dataset["blob/idx"], dtype=np.int64)
     paths = _as_str_array(dataset["blob/path"])
     # Stripping before prefixing so the two compose into a full relocation.
@@ -339,6 +351,54 @@ def _particles_table(
     return pd.DataFrame(columns)
 
 
+def _relion_symmetry(csfile_path: str, symmetry: str | None) -> str:
+    """
+    The group to move the poses under, in RELION's name; reports the choice.
+
+    ``"C1"``, which leaves the poses alone, when none was given or found.
+    """
+    source = "as given"
+    if symmetry is None:
+        found = find_pose_symmetry(csfile_path)
+        if found is None:
+            _console.print(
+                "  [yellow]symmetry unknown[/yellow]: no CryoSPARC job.json leads to "
+                "the refinement. The poses are written as they are.\n"
+                "  If the structure is symmetric, pass --symmetry: a local search in "
+                "RELION otherwise goes wrong without an error."
+            )
+            return "C1"
+        if found.distinct:
+            _console.print(
+                f"  poses written as they are: {found.distinct} ({found.job})"
+            )
+            return "C1"
+        symmetry, source = found.symmetry, f"from {found.job}"
+        try:
+            relion_symmetry_name(symmetry)
+        except ValueError:
+            _console.print(
+                f"  [yellow]symmetry {symmetry} ({source}) is not one RELION's "
+                "asymmetric unit is known for[/yellow]; the poses are written as they are."
+            )
+            return "C1"
+    name = relion_symmetry_name(symmetry)
+    if name == "C1":
+        _console.print(f"  symmetry C1 ({source}): poses written as they are")
+        return name
+    turned = name[0] == "D" and int(name[1:]) % 2 == 1
+    _console.print(
+        f"  symmetry {symmetry} ({source}): poses moved to RELION's equivalent "
+        f"copies; use --sym {name} there"
+        + (
+            "\n  the map turns by 90 degrees about z, to RELION's 2-fold axis"
+            if turned
+            else ""
+        )
+    )
+    return name
+
+
 def convert_csfile_to_starfile(
     csfile_path: str,
     star_path: str,
@@ -346,6 +406,7 @@ def convert_csfile_to_starfile(
     image_prefix: str | None = None,
     image_basename: bool = False,
     overwrite: bool = True,
+    symmetry: str | None = None,
 ) -> None:
     """
     Convert a CryoSPARC particle ``.cs`` file to a RELION 3.1 ``.star`` file.
@@ -385,6 +446,15 @@ def convert_csfile_to_starfile(
         two compose into a full relocation. Default is False.
     overwrite : bool, optional
         Overwrite ``star_path`` if it exists. Default is True.
+    symmetry : str, optional
+        The structure's symmetry, named as CryoSPARC names it (``"I"``,
+        ``"D7"``, ``"C4"``). Each pose is written as the equivalent one inside
+        the asymmetric unit RELION samples, without which a local search in
+        RELION starts at a wrong in-plane angle and reports no error; for Dn
+        with n odd the map's frame also turns by 90 degrees about z, from
+        CryoSPARC's axes to RELION's. Default None finds it in the
+        ``job.json`` files of the CryoSPARC project the ``.cs`` file lies in,
+        and says on screen what was found. ``"C1"`` writes the poses as they are.
 
     Notes
     -----
@@ -421,7 +491,14 @@ def convert_csfile_to_starfile(
 
     n = len(np.asarray(dataset["alignments3D/psize_A"]))
     optics, group_ids = _group_optics(_optics_per_particle(dataset, n))
-    particles = _particles_table(dataset, n, group_ids, image_prefix, image_basename)
+    particles = _particles_table(
+        dataset,
+        n,
+        group_ids,
+        image_prefix,
+        image_basename,
+        _relion_symmetry(csfile_path, symmetry),
+    )
 
     starfile.write(
         {"optics": optics, "particles": particles}, star_path, overwrite=overwrite

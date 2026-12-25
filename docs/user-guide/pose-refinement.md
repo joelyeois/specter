@@ -110,20 +110,38 @@ Each half is refined against its own half map and the halves exchange
 nothing, so the half-map FSC of the second reconstruction remains a fair
 measure.
 
+## Measured gains
+
+Three icosahedral capsids were refined once with the Rytov model, starting
+from CryoSPARC's poses. The rotation corrections were 3.3 to 3.8
+times the size that noise alone would give, and the shift corrections about
+twice:
+
+| Dataset | Particles | Rotations moved, noise alone | Shifts moved, noise alone |
+|---|---|---|---|
+| EMPIAR-10551 | 39,647 | 0.15°, 0.04° | 0.07 Å, 0.04 Å |
+| EMPIAR-12391 | 23,342 | 0.15°, 0.04° | 0.09 Å, 0.06 Å |
+| EMPIAR-10083 | 47,911 | 0.15°, 0.05° | 0.26 Å, 0.12 Å |
+
+The bands of the map-to-model FSC are those around the resolution $r$ of the
+first map ($1.26\,r$ to $1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
+
+| Dataset | Mask-corrected resolution (Å), before and after | Map-to-model FSC, before | After |
+|---|---|---|---|
+| EMPIAR-10551, $r = 1.60$ Å | 1.603, 1.583 | 0.727, 0.487, 0.298 | 0.742, 0.529, 0.343 |
+| EMPIAR-12391, $r = 2.16$ Å | 2.169, 2.149 | 0.443, 0.279, 0.113 | 0.451, 0.302, 0.134 |
+| EMPIAR-10083, $r = 3.20$ Å | 3.203 and 3.225, 3.102 | 0.562, 0.340, 0.151 | 0.597, 0.399, 0.212 |
+
+The map before refinement was reconstructed twice from different seeds. The
+two resolutions agreed to 0.001 Å on the first two datasets and are both given
+for the third. A second round on EMPIAR-10551 moved the poses by 0.01° and did
+not change the map.
+
 ## Limitations
 
-The gain depends on how wrong the input poses are. One dataset has been
-measured: EMPIAR-10551, 39,647 particles at a box of 432, with the Rytov
-model, starting from CryoSPARC's poses. The rotations moved by 0.15° RMS and
-the shifts by 0.07 Å, against 0.04° and 0.04 Å for noise alone. The bands are
-those below the resolution $r = 1.60$ Å of the first map ($1.26\,r$ to
-$1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
-
-| Poses | Mask-corrected resolution (Å) | Map-to-model FSC in the three bands |
-|---|---|---|
-| CryoSPARC | 1.603 | 0.727, 0.487, 0.298 |
-| Refined once | 1.583 | 0.742, 0.529, 0.343 |
-| Refined twice | 1.581 | 0.742, 0.530, 0.344 |
+The gain depends on how wrong the input poses are. All three datasets measured
+are icosahedral capsids. In a structure of lower symmetry or mass, each
+particle determines its pose less precisely.
 
 The finite-difference derivatives are approximate, within about 2% for the
 rotations. The phase ramp is exact only without an anisotropic-magnification
@@ -131,9 +149,8 @@ matrix: a magnified image is not periodic at the edge of its box, and the
 derivative was about 7% off on EMPIAR-10551. Such an error changes the steps
 taken more than the pose they converge to.
 
-A second round against the new half maps moved the poses by 0.01° and did not
-change the map. The refinement takes 17 ms per particle and 5.8 GiB on one
-GPU per half.
+The refinement takes 17 ms per particle and 5.8 GiB on one GPU per half at a
+box of 432.
 
 A particle whose pose is far outside the capture range is not recovered and
 is left near where it started. `--start_resolution` widens that range to a

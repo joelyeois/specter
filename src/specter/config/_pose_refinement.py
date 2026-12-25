@@ -127,6 +127,14 @@ class PoseRefinementConfig:
             "with."
         ),
     )
+    jacobian: Literal["finite_difference", "forward_mode"] = setting(
+        "finite_difference",
+        help=(
+            "How the images' derivatives by the pose are computed. 'forward_mode' "
+            "is automatic differentiation of the forward model: it gives the same "
+            "poses and is about 2.5 times slower (more under multislice)."
+        ),
+    )
 
 
 POSE_REFINEMENT_HELP: dict[str, str] = help_of(PoseRefinementConfig)

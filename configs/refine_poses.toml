@@ -28,3 +28,4 @@ device = "cuda"   # "0,1" puts each half on its own GPU
 [advanced]   # as in the reconstruction
 scattering_model = "rytov"
 ews_curvature_sign = "negative"
+# jacobian = "forward_mode"   # automatic differentiation: the same poses, slower

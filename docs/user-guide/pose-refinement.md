@@ -81,13 +81,26 @@ for every particle. A step is kept where it lowered that particle's
 objective. Where it did not, the particle returns to its previous pose and
 its damping $\lambda$ is raised. A step is limited to 1° and 2 Å.
 
-The derivative in each rotation component is a finite difference of the
-forward model, and the four poses of a particle are computed in one
-scattering call. The transfer function of a particle does not depend on its
-pose and is computed once. The derivative in the shift is exact: the image is displaced
-by the shift, so its derivative is a phase ramp on the predicted image.
-Nothing is back-propagated, so the refinement runs under every scattering
-model and its memory does not grow with the model's depth.
+The derivatives $J$ are computed in one of two ways, chosen by `--jacobian`:
+
+- **`finite_difference`** (default). The derivative in each rotation component
+  is a finite difference of the forward model, and the four poses of a
+  particle are computed in one scattering call. The derivative in the shift is
+  a phase ramp on the predicted image, since the image is displaced by the
+  shift.
+- **`forward_mode`**. The derivatives in all five components come from
+  forward-mode automatic differentiation of the forward model. They agree with
+  backpropagation to the precision of the transforms.
+
+The two give the same poses. On 1,000 particles of EMPIAR-10551 iterated to
+convergence they differed by 0.001° and 0.003 Å RMS, against 0.04° and 0.04 Å for
+noise alone. Forward mode takes about 2.5 times as long under the Rytov model
+and 5 to 9 times as long under multislice, so it serves to verify the default
+or to refine by automatic differentiation where that is the aim.
+
+Neither method back-propagates, so the refinement runs under every scattering
+model and its memory does not grow with the model's depth. The transfer
+function of a particle does not depend on its pose and is computed once.
 
 The inverse of $J^\mathsf{T} W J$ in the last iteration is the covariance that the
 noise of the particle allows. On simulated particles refined from their true
@@ -111,6 +124,12 @@ $1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
 | CryoSPARC | 1.603 | 0.727, 0.487, 0.298 |
 | Refined once | 1.583 | 0.742, 0.529, 0.343 |
 | Refined twice | 1.581 | 0.742, 0.530, 0.344 |
+
+The finite-difference derivatives are approximate, within about 2% for the
+rotations. The phase ramp is exact only without an anisotropic-magnification
+matrix: a magnified image is not periodic at the edge of its box, and the
+derivative was about 7% off on EMPIAR-10551. Such an error changes the steps
+taken more than the pose they converge to.
 
 A second round against the new half maps moved the poses by 0.01° and did not
 change the map. The refinement takes 17 ms per particle and 5.8 GiB on one

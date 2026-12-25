@@ -125,3 +125,4 @@ specter refine poses [OPTIONS]
 | --- | --- | --- | --- |
 | `--scattering_model` | `multislice` \| `rytov` \| `firstborn` \| `projection` \| `ctf` | `rytov` | Forward model, the one the half maps were reconstructed with. |
 | `--ews_curvature_sign` | `negative` \| `positive` | `negative` | Ewald-sphere curvature sign, the one the half maps were reconstructed with. |
+| `--jacobian` | `finite_difference` \| `forward_mode` | `finite_difference` | How the images' derivatives by the pose are computed. 'forward_mode' is automatic differentiation of the forward model: it gives the same poses and is about 2.5 times slower (more under multislice). |

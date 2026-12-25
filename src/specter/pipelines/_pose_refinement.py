@@ -68,7 +68,11 @@ def _refine_half(
         )
         model = model.to(torch.device(device))
         refiner = PoseRefiner(
-            model, images, config.max_resolution, batchsize=config.batchsize
+            model,
+            images,
+            config.max_resolution,
+            batchsize=config.batchsize,
+            jacobian=config.jacobian,
         )
         rows = extract_parameters_from_csfile(
             config.cs_path, halfset=half, n_particles=config.n_particles

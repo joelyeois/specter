@@ -24,11 +24,12 @@ applied by rotating exactly give the same image to rounding.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import roma
 import torch
 
-from ..nufft import sample_transform
+from ..nufft import sample_adjoint, sample_transform
 from ..options import EwaldSphereSign
 
 __all__ = ["SURFACE_MODELS", "surface_slice_sum"]
@@ -98,8 +99,8 @@ def surface_slice_sum(
     its change with the rotation is ``grad V^(R q) . (dR q)``. Each component
     of ``grad V^`` is itself a transform, of the volume weighted by one of its
     centred coordinates (``-2 pi i x V``), evaluated at the same points; the
-    three are computed, in one batched NUFFT, only when ``quaternions``
-    requires a gradient.
+    three are computed, in one batched NUFFT, only when a derivative by the
+    pose is taken, backwards or forwards (`_PosedSamples`).
     """
     nz, ny, nx = volume.shape
     if pad_nxy < max(nx, ny) or (pad_nxy - nx) % 2 or (pad_nxy - ny) % 2:
@@ -119,14 +120,8 @@ def surface_slice_sum(
     inside = torch.nonzero((q * dx).norm(dim=-1) < 0.5).flatten()
     rot = roma.unitquat_to_rotmat(quaternions.to(device, torch.float64))
     rotated = torch.einsum("bij,mj->bmi", rot, q[inside]) * dx  # R q, cycles/voxel
-    points = rotated.detach().reshape(-1, 3)
     batch = len(rot)
-    sampled = sample_transform(volume, points)
-    if rotated.requires_grad:
-        # Zero in value, so the spectrum is unchanged; its derivative is the
-        # first-order change of V^(R q) with the points, and so with the pose.
-        moved = (rotated.reshape(-1, 3) - points).to(sampled.real.dtype)
-        sampled = sampled + (moved * _transform_gradient(volume, points)).sum(-1)
+    sampled = _PosedSamples.apply(volume, rotated.reshape(-1, 3))
     values = sampled.new_zeros(batch, pad_nxy * pad_nxy)
     values = values.index_copy(1, inside, sampled.reshape(batch, -1))
     values = values.reshape(batch, pad_nxy, pad_nxy)
@@ -152,6 +147,65 @@ def surface_slice_sum(
     )
     factor = factor[None] * torch.polar(torch.ones_like(ramp), ramp)
     return values * factor.to(values.dtype)
+
+
+class _PosedSamples(torch.autograd.Function):
+    """
+    `sample_transform`, differentiable in the grid and in the sample points.
+
+    The points' derivative is `_transform_gradient`, evaluated only when one
+    is asked for. Both modes are defined here rather than by a correction
+    added to the samples: ``detach`` keeps a forward-mode tangent, and a
+    correction built with it would silently have a derivative of zero.
+    """
+
+    @staticmethod
+    def forward(volume: torch.Tensor, points: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+        return sample_transform(volume, points)
+
+    @staticmethod
+    def setup_context(ctx: Any, inputs: Any, output: Any) -> None:  # type: ignore[override]
+        volume, points = inputs
+        ctx.set_materialize_grads(False)
+        # The grid is needed again only to differentiate the points.
+        kept = volume if ctx.needs_input_grad[1] else None
+        ctx.save_for_backward(kept, points)
+        ctx.save_for_forward(volume, points)
+        ctx.shape, ctx.real = tuple(volume.shape), volume.dtype
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: Any, volume: torch.Tensor | None, points: torch.Tensor | None
+    ) -> torch.Tensor:
+        grid, at = ctx.saved_tensors
+        out = None if volume is None else sample_transform(volume, at)
+        if points is not None:
+            slope = _transform_gradient(grid, at)
+            moved = (points.to(slope.real.dtype) * slope).sum(-1)
+            out = moved if out is None else out + moved
+        assert out is not None
+        return out
+
+    @staticmethod
+    def vmap(info: Any, in_dims: Any, *_: Any) -> Any:  # type: ignore[override]
+        # Reached only by a batched grid or points. Tangents may be batched:
+        # `jvp` takes them over one evaluation of the samples and their slope.
+        raise NotImplementedError("vmap over a surface's grid or sample points.")
+
+    @staticmethod
+    def backward(  # type: ignore[override]
+        ctx: Any, grad: torch.Tensor | None
+    ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        if grad is None:
+            return None, None
+        volume, points = ctx.saved_tensors
+        to_volume = to_points = None
+        if ctx.needs_input_grad[0]:
+            to_volume = sample_adjoint(grad, points, ctx.shape, ctx.real)
+        if ctx.needs_input_grad[1]:
+            slope = _transform_gradient(volume, points)
+            to_points = (grad.conj()[:, None] * slope).real.to(points.dtype)
+        return to_volume, to_points
 
 
 def _transform_gradient(volume: torch.Tensor, points: torch.Tensor) -> torch.Tensor:

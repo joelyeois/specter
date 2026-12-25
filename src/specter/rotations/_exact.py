@@ -227,15 +227,11 @@ class _ExactRotate(torch.autograd.Function):
 
     @staticmethod
     def forward(  # type: ignore[override]
-        ctx: Any, V: torch.Tensor, R: torch.Tensor, tau: torch.Tensor, eps: float
+        V: torch.Tensor, R: torch.Tensor, tau: torch.Tensor, eps: float
     ) -> torch.Tensor:
         shape = tuple(V.shape)
         double = V.dtype == torch.float64
         g = _grid(shape, V.device, double)  # type: ignore[arg-type]
-        # The volume is needed again only to differentiate the pose.
-        pose = ctx.needs_input_grad[1] or ctx.needs_input_grad[2]
-        ctx.save_for_backward(R, tau, V.detach() if pose else None)
-        ctx.shape, ctx.eps, ctx.double = shape, eps, double
         nz, ny, nx = shape
         values = V.detach().to(g.complex).contiguous()
         spec = torch.zeros(
@@ -249,7 +245,37 @@ class _ExactRotate(torch.autograd.Function):
         return spec.reshape(len(R), nz, ny, nx // 2 + 1)
 
     @staticmethod
-    def backward(ctx: Any, grad: torch.Tensor) -> tuple[Any, ...]:  # type: ignore[override]
+    def setup_context(ctx: Any, inputs: Any, output: Any) -> None:  # type: ignore[override]
+        V, R, tau, eps = inputs
+        ctx.set_materialize_grads(False)
+        # The volume is needed again only to differentiate the pose.
+        pose = ctx.needs_input_grad[1] or ctx.needs_input_grad[2]
+        ctx.save_for_backward(R, tau, V if pose else None)
+        ctx.save_for_forward(R, tau, V)
+        ctx.shape, ctx.eps = tuple(V.shape), eps
+        ctx.double = V.dtype == torch.float64
+
+    @staticmethod
+    def jvp(  # type: ignore[override]
+        ctx: Any,
+        V_t: torch.Tensor | None,
+        R_t: torch.Tensor | None,
+        tau_t: torch.Tensor | None,
+        _: Any,
+    ) -> torch.Tensor:
+        R, tau, V = ctx.saved_tensors
+        out = None if V_t is None else _ExactRotate.apply(V_t, R, tau, ctx.eps)
+        if R_t is not None or tau_t is not None:
+            with torch.autocast(R.device.type, enabled=False):
+                moved = _pose_tangent(V, R, tau, R_t, tau_t, ctx.eps)
+            out = moved if out is None else out + moved
+        assert out is not None
+        return out
+
+    @staticmethod
+    def backward(ctx: Any, grad: torch.Tensor | None) -> tuple[Any, ...]:  # type: ignore[override]
+        if grad is None:
+            return None, None, None, None
         # Autograd runs a backward under the forward's autocast state; the
         # NUFFT needs single- or double-precision points whatever that is.
         with torch.autocast(grad.device.type, enabled=False):
@@ -309,6 +335,49 @@ def _with_coordinate_weights(V: torch.Tensor, dtype: torch.dtype) -> torch.Tenso
     stack = torch.stack([V, x * V, y * V, z * V]).to(dtype)
     stack[1:] *= -2j * math.pi
     return stack
+
+
+def _pose_tangent(
+    V: torch.Tensor,
+    R: torch.Tensor,
+    tau: torch.Tensor,
+    R_t: torch.Tensor | None,
+    tau_t: torch.Tensor | None,
+    eps: float,
+) -> torch.Tensor:
+    """
+    The half spectra's change along pose tangents: `_pose_gradient`'s counterpart.
+
+    With ``S = V^(w) phase`` and ``w = R p``, ``dS = phase (grad V^ . dw + 2 pi
+    i V^ (tau . dw + w . dtau))`` where ``dw = dR p``. One pose at a time: a
+    point takes four complex samples.
+    """
+    shape = tuple(V.shape)
+    g = _grid(shape, V.device, V.dtype == torch.float64)  # type: ignore[arg-type]
+    grids = (
+        V.to(g.complex)[None] if R_t is None else _with_coordinate_weights(V, g.complex)
+    )
+    empty = torch.zeros(
+        shape[0] * shape[1] * (shape[2] // 2 + 1), dtype=g.complex, device=V.device
+    )
+    out = []
+    for i in range(len(R)):
+        pose = slice(i, i + 1)
+        samples = nufft._execute(
+            2, grids, g.points(R[pose]), shape, eps, g.upsampfac, _GPU_METHOD[2]
+        ).reshape(len(grids), g.M)
+        turn = torch.zeros_like(g.qT[0])  # d(w . tau), in cycles
+        change = torch.zeros_like(samples[0])
+        if R_t is not None:
+            dw = R_t[i].to(g.real) @ g.qT
+            turn = turn + tau[i].to(g.real) @ dw
+            for j in range(3):
+                change = change + samples[1 + j] * dw[j]
+        if tau_t is not None:
+            turn = turn + (tau_t[i].to(g.real) @ R[i].to(g.real)) @ g.qT
+        change = change + samples[0] * (2j * math.pi * turn)
+        out.append(empty.index_copy(0, g.idx, change * g.phase(R[pose], tau[pose])[0]))
+    return torch.stack(out).reshape(len(R), shape[0], shape[1], shape[2] // 2 + 1)
 
 
 def _pose_gradient(
@@ -484,7 +553,15 @@ class _ContiguousGrad(torch.autograd.Function):
     """
 
     @staticmethod
-    def forward(ctx: Any, x: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+    def forward(x: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+        return x.view_as(x)
+
+    @staticmethod
+    def setup_context(ctx: Any, inputs: Any, output: Any) -> None:  # type: ignore[override]
+        pass
+
+    @staticmethod
+    def jvp(ctx: Any, x: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
         return x.view_as(x)
 
     @staticmethod

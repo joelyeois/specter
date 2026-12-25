@@ -4,20 +4,24 @@ Per-particle rotations and shifts refined against a fixed map, by Gauss-Newton.
 A particle has five unknowns, a rotation vector applied on the left of its
 quaternion and an in-plane shift, and shares none of them with another
 particle, so the normal equations are one 5 x 5 block per particle. The
-Jacobian of the predicted image is a finite difference in each rotation
-component, every stencil pose of a batch in one scatter call, and a phase
-ramp on the predicted image in each shift component. The forward model is
-only ever evaluated, never back-propagated, so the refinement runs under
-every scattering model and holds no graph.
+forward model is never back-propagated, so no graph is held.
+
+The Jacobian of the predicted image comes from one of two methods, which
+give the same poses under every scattering model. By default it is a finite
+difference in each rotation component, every stencil pose of a batch in one
+scatter call, and a phase ramp on the predicted image in each shift
+component. ``"forward_mode"`` is automatic differentiation of the model
+itself: exact, and slower.
 """
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 import roma
 import torch
+import torch.autograd.forward_ad as forward_ad
 
 from specter import logger
 from specter.imaging import ExitWave, Poses, Specimen
@@ -109,6 +113,9 @@ class PoseRefiner:
         image area, which takes about 6 GiB. The other rotation modes hold a
         volume per pose, so the default there is what fits in 8 GiB, and at
         least one particle.
+    jacobian : {"finite_difference", "forward_mode"}, optional
+        How the images' derivatives by the five unknowns are computed.
+        Default "finite_difference".
     """
 
     def __init__(
@@ -119,7 +126,11 @@ class PoseRefiner:
         min_resolution: float = 20.0,
         radius: float | None = None,
         batchsize: int | None = None,
+        jacobian: Literal["finite_difference", "forward_mode"] = "finite_difference",
     ) -> None:
+        if jacobian not in ("finite_difference", "forward_mode"):
+            raise ValueError(f"unknown jacobian {jacobian!r}.")
+        self.jacobian: str = jacobian
         if not 0 < max_resolution < min_resolution:
             raise ValueError(
                 f"max_resolution={max_resolution} must be positive and finer than "
@@ -254,16 +265,20 @@ class PoseRefiner:
         return (weight * power).double().sum((-2, -1))
 
     @torch.no_grad()
-    def _normal_equations(
+    def _finite_difference(
         self,
         idx: torch.Tensor,
-        data: torch.Tensor,
         transfer: torch.Tensor | None,
         quaternions: torch.Tensor,
         shifts: torch.Tensor,
-        weight: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """The objective (B,), its gradient (B, 5) and Gauss-Newton matrix (B, 5, 5)."""
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        The images' transforms (B, H, W) and derivatives (5, B, H, W).
+
+        Differences in the rotation; a ramp in the shift, which is exact but
+        for a magnification matrix: a warped image is no longer periodic at
+        the box edge.
+        """
         b = len(idx)
         axes = torch.eye(3, device=self.device, dtype=quaternions.dtype) * self._angle
         stencil = [quaternions] + [
@@ -275,9 +290,74 @@ class PoseRefiner:
         del waves
         predicted = predicted.unflatten(0, (4, b))
         base = predicted[0]
-        jacobian = torch.cat(
-            [(predicted[1:] - base) / self._angle, self._ramp[:, None] * base]
+        turned = (predicted[1:] - base) / self._angle
+        return base, torch.cat([turned, self._ramp[:, None] * base])
+
+    @torch.no_grad()
+    def _forward_mode(
+        self,
+        idx: torch.Tensor,
+        transfer: torch.Tensor | None,
+        quaternions: torch.Tensor,
+        shifts: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        `_finite_difference` by automatic differentiation of the forward model.
+
+        A unit tangent in one unknown of every particle is carried through
+        the model; particles do not couple, so an image's tangent is its
+        response to its own unknown. Under the surface rotation the five
+        share one run of the model; the others hold posed volumes, and take
+        one run each.
+        """
+        origin = quaternions.new_zeros(len(idx), 5)
+        unit = torch.eye(5, device=self.device, dtype=origin.dtype)
+        unit = unit[:, None].expand(5, *origin.shape)
+
+        def predict(unknowns: torch.Tensor) -> torch.Tensor:
+            turn = roma.rotvec_to_unitquat(unknowns[:, :3])
+            waves = self._waves(
+                roma.quat_product(turn, quaternions), shifts + unknowns[:, 3:]
+            )
+            return torch.fft.fft2(self._images(waves, idx, transfer))
+
+        if self.model.propagation.rotate_mode == "surface":
+            base, jacobian = torch.func.vmap(
+                lambda tangent: torch.func.jvp(predict, (origin,), (tangent,)),
+                out_dims=(None, 0),
+            )(unit)
+        else:
+            columns = []
+            for tangent in unit:
+                with forward_ad.dual_level():
+                    dual = predict(forward_ad.make_dual(origin.clone(), tangent))
+                    base, response = forward_ad.unpack_dual(dual)
+                    if response is None:
+                        response = torch.zeros_like(base)
+                    columns.append(response)
+            jacobian = torch.stack(columns)
+        # A stage that drops a tangent gives a derivative of zero and no error.
+        if not bool((jacobian.abs().amax((-3, -2, -1)) > 0).all()):
+            raise RuntimeError("the forward model lost the derivative by a pose.")
+        return base, jacobian
+
+    @torch.no_grad()
+    def _normal_equations(
+        self,
+        idx: torch.Tensor,
+        data: torch.Tensor,
+        transfer: torch.Tensor | None,
+        quaternions: torch.Tensor,
+        shifts: torch.Tensor,
+        weight: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The objective (B,), its gradient (B, 5) and Gauss-Newton matrix (B, 5, 5)."""
+        responses = (
+            self._forward_mode
+            if self.jacobian == "forward_mode"
+            else self._finite_difference
         )
+        base, jacobian = responses(idx, transfer, quaternions, shifts)
         residual = data - base
         power = residual.real.square() + residual.imag.square()
         objective = (weight * power).double().sum((-2, -1))

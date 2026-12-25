@@ -54,7 +54,7 @@ _REFINE_POSES_GROUPS: list[tuple[str, list[str]]] = [
     ),
     ("Compute", ["device", "batchsize"]),
     ("Output & job tracking", ["output_dir", "project", "job_id"]),
-    ("Advanced", ["scattering_model", "ews_curvature_sign"]),
+    ("Advanced", ["scattering_model", "ews_curvature_sign", "jacobian"]),
 ]
 
 

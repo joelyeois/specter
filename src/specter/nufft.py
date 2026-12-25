@@ -605,6 +605,11 @@ def adjoint_tolerance(eps: float) -> Iterator[None]:
         _ADJOINT_EPS = previous
 
 
+def _sample_points(freqs: torch.Tensor, dtype: torch.dtype) -> torch.Tensor:
+    """(M, ndim) cycles per voxel, (x, y, z), as the NUFFT's (z, y, x) rows in radians."""
+    return (freqs.to(dtype).flip(-1) * (2 * math.pi)).T.contiguous()
+
+
 def sample_transform(
     volume: torch.Tensor, freqs: torch.Tensor, eps: float = 1e-6
 ) -> torch.Tensor:
@@ -647,7 +652,42 @@ def sample_transform(
         )
     double = volume.dtype in (torch.float64, torch.complex128)
     real = torch.float64 if double else torch.float32
-    q = freqs.detach().to(device=volume.device, dtype=real)
-    pts = (q.flip(-1) * (2 * math.pi)).T.contiguous()
+    pts = _sample_points(freqs.detach().to(device=volume.device), real)
     out = _SampleTransform.apply(volume, pts, eps)
     return out.reshape(*volume.shape[: volume.ndim - ndim], -1)
+
+
+def sample_adjoint(
+    samples: torch.Tensor,
+    freqs: torch.Tensor,
+    shape: tuple[int, ...],
+    dtype: torch.dtype,
+    eps: float = 1e-6,
+) -> torch.Tensor:
+    """
+    `sample_transform`'s backward as a function: samples spread onto the grid.
+
+    For a caller that defines its own derivative around the transform.
+
+    Parameters
+    ----------
+    samples : torch.Tensor
+        Complex values at the frequencies, shape (M,).
+    freqs : torch.Tensor
+        As given to `sample_transform`, shape (M, ndim).
+    shape : tuple of int
+        The grid's.
+    dtype : torch.dtype
+        The grid's; a real one takes the real part.
+    eps : float, optional
+        Requested relative accuracy; `adjoint_tolerance` loosens it. Default 1e-6.
+
+    Returns
+    -------
+    torch.Tensor
+        The gradient on the grid, of ``shape``.
+    """
+    double = dtype in (torch.float64, torch.complex128)
+    pts = _sample_points(freqs, torch.float64 if double else torch.float32)
+    eps = eps if _ADJOINT_EPS is None else max(eps, _ADJOINT_EPS)
+    return _SampleAdjoint.apply(samples, pts, shape, eps, not dtype.is_complex)

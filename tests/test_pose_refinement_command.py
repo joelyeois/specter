@@ -18,7 +18,7 @@ import torch
 from specter.config import PoseRefinementConfig
 from specter.ghostbuster import Reconstructor
 from specter.ghostbuster._pose_refinement import PoseRefiner
-from specter.imaging import CTF, Poses
+from specter.imaging import CTF, Poses, Specimen
 from specter.settings import Optics, Propagation
 
 BOX, VOXEL, DOSE, N = 32, 1.5, 1600.0, 16
@@ -98,6 +98,88 @@ def _errors(model: Reconstructor) -> tuple[float, float]:
         float(torch.rad2deg(angle).square().mean().sqrt()),
         float(moved.square().mean().sqrt()),
     )
+
+
+MODELS = ["rytov", "projection", "firstborn", "ctf", "multislice"]
+
+
+@pytest.mark.parametrize("scattering_model", MODELS)
+@pytest.mark.parametrize("magnified", [False, True])
+def test_jacobians_match_backpropagation(scattering_model: str, magnified: bool):
+    """
+    Every column of both Jacobians against the gradient of the whole model.
+
+    A forward-mode tangent dropped on the way gives a column of zeros and no
+    error, so each unknown is compared on its own.
+    """
+    poses, _ = _truth()
+    model = _model(poses.quaternions, poses.shifts, scattering_model)
+    if magnified:
+        matrix = torch.tensor([[1.006, 0.001], [0.001, 0.995]])
+        model.anisomag = matrix.expand(N, 2, 2).clone()
+    refiner = PoseRefiner(model, torch.zeros(N, BOX, BOX), 2.2 * VOXEL)
+    idx = torch.arange(4)
+    q, t = model.rotations[idx], model.translations[idx]
+    transfer = refiner._transfer(idx)
+    # Smooth, so that the finite step is judged inside the band it is set for.
+    g = torch.Generator().manual_seed(4)
+    noise = torch.fft.fft2(torch.randn(4, BOX, BOX, generator=g))
+    window = torch.exp(-((refiner._k * 3 * VOXEL) ** 2))
+    cotangent = torch.fft.ifft2(noise * window).real
+
+    turn = torch.zeros(4, 3, requires_grad=True)
+    shift = t.clone().requires_grad_()
+    waves = Specimen(refiner._volume, VOXEL).scatter(
+        Poses(roma.quat_product(roma.rotvec_to_unitquat(turn), q), shift, idx),
+        voltage=300.0,
+        **refiner._scatter,
+    )
+    (model.images_from_waves(waves, idx) * cotangent).sum().backward()
+    expected = torch.cat([turn.grad, shift.grad], dim=1)
+    size = expected.norm(dim=0)
+    assert (size > 0).all()
+    bases = []
+    for responses, tolerance in (
+        (refiner._forward_mode, 1e-3),
+        (refiner._finite_difference, 0.05),
+    ):
+        base, jacobian = responses(idx, transfer, q, t)
+        columns = torch.fft.ifft2(jacobian).real
+        found = torch.einsum("ubhw,bhw->bu", columns, cotangent)
+        assert ((found - expected).norm(dim=0) < tolerance * size).all()
+        bases.append(base)
+    assert torch.allclose(*bases, atol=1e-3 * float(bases[0].abs().max()))
+
+
+def test_a_lost_derivative_is_an_error(monkeypatch):
+    """A stage that ignores the pose's tangent must not pass for a zero slope."""
+    poses, _ = _truth()
+    model = _model(poses.quaternions, poses.shifts)
+    refiner = PoseRefiner(model, _images(), 2.2 * VOXEL, jacobian="forward_mode")
+    waves = refiner._waves(model.rotations[:4], model.translations[:4])
+    monkeypatch.setattr(refiner, "_waves", lambda quaternions, shifts: waves)
+    with pytest.raises(RuntimeError, match="lost the derivative"):
+        idx = torch.arange(4)
+        refiner._forward_mode(
+            idx, refiner._transfer(idx), model.rotations[:4], model.translations[:4]
+        )
+
+
+@pytest.mark.parametrize("scattering_model", ["rytov", "multislice"])
+def test_both_jacobians_refine_to_the_same_poses(scattering_model: str):
+    images = _images(scattering_model)
+    refined = []
+    for jacobian in ("finite_difference", "forward_mode"):
+        model = _model(*_perturbed(0.6, 0.3), scattering_model)
+        result = PoseRefiner(model, images, 2.2 * VOXEL, jacobian=jacobian).refine()
+        refined.append(model)
+    angle = roma.rotmat_geodesic_distance(
+        *(roma.unitquat_to_rotmat(m.rotations) for m in refined)
+    )
+    noise = result.covariance.diagonal(dim1=1, dim2=2)
+    assert angle.square().mean() < 0.1**2 * noise[:, :3].sum(-1).mean()
+    moved = (refined[0].translations - refined[1].translations).square().sum(-1)
+    assert moved.mean() < 0.1**2 * noise[:, 3:].sum(-1).mean()
 
 
 @pytest.mark.parametrize("scattering_model", ["rytov", "multislice"])

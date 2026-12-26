@@ -56,16 +56,26 @@ def read_particle_images(refs: list[ImageRef]) -> torch.Tensor:
     by_file: dict[str, list[tuple[int, int]]] = defaultdict(list)
     for out_idx, (path, idx) in enumerate(refs):
         by_file[path].append((idx, out_idx))
-    images: list[torch.Tensor | None] = [None] * len(refs)
+    # One array filled in place. A tensor per image and a stack of them took
+    # twice the memory, and the allocator kept the freed half: 135 GiB for
+    # 60,000 images of 560 pixels, which are 70.
+    images: np.ndarray | None = None
     for path, entries in by_file.items():
         with mrcfile.mmap(path, permissive=True) as m:
             data = m.data
             for idx, out_idx in entries:
                 img = data[idx] if data.ndim == 3 else data
-                images[out_idx] = torch.as_tensor(
-                    np.asarray(img, dtype=np.float32).copy()
-                )
-    return torch.stack([img for img in images if img is not None])
+                if images is None:
+                    images = np.empty((len(refs), *img.shape), dtype=np.float32)
+                if img.shape != images.shape[1:]:
+                    raise ValueError(
+                        f"slice {idx} of {path} is {img.shape}, not the "
+                        f"{images.shape[1:]} of the images before it."
+                    )
+                images[out_idx] = img
+    if images is None:
+        raise ValueError("no image references to read.")
+    return torch.from_numpy(images)
 
 
 def image_signs(

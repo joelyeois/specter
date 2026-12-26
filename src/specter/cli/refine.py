@@ -72,7 +72,11 @@ def _ctf_callback(config: str | None, **_overrides_raw: object) -> None:
     """Handle `specter refine ctf`."""
     from specter.pipelines import run_ctf_refinement
 
-    run_ctf_refinement(load_cli_config(CTFRefinementConfig, config))
+    settings = load_cli_config(CTFRefinementConfig, config)
+    try:
+        run_ctf_refinement(settings)
+    except ValueError as exc:  # the input's fault; a failed half is a RuntimeError
+        raise click.ClickException(str(exc)) from exc
 
 
 def _poses_callback(config: str | None, **_overrides_raw: object) -> None:

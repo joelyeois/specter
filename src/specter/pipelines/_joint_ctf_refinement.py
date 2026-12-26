@@ -16,7 +16,7 @@ from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
-from ._ctf_refinement import _receive, _save_agreement
+from ._ctf_refinement import _receive, _save_agreement, astigmatism_groups
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -53,18 +53,17 @@ def particle_groups(config: CTFRefinementConfig) -> tuple[np.ndarray, np.ndarray
     if not config.astigmatism:
         micrograph = exposure
     else:
-        try:
-            micrograph = particle_ctf_groups(config.cs_path, config.ctf_groups)
-        except ValueError as exc:
-            raise ValueError(
-                f"{exc} --ctf_groups exposure_group shares one astigmatism "
-                "correction per exposure group instead, which is coarser."
-            ) from exc
+        micrograph = astigmatism_groups(config)
     if exposure is None or len(np.unique(exposure)) == 1:
+        found = (
+            f"{Path(config.cs_path).name} has no exposure groups (ctf/exp_group_id)"
+            if exposure is None
+            else "All particles are in one exposure group"
+        )
         warnings.warn(
-            "The particles are all in one exposure group, so one set of "
-            "aberrations is fitted to the whole dataset. If they were recorded at "
-            "several beam shifts, assign exposure groups first.",
+            f"{found}, so one set of values is fitted to the whole dataset. If the "
+            "images were recorded at several beam shifts, assign exposure groups in "
+            "CryoSPARC first.",
             stacklevel=3,
         )
     if config.astigmatism and _starts_from_zero(config):
@@ -374,7 +373,8 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
     from_zero = _starts_from_zero(config)
     sizes = np.bincount(np.unique(exposure, return_inverse=True)[1].reshape(-1))
     console.print(
-        f"  {len(sizes)} exposure groups of {int(np.median(sizes))} particles (median)"
+        f"  {len(sizes)} exposure group{'s' * (len(sizes) > 1)} of "
+        f"{int(np.median(sizes))} particles (median)"
         + (
             f"  |  {int(micrograph.max()) + 1} astigmatism groups"
             if config.astigmatism

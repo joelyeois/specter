@@ -457,21 +457,55 @@ def test_nothing_to_refine_is_an_error(tmp_path: Path) -> None:
         run_ctf_refinement(config)
 
 
-def test_missing_groups_are_explained(tmp_path: Path) -> None:
+def _unboxed(output: str) -> str:
+    """An error panel's text on one line, whatever width it was wrapped to."""
+    return " ".join(output.replace("│", " ").split())
+
+
+def _drop(config: CTFRefinementConfig, *columns: str) -> None:
+    from cryosparc.dataset import Dataset
+
+    dataset = Dataset.load(config.cs_path)
+    dataset.drop_fields(list(columns))
+    dataset.save(config.cs_path)
+
+
+def test_missing_exposure_groups_warn(tmp_path: Path) -> None:
     from specter.pipelines._joint_ctf_refinement import particle_groups
 
     one = np.zeros(N, np.uint32)
     config = _write_dataset(tmp_path, **{"ctf/exp_group_id": one})
-    with pytest.warns(UserWarning, match="one exposure group"):
+    with pytest.warns(UserWarning, match="in one exposure group"):
         particle_groups(config)
-
     with pytest.warns(UserWarning, match="--astigmatism false first"):
         particle_groups(config)
+    _drop(config, "ctf/exp_group_id")
+    with pytest.warns(UserWarning, match="has no exposure groups"):
+        micrograph, exposure = particle_groups(config)
+    assert len(np.unique(exposure)) == 1
+    assert len(np.unique(micrograph)) == EXPOSURES * MICROGRAPHS
 
-    from cryosparc.dataset import Dataset
 
-    dataset = Dataset.load(config.cs_path)
-    dataset.drop_fields(["motion/path"])
-    dataset.save(config.cs_path)
-    with pytest.raises(ValueError, match="--ctf_groups exposure_group"):
-        particle_groups(config)
+@pytest.mark.parametrize("beam_tilt", [False, True])
+def test_missing_micrographs_are_an_error_with_advice(
+    tmp_path: Path, beam_tilt: bool
+) -> None:
+    """At the command line, before the images are read, and without a traceback."""
+    from click.testing import CliRunner
+
+    from specter.cli.refine import build_refine_group
+
+    config = _write_dataset(tmp_path)
+    _drop(config, "motion/path")
+    flags = ["ctf", "--device", "cpu", "--output_dir", str(tmp_path / "out")]
+    for name in ("cs_path", "images_path", "map_A", "map_B", "dose", "max_resolution"):
+        flags += [f"--{name}", str(getattr(config, name))]
+    flags += ["--beam_tilt"] * beam_tilt
+    result = CliRunner().invoke(build_refine_group(), flags)
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "--ctf_groups exposure_group" in _unboxed(result.output)
+    assert not (tmp_path / "out").exists()
+
+    _drop(config, "ctf/exp_group_id")
+    result = CliRunner().invoke(build_refine_group(), flags)
+    assert "--astigmatism false" in _unboxed(result.output)

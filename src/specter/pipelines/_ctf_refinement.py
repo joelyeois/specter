@@ -24,6 +24,40 @@ if TYPE_CHECKING:
 _FREE_ITERATIONS = 2
 
 
+def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
+    """
+    Every row's astigmatism group, numbered from 0.
+
+    Raises
+    ------
+    ValueError
+        When the file lacks the columns, naming the option that works instead.
+    """
+    from cryosparc.dataset import Dataset
+
+    from specter.io import particle_ctf_groups
+
+    try:
+        return particle_ctf_groups(config.cs_path, config.ctf_groups)
+    except ValueError as exc:
+        if config.ctf_groups == "micrograph" and "ctf/exp_group_id" in Dataset.load(
+            config.cs_path
+        ):
+            advice = (
+                "Add --ctf_groups exposure_group for one astigmatism correction per "
+                "exposure group, which is coarser"
+            )
+        else:
+            advice = (
+                "Astigmatism cannot be refined from this file. --astigmatism false "
+                "with --beam_tilt, --trefoil or --tetrafoil still can be"
+            )
+        raise ValueError(
+            f"{exc} {advice}, or restore the missing column from an earlier "
+            "CryoSPARC particle file, matched by uid."
+        ) from exc
+
+
 def _refine_half(
     config: CTFRefinementConfig,
     half: Literal["A", "B"],
@@ -218,6 +252,7 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
         f"20-{config.max_resolution:g} Å  |  {config.scattering_model}"
     )
     if config.astigmatism:
+        astigmatism_groups(config)  # before the images are read
         console.print(
             f"  one astigmatism correction per {config.ctf_groups.replace('_', ' ')}"
         )

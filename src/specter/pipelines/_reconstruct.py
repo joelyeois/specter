@@ -71,6 +71,7 @@ from ._common import (
 #: reconstruction itself, and so are not `Ghostbuster` constructor arguments.
 _NON_GHOSTBUSTER_FIELDS = frozenset(
     {
+        "star_path",
         "test_run",
         "bin_factor",
         "device",
@@ -111,6 +112,7 @@ def _ghostbuster_kwargs(config: ReconstructionConfig) -> dict[str, Any]:
         for f in dataclasses.fields(config)
         if f.name not in _NON_GHOSTBUSTER_FIELDS
     }
+    kwargs["cs_path"] = config.particle_path
     # Idempotent for a single path, so this is also correct for the gold
     # workers, whose configs already name one halfset each.
     kwargs["cryosparc_ref"] = cryosparc_ref_for_halfset(
@@ -150,7 +152,7 @@ def run_reconstruction(config: ReconstructionConfig) -> None:
 
     section("Reconstruction")
     console.print(
-        f"  {Path(config.cs_path).name} + {Path(config.images_path).name}  |  "
+        f"  {Path(config.particle_path).name} + {Path(config.images_path).name}  |  "
         f"halfset {config.halfset}  |  {config.scattering_model}  |  "
         f"{config.epochs} epochs"
     )

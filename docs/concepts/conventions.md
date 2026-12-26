@@ -169,8 +169,51 @@ Conversion into `specter`'s representation:
 | RELION `.star` | `rlnDefocusAngle` (degrees) | used as-is |
 | RELION `.star` | `rlnPhaseShift` (degrees) | to radians |
 | RELION `.star` | `rlnBeamTiltX/Y` (mrad) | × −10⁻³ to radians: the sign is opposite to CryoSPARC's |
+| RELION `.star` | `rlnOddZernike`, `rlnEvenZernike` | expanded in powers of the frequency, as below |
+| RELION `.star` | `rlnMagMat00`–`11` | read as the 2×2 magnification matrix and applied to the shifts |
 
-Anisotropic magnification is not read from a STAR file.
+### RELION's Zernike coefficients
+
+CryoSPARC and SPECTER write each aberration as a single power of the frequency.
+RELION writes them as coefficients of Zernike polynomials \(Z_n^m\), evaluated at the
+frequency in 1/Å after the correction for anisotropic magnification (Zivanov et
+al. 2020). The vectors are ordered
+
+| Column | Order of \((n, m)\) |
+|---|---|
+| `rlnEvenZernike` | (0, 0), (2, −2), (2, 0), (2, 2), (4, −4), (4, −2), (4, 0), (4, 2), (4, 4) |
+| `rlnOddZernike` | (1, −1), (1, 1), (3, −3), (3, −1), (3, 1), (3, 3) |
+
+with \(\cos m\varphi\) for \(m \ge 0\) and \(\sin |m|\varphi\) for \(m < 0\). A polynomial also
+holds the lower powers of its parity. For example
+\(Z_4^2 = (4k^4 - 3k^2)\cos 2\varphi\) is a tetrafoil term and an astigmatism at once.
+Every power is therefore read into the term it belongs to:
+
+| Power | From the coefficients | SPECTER's term |
+|---|---|---|
+| \(k^0\) | \(c_{00} - c_{20} + c_{40}\) | subtracted from the phase shift |
+| \(k^2\) | \(2c_{20} - 6c_{40}\) | subtracted from the mean defocus, over \(\pi\lambda\) |
+| \(k^2 \cos 2\varphi,\ \sin 2\varphi\) | \(c_{2,\pm2} - 3c_{4,\pm2}\) | subtracted from the astigmatism, over \(\pi\lambda\) |
+| \(k^4\) | \(6c_{40}\) | spherical aberration, over \(\pi\lambda^3/2\) |
+| \(k^4 \cos 2\varphi,\ \sin 2\varphi\) | \(4c_{4,\pm2}\) | −`tetrafoil1`, `tetrafoil2` |
+| \(k^4 \cos 4\varphi,\ \sin 4\varphi\) | \(c_{4,\pm4}\) | `tetrafoil3`, −`tetrafoil4` |
+| \(k \cos \varphi,\ \sin \varphi\) | \(c_{1,\pm1} - 2c_{3,\pm1}\) | image shift, over \(2\pi\) |
+| \(k^3 \cos \varphi,\ \sin \varphi\) | \(3c_{3,\pm1}\) | beam tilt, over \(2\pi\lambda^2 C_s\) |
+| \(k^3 \cos 3\varphi,\ \sin 3\varphi\) | \(c_{3,\pm3}\) | `trefoil1`, `trefoil2` |
+
+The signs of the fourth-order terms arise because SPECTER measures \(\varphi\) from the
+y axis and RELION from the x axis.
+
+RELION computes the phase of a beam tilt from the recorded \(C_s\), whatever
+\(c_{40}\) adds to it, and SPECTER's beam tilt is rescaled accordingly. From version
+3.1 RELION reads beam tilt, the Zernike vectors and the magnification matrix from
+the optics block alone. In a file with that block, the same columns in the particles
+block are ignored with a warning.
+
+The reader and the writer were compared with images computed by RELION 5 itself for
+the same files, with every coefficient alone and with all of them together. The
+images agree to 0.6%, against 0.5% without aberrations, which is the difference
+between the two programs' interpolation of the map.
 
 ## Applying a pose: real space or Fourier space
 
@@ -690,3 +733,7 @@ comparison as well.
 - Zhang, K. (2016). Gctf: Real-time CTF determination and correction.
   *Journal of Structural Biology*, 193(1), 1–12.
   [doi:10.1016/j.jsb.2015.11.003](https://doi.org/10.1016/j.jsb.2015.11.003)
+- Zivanov, J., Nakane, T., & Scheres, S. H. W. (2020). Estimation of
+  high-order aberrations and anisotropic magnification from cryo-EM data sets
+  in *RELION*-3.1. *IUCrJ*, 7(2), 253–267.
+  [doi:10.1107/S2052252520000081](https://doi.org/10.1107/S2052252520000081)

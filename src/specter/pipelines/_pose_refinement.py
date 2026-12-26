@@ -16,7 +16,7 @@ from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
-from ._ctf_refinement import _receive
+from ._ctf_refinement import _receive, open_refinable
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -44,12 +44,12 @@ def _refine_half(
         import specter
         from specter.ghostbuster import Ghostbuster
         from specter.ghostbuster._pose_refinement import PoseRefiner
-        from specter.io import extract_parameters_from_csfile
+        from specter.io import extract_particle_parameters
         from specter.settings import Propagation
 
         specter.set_verbosity(logging.INFO)
         ghostbuster = Ghostbuster(
-            cs_path=config.cs_path,
+            cs_path=config.particle_path,
             images_path=config.images_path,
             dose=config.dose,
             image_units=config.image_units,
@@ -74,8 +74,8 @@ def _refine_half(
             batchsize=config.batchsize,
             jacobian=config.jacobian,
         )
-        rows = extract_parameters_from_csfile(
-            config.cs_path, halfset=half, n_particles=config.n_particles
+        rows = extract_particle_parameters(
+            config.particle_path, halfset=half, n_particles=config.n_particles
         )[8].numpy()
         start = time.time()
         result = refiner.refine(config.start_resolution)
@@ -135,7 +135,7 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
     Returns
     -------
     Path
-        The refined ``particles.cs``, in the run directory.
+        The refined particle file, in the run directory.
 
     Notes
     -----
@@ -149,26 +149,14 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
         When the file names no images of its own or does not assign its
         particles to two halves.
     """
-    from cryosparc.dataset import Dataset
-
     import specter.jobs as jobs
-    from specter.io import write_poses_to_dataset
 
     validate_config(config)
     start = time.time()
     section("Pose refinement")
-    source = Dataset.load(config.cs_path)
-    if "blob/idx" not in source:
-        raise ValueError(
-            f"{Path(config.cs_path).name} carries no blob columns, so a refined "
-            "copy of it could not be paired with its images. "
-            "specter.io.write_row_ordered_csfile writes one that does."
-        )
-    split = np.asarray(source["alignments3D/split"])
-    if len(np.unique(split)) != 2:
-        raise ValueError("alignments3D/split must assign particles to both halves.")
+    source = open_refinable(config.particle_path)
     console.print(
-        f"  {Path(config.cs_path).name}  |  20-{config.max_resolution:g} Å"
+        f"  {Path(config.particle_path).name}  |  20-{config.max_resolution:g} Å"
         f"  |  {config.scattering_model}"
     )
     devices = list(parse_device(resolve_available_device(config.device)).devices)
@@ -202,14 +190,13 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
         import torch
 
         for rows, quaternions, translations, *_ in halves:
-            write_poses_to_dataset(
-                source,
+            source.write_poses(
                 rows,
                 torch.as_tensor(quaternions),
                 torch.as_tensor(translations),
             )
-        out = job.dir / "particles.cs"
-        source.save(str(out))
+        out = job.dir / f"particles{source.suffix}"
+        source.save(out)
         np.savez(
             job.dir / "corrections.npz",
             **{

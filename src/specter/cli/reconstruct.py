@@ -21,6 +21,7 @@ _RECONSTRUCT_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
         "Data",
         [
             "cs_path",
+            "star_path",
             "images_path",
             "address_by_blob_idx",
             "dose",
@@ -146,8 +147,9 @@ def build_reconstruct_group(name: str = "reconstruct") -> click.RichGroup:
                 _particle_callback,
                 summary="Reconstruct a 3D volume from a single-particle stack.",
                 help="Fits the physics-based forward model that `specter "
-                "simulate particles` generates with. Takes a CryoSPARC .cs file "
-                "for the poses and CTF parameters (--cs_path) plus the "
+                "simulate particles` generates with. Takes a CryoSPARC .cs "
+                "or RELION .star file for the poses and CTF parameters (--cs_path "
+                "or --star_path) plus the "
                 ".mrc/.mrcs stack it indexes (--images_path), and writes the "
                 "reconstructed volume, per-epoch volumes and FSC curves into a "
                 "numbered run directory.\n\n"

@@ -176,6 +176,8 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
     (
         "Advanced: aberrations",
         [
+            "particles_per_micrograph",
+            "micrographs_per_optics_group",
             "astigmatism",
             "astigmatism_angle",
             "tiltx",

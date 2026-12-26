@@ -225,7 +225,7 @@ def test_run_particle_stack_draws_from_orientation_distribution_path(
     )
     run_particle_stack(config)
 
-    df = starfile.read(tmp_path / "biased.star")
+    df = starfile.read(tmp_path / "biased.star")["particles"]
     euler = torch.as_tensor(
         df[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy(),
         dtype=torch.float32,
@@ -425,7 +425,7 @@ def test_run_particle_stack_draws_from_a_histogram(tmp_path: Path) -> None:
     )
     run_particle_stack(config)
 
-    df = starfile.read(tmp_path / "binned.star")
+    df = starfile.read(tmp_path / "binned.star")["particles"]
     euler = torch.as_tensor(
         df[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy(),
         dtype=torch.float32,

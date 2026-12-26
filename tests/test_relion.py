@@ -61,13 +61,13 @@ def test_a_stack_from_the_chain_records_its_own_parameters(tmp_path) -> None:
         filename="particles",
     )
 
-    df = starfile.read(tmp_path / "particles.star")
-    df = df["particles"] if isinstance(df, dict) else df
+    blocks = starfile.read(tmp_path / "particles.star")
+    df = blocks["particles"]
     assert (df["specterBfactor"] == 42.0).all()
     assert df["specterCoincidenceRadius"].to_numpy() == pytest.approx(_CR)
     assert (df["specterDosePerAngstrom"] == 2.0).all()
     assert (df["rlnDefocusU"] == 5000.0).all()
-    assert (df["rlnImagePixelSize"] == 2.0).all()
+    assert blocks["optics"]["rlnImagePixelSize"].tolist() == [2.0]
 
 
 def _single_block_star_df() -> pd.DataFrame:
@@ -341,15 +341,14 @@ class TestScalarsAreWrittenAsNumbers:
             filename="p",
             output_dir=str(tmp_path),
         )
-        df = starfile.read(str(tmp_path / "p.star"))
-        df = df["particles"] if isinstance(df, dict) else df
+        df = starfile.read(str(tmp_path / "p.star"), always_dict=True)["optics"]
         for col, want in (
             ("rlnVoltage", 300.0),
             ("rlnImagePixelSize", 1.06),
             ("rlnAmplitudeContrast", 0.1),
             ("rlnSphericalAberration", 2.7),
         ):
-            assert len(df[col]) == n
+            assert len(df[col]) == 1
             assert df[col].dtype.kind == "f", f"{col} is {df[col].dtype}, not numeric"
             assert float(df[col].iloc[0]) == pytest.approx(want, rel=1e-5)
 

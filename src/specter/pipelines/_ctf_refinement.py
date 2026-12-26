@@ -20,6 +20,8 @@ from ._common import resolve_output_dir
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
+    from specter.io import ParticleFile
+
 #: Steps without a prior, whose half-to-half covariance gives its width.
 _FREE_ITERATIONS = 2
 
@@ -33,16 +35,12 @@ def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
     ValueError
         When the file lacks the columns, naming the option that works instead.
     """
-    from cryosparc.dataset import Dataset
-
     from specter.io import particle_ctf_groups
 
     try:
-        return particle_ctf_groups(config.cs_path, config.ctf_groups)
+        return particle_ctf_groups(config.particle_path, config.ctf_groups)
     except ValueError as exc:
-        if config.ctf_groups == "micrograph" and "ctf/exp_group_id" in Dataset.load(
-            config.cs_path
-        ):
+        if config.ctf_groups == "micrograph" and exposure_groups(config) is not None:
             advice = (
                 "Add --ctf_groups exposure_group for one astigmatism correction per "
                 "exposure group, which is coarser"
@@ -54,7 +52,7 @@ def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
             )
         raise ValueError(
             f"{exc} {advice}, or restore the missing column from an earlier "
-            "CryoSPARC particle file, matched by uid."
+            "particle file."
         ) from exc
 
 
@@ -77,11 +75,11 @@ def _refine_half(
 
         from specter.ghostbuster import Ghostbuster
         from specter.ghostbuster._ctf_refinement import AstigmatismRefiner
-        from specter.io import extract_parameters_from_csfile, particle_ctf_groups
+        from specter.io import extract_particle_parameters, particle_ctf_groups
         from specter.settings import Propagation
 
         ghostbuster = Ghostbuster(
-            cs_path=config.cs_path,
+            cs_path=config.particle_path,
             images_path=config.images_path,
             dose=config.dose,
             image_units=config.image_units,
@@ -102,10 +100,12 @@ def _refine_half(
         refiner = AstigmatismRefiner(
             model.to(torch.device(device)), images, config.max_resolution
         )
-        rows = extract_parameters_from_csfile(
-            config.cs_path, halfset=half, n_particles=config.n_particles
+        rows = extract_particle_parameters(
+            config.particle_path, halfset=half, n_particles=config.n_particles
         )[8].numpy()
-        groups = np.unique(particle_ctf_groups(config.cs_path, config.ctf_groups)[rows])
+        groups = np.unique(
+            particle_ctf_groups(config.particle_path, config.ctf_groups)[rows]
+        )
 
         def corrections() -> np.ndarray:
             return refiner.offset.detach().cpu().numpy()
@@ -155,16 +155,42 @@ def _receive(pipe: Connection, process: Any, half: str) -> tuple[Any, ...]:
     return tuple(message[1:])
 
 
-def _write_csfile(source: str, out: Path, halves: list[tuple[Any, ...]]) -> None:
-    """``source`` with each half's refined defocus and angle in its own rows."""
-    from cryosparc.dataset import Dataset
+def exposure_groups(config: CTFRefinementConfig) -> np.ndarray | None:
+    """Every row's exposure group, numbered from 0, or None without the column."""
+    from specter.io import particle_ctf_groups
 
-    dataset = Dataset.load(source)
-    for _, _, dfu, dfv, dfang, rows, _ in halves:
-        dataset["ctf/df1_A"][rows] = dfu
-        dataset["ctf/df2_A"][rows] = dfv
-        dataset["ctf/df_angle_rad"][rows] = np.deg2rad(dfang)
-    dataset.save(str(out))
+    try:
+        return particle_ctf_groups(config.particle_path, "exposure_group")
+    except ValueError:
+        return None
+
+
+def open_refinable(path: str) -> ParticleFile:
+    """
+    The particle file, checked to be one that a refinement can work from.
+
+    Raises
+    ------
+    ValueError
+        When it names no images of its own, or does not assign its particles to
+        two half-sets.
+    """
+    from specter.io import open_particle_file
+
+    source = open_particle_file(path)
+    if not source.names_images():
+        raise ValueError(
+            f"{Path(path).name} does not say which image each row is (blob/idx or "
+            "rlnImageName), so a refined copy of it could not be paired with its "
+            "images. specter.io.write_row_ordered_csfile writes a .cs file that does."
+        )
+    halves = source.halves()
+    if halves is None or len(np.unique(halves)) != 2:
+        raise ValueError(
+            f"{Path(path).name} must assign its particles to two half-sets "
+            "(alignments3D/split or rlnRandomSubset)."
+        )
+    return source
 
 
 def _save_agreement(
@@ -207,7 +233,8 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
     Returns
     -------
     Path
-        The refined ``particles.cs``, in the run directory.
+        The refined ``particles.cs`` or ``particles.star``, as the input was, in the
+        run directory.
 
     Notes
     -----
@@ -223,7 +250,6 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
         particles, or when the halves share too few groups.
     """
     import torch
-    from cryosparc.dataset import Dataset
 
     import specter.jobs as jobs
     from specter.ghostbuster._ctf_refinement import prior_width
@@ -237,18 +263,9 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
         )
     start = time.time()
     section("CTF refinement")
-    source = Dataset.load(config.cs_path)
-    if "blob/idx" not in source:
-        raise ValueError(
-            f"{Path(config.cs_path).name} carries no blob columns, so a refined "
-            "copy of it could not be paired with its images. "
-            "specter.io.write_row_ordered_csfile writes one that does."
-        )
-    split = np.asarray(source["alignments3D/split"])
-    if len(np.unique(split)) != 2:
-        raise ValueError("alignments3D/split must assign particles to both halves.")
+    source = open_refinable(config.particle_path)
     console.print(
-        f"  {Path(config.cs_path).name}  |  {', '.join(terms).replace('_', ' ')}  |  "
+        f"  {Path(config.particle_path).name}  |  {', '.join(terms).replace('_', ' ')}  |  "
         f"20-{config.max_resolution:g} Å  |  {config.scattering_model}"
     )
     if config.astigmatism:
@@ -313,8 +330,10 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
                 process.join(timeout=30 if process.exitcode is None else 0)
                 if process.is_alive():
                     process.terminate()
-        out = job.dir / "particles.cs"
-        _write_csfile(config.cs_path, out, halves)
+        out = job.dir / f"particles{source.suffix}"
+        for _, _, dfu, dfv, dfang, rows, _ in halves:
+            source.write_defocus(rows, dfu, dfv, dfang)
+        source.save(out)
         np.savez(
             job.dir / "corrections.npz",
             groups_A=halves[0][0],

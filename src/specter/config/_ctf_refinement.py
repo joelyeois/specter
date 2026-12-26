@@ -7,12 +7,12 @@ from typing import Literal
 
 from specter.options import EwaldSphereSign, ImageUnits
 
-from ._common_fields import job_id_setting
+from ._common_fields import ParticleFileConfig, job_id_setting
 from ._field import help_of, setting
 
 
 @dataclass
-class CTFRefinementConfig:
+class CTFRefinementConfig(ParticleFileConfig):
     """Parameters for CTF refinement.
 
     Drives `specter.pipelines.run_ctf_refinement` (the `specter refine ctf`
@@ -21,12 +21,8 @@ class CTFRefinementConfig:
     """
 
     # --- Data ---
-    cs_path: str = setting(
-        help="CryoSPARC .cs file the two half maps were reconstructed from.",
-        check="existing_file",
-    )
     images_path: str = setting(
-        help="Particle stack (.mrc/.mrcs) in the .cs file's row order.",
+        help="Particle stack (.mrc/.mrcs) in the particle file's row order.",
         check="existing_file",
     )
     # Each half is refined against its own map, so the halves stay independent.
@@ -52,6 +48,22 @@ class CTFRefinementConfig:
             "resolution: beyond it they hold no signal to compare against."
         ),
         check="positive",
+    )
+    cs_path: str | None = setting(
+        None,
+        help=(
+            "CryoSPARC .cs file the two half maps were reconstructed from. This or "
+            "--star_path is required."
+        ),
+        check="existing_file",
+    )
+    star_path: str | None = setting(
+        None,
+        help=(
+            "RELION .star file in place of --cs_path, with rlnRandomSubset for the "
+            "half-sets."
+        ),
+        check="existing_file",
     )
     # --- Terms: whichever are on are refined together ---
     astigmatism: bool = setting(

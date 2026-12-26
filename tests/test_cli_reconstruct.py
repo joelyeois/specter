@@ -318,7 +318,7 @@ def test_missing_input_file_fails_before_any_work(tmp_path: Path) -> None:
         images_path=str(tmp_path / "nope.mrc"),
         dose=40.0,
     )
-    with pytest.raises(ValueError, match="cs_path"):
+    with pytest.raises(ValueError, match="images_path.*no such file"):
         run_reconstruction(config)
 
 
@@ -681,7 +681,7 @@ dose = 40.0
         encoding="utf-8",
     )
     assert result.returncode != 0
-    assert "cs_path" in result.stderr
+    assert "images_path" in result.stderr
     assert "no such file" in result.stderr
 
 
@@ -774,3 +774,30 @@ def test_a_multi_gpu_reconstruction_numbers_its_own_job(
         device="0,1",
     )
     validate_config(config)
+
+
+def test_a_starfile_reconstructs_to_the_same_map(
+    real_particle_data: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """star_path in place of cs_path: the same particles, so the same volume."""
+    from specter.io import convert_csfile_to_starfile
+
+    cs_file, mrc_file = real_particle_data
+    star = tmp_path / "particles.star"
+    convert_csfile_to_starfile(str(cs_file), str(star), symmetry="C1")
+    maps = []
+    for name, changes in (
+        ("cs", {}),
+        ("star", {"cs_path": None, "star_path": str(star)}),
+    ):
+        config = dataclasses.replace(
+            _config(cs_file, mrc_file, tmp_path / name),
+            seed=1,
+            halfset="all",
+            **changes,
+        )
+        run_reconstruction(config)
+        found = tmp_path / name / "reconstructions" / "J001" / "volume.mrc"
+        with mrcfile.open(found) as mrc:
+            maps.append(mrc.data.copy())
+    np.testing.assert_allclose(maps[0], maps[1], atol=1e-3 * np.abs(maps[0]).max())

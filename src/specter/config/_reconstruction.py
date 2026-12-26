@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ._common_fields import (
+    ParticleFileConfig,
     job_id_setting,
     seed_setting,
 )
@@ -21,7 +22,7 @@ from specter.options import (
 
 
 @dataclass
-class ReconstructionConfig:
+class ReconstructionConfig(ParticleFileConfig):
     """Parameters for single-particle reconstruction, loaded from a TOML config file.
 
     Drives `specter.pipelines.run_reconstruction` (the `specter reconstruct
@@ -44,25 +45,17 @@ class ReconstructionConfig:
     }
 
     # --- Data ---
-    # The CryoSPARC .cs file supplying poses, CTF parameters and per-particle
-    # scale, and the particle stack it indexes into. No .star equivalent yet:
-    # Ghostbuster reads .cs only (io/_relion.py's reader is not wired in).
-    cs_path: str = setting(
-        help=(
-            "CryoSPARC .cs file holding the particle poses, CTF "
-            "parameters and per-particle scale."
-        ),
-        check="existing_file",
-    )
+    # The particle file (cs_path or star_path) supplies poses, CTF parameters and
+    # per-particle scale, and indexes into the stack.
     # The particle stack, paired with the .cs file by row: row i of the .cs is
     # slice i of this stack. Checked against blob/idx rather than assumed -- a
     # CryoSPARC restack does not write its stack in row order, and reading one as
     # if it did pairs every pose with another particle's image, silently.
     images_path: str = setting(
         help=(
-            "Particle stack (.mrc/.mrcs) in the .cs file's row order: row i of "
-            "the .cs is slice i of the stack. Refused when the .cs file's own "
-            "blob/idx says otherwise."
+            "Particle stack (.mrc/.mrcs) in the particle file's row order: row i "
+            "of the file is slice i of the stack. Refused when the file's own "
+            "blob/idx or rlnImageName says otherwise."
         ),
         check="existing_file",
     )
@@ -75,6 +68,22 @@ class ReconstructionConfig:
             "real value."
         ),
         check="positive",
+    )
+    cs_path: str | None = setting(
+        None,
+        help=(
+            "CryoSPARC .cs file holding the particle poses, CTF parameters and "
+            "per-particle scale. This or --star_path is required."
+        ),
+        check="existing_file",
+    )
+    star_path: str | None = setting(
+        None,
+        help=(
+            "RELION .star file in place of --cs_path, with rlnRandomSubset for the "
+            "half-sets."
+        ),
+        check="existing_file",
     )
     # What the stack's values are. A CryoSPARC/RELION stack is normalised; each
     # image is brought to the recorded polarity by its blob/sign (-1 when the

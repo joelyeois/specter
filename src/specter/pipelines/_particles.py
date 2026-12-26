@@ -14,6 +14,7 @@ import multiprocessing
 import os
 import time
 
+import numpy as np
 import torch
 
 import specter
@@ -29,6 +30,7 @@ from specter.io import (
     create_particle_starfile,
     extract_parameters_from_csfile,
     extract_parameters_from_starfile,
+    particle_ctf_groups,
     read_orientations,
 )
 from specter.memory import (
@@ -182,6 +184,14 @@ def run_particle_stack(config: ParticleStackConfig) -> None:
             "pass exactly one dataset to take poses/CTF from, or neither to "
             "sample them synthetically."
         )
+    grouped = config.particles_per_micrograph is not None
+    if config.micrographs_per_optics_group is not None and not grouped:
+        raise ValueError("micrographs_per_optics_group needs particles_per_micrograph.")
+    if grouped and (config.cs_path is not None or config.star_path is not None):
+        raise ValueError(
+            "particles_per_micrograph can't be set with cs_path or star_path, whose "
+            "file says which particles share a micrograph."
+        )
     if config.orientation_distribution_path is not None and (
         config.cs_path is not None or config.star_path is not None
     ):
@@ -285,6 +295,7 @@ def run_particle_stack(config: ParticleStackConfig) -> None:
             dose,
             coincidence_radius,
             True,
+            anisomag,
         )
 
     _print_total_time(t_start)
@@ -605,19 +616,25 @@ def _sample_poses_and_ctf(
             # and TomogramSpecimenGenerator apply to random_rotation_matrix.
             quats = rotations.random_quaternion(n).reshape(n, 4)
 
-        defocus_angstrom = sample_uniform(config.defocus, n)
-        astigmatism_magnitude = sample_uniform(config.astigmatism, n)
-        dfang = sample_uniform(config.astigmatism_angle, n)
+        micrograph, optics_group = _sampled_groups(config, n)
+
+        def draw(value: Any, group: torch.Tensor) -> torch.Tensor:
+            """One draw for each group, given to all its particles."""
+            return sample_uniform(value, int(group[-1]) + 1)[group]
+
+        defocus_angstrom = draw(config.defocus, micrograph)
+        astigmatism_magnitude = draw(config.astigmatism, micrograph)
+        dfang = draw(config.astigmatism_angle, micrograph)
         dfv = defocus_angstrom - astigmatism_magnitude
-        phaseshift = sample_uniform(config.phase_shift_rad, n)
-        tiltx = sample_uniform(config.tiltx, n)
-        tilty = sample_uniform(config.tilty, n)
-        trefoil1 = sample_uniform(config.trefoil1, n)
-        trefoil2 = sample_uniform(config.trefoil2, n)
-        tetrafoil1 = sample_uniform(config.tetrafoil1, n)
-        tetrafoil2 = sample_uniform(config.tetrafoil2, n)
-        tetrafoil3 = sample_uniform(config.tetrafoil3, n)
-        tetrafoil4 = sample_uniform(config.tetrafoil4, n)
+        phaseshift = draw(config.phase_shift_rad, micrograph)
+        tiltx = draw(config.tiltx, optics_group)
+        tilty = draw(config.tilty, optics_group)
+        trefoil1 = draw(config.trefoil1, optics_group)
+        trefoil2 = draw(config.trefoil2, optics_group)
+        tetrafoil1 = draw(config.tetrafoil1, optics_group)
+        tetrafoil2 = draw(config.tetrafoil2, optics_group)
+        tetrafoil3 = draw(config.tetrafoil3, optics_group)
+        tetrafoil4 = draw(config.tetrafoil4, optics_group)
         ctf_params = {
             "cs": torch.tensor([cs_angstrom] * n),
             "dfu": defocus_angstrom,
@@ -659,6 +676,33 @@ def _sample_poses_and_ctf(
         translations = torch.stack([rlnOriginXAngst, rlnOriginYAngst], dim=-1)
 
     return n, quats, translations, ctf_params, anisomag
+
+
+def _sampled_groups(
+    config: ParticleStackConfig, n: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """
+    The micrograph and optics group of each sampled particle, counted from 0.
+
+    Consecutive particles share a micrograph and consecutive micrographs an
+    optics group. Without either setting every particle is a group of its own.
+    """
+    particle = torch.arange(n)
+    micrograph = particle // (config.particles_per_micrograph or 1)
+    return micrograph, micrograph // (config.micrographs_per_optics_group or 1)
+
+
+def _recorded_micrographs(config: ParticleStackConfig, n: int) -> np.ndarray | None:
+    """Which micrograph each particle is from, or None where nothing says."""
+    path = config.cs_path or config.star_path
+    if path is None:
+        if config.particles_per_micrograph is None:
+            return None
+        return _sampled_groups(config, n)[0].numpy()
+    try:
+        return particle_ctf_groups(path, "micrograph")[:n]
+    except ValueError:
+        return None
 
 
 def _build_icemaker(
@@ -787,6 +831,7 @@ def _save_stack(
     dose: torch.Tensor,
     coincidence_radius: torch.Tensor,
     is_main: bool,
+    anisomag: torch.Tensor | None = None,
 ) -> None:
     """Normalise the images if asked, then write the ``.mrcs``/``.star`` pair and any exit waves."""
     # --- Post-processing ---
@@ -818,6 +863,10 @@ def _save_stack(
         output_dir=output_dir,
         dose_per_angstrom=dose,
         coincidence_radius=coincidence_radius,
+        anisomag=anisomag,
+        micrographs=_recorded_micrographs(config, len(particles)),
+        # Alternating, so that both half-sets have particles of every micrograph.
+        halfset=np.arange(len(particles)) % 2 + 1,
     )
 
     if is_main:

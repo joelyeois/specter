@@ -533,6 +533,24 @@ class ParticleStackConfig:
     )
 
     # --- Advanced: aberration richness for synthetic (non-.cs-driven) generation ---
+    particles_per_micrograph: int | None = setting(
+        None,
+        help=(
+            "Particles that share a micrograph: one draw of defocus, astigmatism "
+            "and phase shift each, and one rlnMicrographName. Unset: every "
+            "particle is drawn on its own and no micrograph is recorded."
+        ),
+        check="positive",
+    )
+    micrographs_per_optics_group: int | None = setting(
+        None,
+        help=(
+            "Micrographs that share an optics group: one draw of beam tilt, "
+            "trefoil and tetrafoil each. Needs --particles_per_micrograph. "
+            "Unset: they are drawn per micrograph."
+        ),
+        check="positive",
+    )
     astigmatism: ScalarOrRange = setting(
         0.0,
         help=(

@@ -19,6 +19,7 @@ _REFINE_CTF_GROUPS: list[tuple[str, list[str]]] = [
         "Data",
         [
             "cs_path",
+            "star_path",
             "images_path",
             "map_A",
             "map_B",
@@ -51,6 +52,7 @@ _REFINE_POSES_GROUPS: list[tuple[str, list[str]]] = [
         "Data",
         [
             "cs_path",
+            "star_path",
             "images_path",
             "map_A",
             "map_B",
@@ -107,7 +109,7 @@ def build_refine_group() -> click.RichGroup:
             "--tetrafoil add one set per exposure group, and --astigmatism false "
             "leaves astigmatism out. Whichever are on are refined together. There "
             "is no learning rate or iteration count to set.\n\n"
-            "Writes particles.cs, the input with only the refined CTF columns "
+            "Writes particles.cs or particles.star, the input with only the refined CTF columns "
             "changed. Reconstruct from it again to get the "
             "improved map; other software can match it to its own particles by uid.",
         )
@@ -125,7 +127,7 @@ def build_refine_group() -> click.RichGroup:
             "and in-plane shift, each half against its own map. It is a local "
             "refinement: the poses must already be within a degree or two. There "
             "is no learning rate or iteration count to set.\n\n"
-            "Writes particles.cs, the input with only alignments3D/pose and "
+            "Writes particles.cs or particles.star, the input with only alignments3D/pose and "
             "alignments3D/shift changed. Reconstruct from it again to get the "
             "improved map; other software can match it to its own particles by uid.",
         )

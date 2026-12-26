@@ -16,6 +16,11 @@ from ._images import (
     row_order_conflict,
 )
 from ._orientations import read_orientations
+from ._particle_file import (
+    ParticleFile,
+    extract_particle_parameters,
+    open_particle_file,
+)
 from ._reorder import write_row_ordered_csfile
 from ._dose_weights import load_dose_weights
 from ._mrc import read_mrc, write_mrc
@@ -27,6 +32,9 @@ from ._relion import (
 )
 
 __all__ = [
+    "ParticleFile",
+    "extract_particle_parameters",
+    "open_particle_file",
     "ParticleParameters",
     "particle_ctf_groups",
     "write_aberrations_to_dataset",

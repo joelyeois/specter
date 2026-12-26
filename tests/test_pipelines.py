@@ -135,8 +135,9 @@ def test_run_particle_stack_from_dataset_file(
     with mrcfile.open(tmp_path / "particles_out.mrcs") as mrc:
         assert mrc.data.shape == (5, 64, 64)
 
-    df = starfile.read(tmp_path / "particles_out.star")
-    assert len(df) == 5
+    blocks = starfile.read(tmp_path / "particles_out.star")
+    assert len(blocks["particles"]) == 5
+    df = blocks["particles"].merge(blocks["optics"], on="rlnOpticsGroup")
     # These come from the input file, not ParticleStackConfig's (unused) defaults.
     assert df["rlnVoltage"].iloc[0] == _VOLTAGE_KV
     assert df["rlnSphericalAberration"].iloc[0] == _CS_MM
@@ -163,6 +164,48 @@ def test_run_particle_stack_rejects_both_cs_and_star_path(tmp_path: Path) -> Non
     )
     with pytest.raises(ValueError, match="can't both be set"):
         run_particle_stack(config)
+
+
+def test_particles_share_their_micrograph_and_optics_group(tmp_path: Path) -> None:
+    """One draw of each term per group, recorded so that a refinement finds it."""
+    from specter.io import extract_parameters_from_starfile, particle_ctf_groups
+
+    config = ParticleStackConfig(
+        pdb_source="6bdf",
+        n_pixels=32,
+        pixel_size=4.0,
+        n_particles=12,
+        particles_per_micrograph=2,
+        micrographs_per_optics_group=3,
+        defocus="5000,9000",
+        astigmatism="100,500",
+        tiltx="-0.001,0.001",
+        trefoil1="-50,50",
+        tetrafoil4="-500,500",
+        scattering_model="projection",
+        ice_model="none",
+        detector_model="none",
+        device="cpu",
+        output_dir=str(tmp_path),
+        filename="p",
+        seed=1,
+    )
+    run_particle_stack(config)
+    path = str(tmp_path / "p.star")
+    ctf = extract_parameters_from_starfile(path).ctf_params
+    micrograph = particle_ctf_groups(path, "micrograph")
+    optics = particle_ctf_groups(path, "exposure_group")
+    assert micrograph.tolist() == [i // 2 for i in range(12)]
+    assert optics.tolist() == [i // 6 for i in range(12)]
+    for names, groups in (
+        (("dfu", "dfv", "dfang"), micrograph),
+        (("tiltx", "trefoil1", "tetrafoil4"), optics),
+    ):
+        for name in names:
+            values = ctf[name].numpy()
+            per_group = [values[groups == g] for g in np.unique(groups)]
+            assert all(np.ptp(v) == 0 for v in per_group)
+            assert len(np.unique([v[0] for v in per_group])) == len(per_group)
 
 
 def test_run_particle_stack_applies_tetrafoil(tmp_path: Path) -> None:

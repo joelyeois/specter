@@ -17,6 +17,7 @@
 # .cs (and, with stack_out, a matching stack) from any CryoSPARC set.
 [data]
 cs_path = "path/to/particles.cs"
+# star_path = "path/to/particles.star"   # a RELION file, in place of cs_path
 images_path = "path/to/particles.mrcs"
 # address_by_blob_idx = false   # read images_path at the .cs file's blob/idx instead of
                                 # by row, to point straight at a CryoSPARC restack

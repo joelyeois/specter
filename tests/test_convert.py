@@ -290,6 +290,14 @@ def test_higher_order_aberrations_give_relion_the_same_phase(tmp_path) -> None:
         np.testing.assert_allclose(got, want, atol=1e-4 * np.abs(want).max())
 
 
+def test_exposure_groups_stay_apart_even_with_equal_values(tmp_path) -> None:
+    groups = np.array([4, 9, 4])
+    optics, particles = _convert_and_read(tmp_path, **{"ctf/exp_group_id": groups})
+    assert len(optics) == 2 and "exposure" not in optics.columns
+    assert particles["rlnOpticsGroup"].tolist() == [1, 2, 1]
+    assert "specterExposureGroup" not in particles.columns
+
+
 def test_particles_with_different_tilt_fall_into_different_optics_groups(
     tmp_path,
 ) -> None:
@@ -319,13 +327,37 @@ def test_the_micrograph_is_named_from_its_motion_file(tmp_path) -> None:
     assert particles["rlnMicrographName"].tolist() == paths.tolist()
 
 
-def test_reading_zernike_coefficients_back_warns(tmp_path) -> None:
+def test_a_converted_file_reads_as_the_csfile_does(tmp_path, monkeypatch) -> None:
+    """Every term, the shift and the magnification: .cs, or .cs to .star."""
+    import torch
+
+    import specter.io._cryosparc as reader
     from specter.io import extract_parameters_from_starfile
 
-    values = {"ctf/trefoil_A": np.full((3, 2), 100.0, dtype=np.float32)}
+    values = {
+        "ctf/tilt_A": np.array([[900.0, -400.0]] * 3, dtype=np.float32),
+        "ctf/trefoil_A": np.array([[300.0, -150.0]] * 3, dtype=np.float32),
+        "ctf/tetra_A": np.array([[3e4, -2e4, 1e4, 1.5e4]] * 3, dtype=np.float32),
+        "ctf/anisomag": np.array([[0.02, 0.01, -0.01, 0.03]] * 3, dtype=np.float32),
+    }
     _convert_and_read(tmp_path, **values)
-    with pytest.warns(UserWarning, match="rlnOddZernike"):
-        extract_parameters_from_starfile(str(next(tmp_path.glob("*.star"))))
+    star = extract_parameters_from_starfile(str(next(tmp_path.glob("*.star"))))
+    monkeypatch.setattr(reader, "Dataset", fake_dataset(**values))
+    direct = reader._load_csfile_parameters("fake.cs", "quaternion")
+    assert set(star.ctf_params) == set(direct.ctf_params)
+    for name, value in direct.ctf_params.items():
+        torch.testing.assert_close(
+            star.ctf_params[name].double(),
+            torch.as_tensor(value).double(),
+            rtol=1e-4,
+            atol=1e-7,
+            msg=name,
+        )
+    for got, want in (
+        (star.translations_angstrom, direct.translations_angstrom),
+        (star.anisomag, direct.anisomag),
+    ):
+        torch.testing.assert_close(got.double(), want.double(), rtol=1e-5, atol=1e-5)
 
 
 def test_rotations_round_trip_through_the_star_reader(tmp_path) -> None:

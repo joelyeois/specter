@@ -571,3 +571,17 @@ def bulk_scattering_factors_setting() -> Any:
             "Atomic scattering-factor parameterization for the ice, that is, everything rendered that is not a biomolecule. Deliberately separate from scattering_factors: Shtyrov is fitted for biomolecules, and these materials are outside that domain."
         ),
     )
+
+
+class ParticleFileConfig:
+    """A config whose particles come from ``cs_path`` or ``star_path``."""
+
+    cs_path: str | None
+    star_path: str | None
+
+    @property
+    def particle_path(self) -> str:
+        """The particle file, whichever format it was given in."""
+        path = self.cs_path or self.star_path
+        assert path is not None  # `validate_config`
+        return path

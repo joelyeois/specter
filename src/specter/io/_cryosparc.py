@@ -434,19 +434,20 @@ def particle_ctf_groups(
     by: Literal["micrograph", "exposure_group"],
 ) -> np.ndarray:
     """
-    Per-row CTF group of a ``.cs`` file's particles, numbered ``0 .. G-1``.
+    Per-row CTF group of a particle file's particles, numbered ``0 .. G-1``.
 
     The group is the unit one refined astigmatism and mean-defocus correction
     is shared over (`specter.ghostbuster.Reconstructor`'s ``ctf_groups``).
     ``"micrograph"`` reads ``location/micrograph_uid``, else
     ``location/micrograph_path``, else ``motion/path``, which reference-based
     motion correction writes once per micrograph. ``"exposure_group"`` reads
-    ``ctf/exp_group_id``. Groups are numbered in order of first appearance.
+    ``ctf/exp_group_id``. In a RELION ``.star`` file they are ``rlnMicrographName``
+    and ``rlnOpticsGroup``. Groups are numbered in order of first appearance.
 
     Parameters
     ----------
     csfile_path : str or Path
-        Path of the ``.cs`` file.
+        Path of the ``.cs`` or ``.star`` file.
     by : {"micrograph", "exposure_group"}
         What a group is.
 
@@ -464,10 +465,15 @@ def particle_ctf_groups(
         raise ValueError(
             f"ctf_groups={by!r} must be one of {sorted(_CTF_GROUP_COLUMNS)}."
         )
-    dataset = Dataset.load(str(csfile_path))
-    for column in _CTF_GROUP_COLUMNS[by]:
-        if column in dataset:
-            keys = np.asarray(dataset[column])
+    if str(csfile_path).endswith(".star"):
+        from ._relion import star_group_columns
+
+        columns, table = star_group_columns(str(csfile_path), by)
+    else:
+        columns, table = _CTF_GROUP_COLUMNS[by], Dataset.load(str(csfile_path))
+    for column in columns:
+        if column in table:
+            keys = np.asarray(table[column])
             if keys.dtype.kind in "OSU":
                 keys = keys.astype(str)
             _, first, inverse = np.unique(keys, return_index=True, return_inverse=True)
@@ -476,7 +482,7 @@ def particle_ctf_groups(
             rank[np.argsort(first)] = np.arange(len(first))
             return rank[inverse.reshape(-1)]
     raise ValueError(
-        f"{Path(csfile_path).name} has none of {', '.join(_CTF_GROUP_COLUMNS[by])}; "
+        f"{Path(csfile_path).name} has none of {', '.join(columns)}; "
         f"its particles cannot be grouped by {by}."
     )
 

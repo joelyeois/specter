@@ -424,3 +424,31 @@ def test_a_failing_half_is_reported(tmp_path: Path):
     config.max_resolution = 25.0  # coarser than the 20 A the band starts at
     with pytest.raises(RuntimeError, match="max_resolution"):
         run_pose_refinement(config)
+
+
+def test_a_starfile_refines_to_the_same_poses(tmp_path: Path):
+    from dataclasses import replace
+
+    import mrcfile
+
+    from specter.io import (
+        convert_csfile_to_starfile,
+        extract_particle_parameters,
+        write_mrc,
+    )
+    from specter.pipelines import run_pose_refinement
+
+    config = _write_dataset(tmp_path)
+    path = str(tmp_path / "in.star")
+    convert_csfile_to_starfile(str(config.cs_path), path, symmetry="C1")
+    # A .star file records no data sign: RELION's stacks are inverted.
+    stack = str(tmp_path / "inverted.mrcs")
+    with mrcfile.open(config.images_path) as mrc:
+        write_mrc(stack, torch.from_numpy(-mrc.data), VOXEL)
+    star = replace(config, cs_path=None, star_path=path, images_path=stack)
+    a, b = (extract_particle_parameters(run_pose_refinement(c)) for c in (config, star))
+    same = (a.rotations * b.rotations).sum(1).abs()
+    torch.testing.assert_close(same, torch.ones_like(same), atol=1e-5, rtol=0)
+    torch.testing.assert_close(
+        a.translations_angstrom, b.translations_angstrom, atol=1e-2, rtol=0
+    )

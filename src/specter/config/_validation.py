@@ -17,6 +17,7 @@ from typing import (
     get_type_hints,
 )
 
+from ._common_fields import ParticleFileConfig
 from ._reconstruction import parse_cryosparc_ref
 from ..devices import parse_device
 from ._scalar_range import parse_scalar_or_range
@@ -390,6 +391,17 @@ def validate_config(config: Any) -> None:
     _require_valid_types(config)
     _require_valid_literals(config)
 
+    if isinstance(config, ParticleFileConfig):
+        given = [n for n in ("cs_path", "star_path") if getattr(config, n) is not None]
+        if len(given) != 1:
+            raise ValueError(
+                "give the particles in one of cs_path (CryoSPARC) and star_path "
+                f"(RELION); {'both are' if given else 'neither is'} set."
+            )
+        for name, suffix in (("cs_path", ".cs"), ("star_path", ".star")):
+            value = getattr(config, name)
+            if value is not None and not str(value).endswith(suffix):
+                _fail(name, value, f"must be a {suffix} file")
     _require_field_rules(config)
     _require_valid_cryosparc_ref(config)
     _require_bfactor_backend(config)

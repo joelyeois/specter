@@ -6,6 +6,7 @@
 # maps come from. Full field docs: docs/user-guide/ctf-refinement.md.
 [data]
 cs_path = "path/to/particles.cs"
+# star_path = "path/to/particles.star"   # a RELION file, in place of cs_path
 images_path = "path/to/particles.mrcs"
 map_A = "reconstructions/J001/volume_A.mrc"
 map_B = "reconstructions/J001/volume_B.mrc"

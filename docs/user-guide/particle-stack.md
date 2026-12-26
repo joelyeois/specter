@@ -113,16 +113,40 @@ TOML and in the
 ["Advanced: ..."](../api/cli/simulate.md#specter-simulate-particles-advanced-structure-and-potential)
 panels of the [command reference](../api/cli/simulate.md#specter-simulate-particles).
 
+## Micrographs and optics groups
+
+Each particle is drawn on its own by default. In a dataset, the particles of one
+micrograph share its defocus and astigmatism, and the micrographs recorded at one
+beam shift share their beam tilt, trefoil and tetrafoil. Two settings reproduce this
+structure:
+
+```bash
+specter simulate particles --config particle.toml --n_particles 8000 \
+    --particles_per_micrograph 20 --micrographs_per_optics_group 25 \
+    --astigmatism 100,600 --tiltx=-0.0008,0.0008 --trefoil1=-20,20
+```
+
+`particles_per_micrograph` gives consecutive particles one draw of `defocus`,
+`astigmatism`, `astigmatism_angle` and `phase_shift_rad`, and one
+`rlnMicrographName`. `micrographs_per_optics_group` gives consecutive micrographs one
+draw of the higher-order aberrations, and so one optics group. The refinements of
+[`specter refine ctf`](ctf-refinement.md) can then be tested on a stack whose true
+values are known.
+
 ## Output: .mrcs + .star
 
 The results are written to `output_dir` as `<filename>.mrcs` (the image
-stack) and `<filename>.star` (a RELION-format file with one row per
-particle). The `.star` file holds the pose (`rlnAngleRot`, `rlnAngleTilt`,
-`rlnAnglePsi`, `rlnOrigin{X,Y}Angst`), the CTF (`rlnVoltage`,
-`rlnSphericalAberration`, `rlnAmplitudeContrast`, `rlnDefocus{U,V}`,
-`rlnDefocusAngle`, `rlnPhaseShift`), and two SPECTER-specific columns that
+stack) and `<filename>.star`, a RELION 3.1 file (Zivanov et al. 2020) with one row
+per particle in its `particles` block. The block holds the pose (`rlnAngleRot`, `rlnAngleTilt`,
+`rlnAnglePsi`, `rlnOrigin{X,Y}Angst`), the defocus and phase shift
+(`rlnDefocus{U,V}`, `rlnDefocusAngle`, `rlnPhaseShift`), a half-set
+(`rlnRandomSubset`, assigned alternately), and two SPECTER-specific columns that
 the RELION specification does not cover (`specterDosePerAngstrom`,
-`specterCoincidenceRadius`). RELION imports the `.star` file directly, and
+`specterCoincidenceRadius`). The `optics` block holds what groups of particles
+share: `rlnVoltage`, `rlnSphericalAberration`, `rlnAmplitudeContrast`,
+`rlnImagePixelSize`, and, where the simulation has them, beam tilt
+(`rlnBeamTilt{X,Y}`), trefoil (`rlnOddZernike`), tetrafoil (`rlnEvenZernike`) and
+anisotropic magnification (`rlnMagMat00`–`11`). RELION imports the `.star` file directly, and
 [`starfile`](https://github.com/teamtomo/starfile) and
 [`mrcfile`](https://github.com/ccpem/mrcfile) read the pair from Python. The
 first rows of the `.star` file the run above wrote:
@@ -248,9 +272,9 @@ specter simulate particles \
 
 The command runs from a checkout of the repository, which holds the `.cs`
 file. `--star_path particles.star` in place of `--cs_path` does the same from
-a RELION `.star` file: SPECTER reads both the single-block layout it writes
-itself and the RELION 3.1+ two-block (`optics` + `particles`) layout (Zivanov
-et al. 2020). The two flags are mutually exclusive.
+a RELION `.star` file, with either the two blocks of RELION 3.1 and later
+(`optics` and `particles`; Zivanov et al. 2020) or a single one. The two flags are
+mutually exclusive.
 
 `docs-figures/data/empiar-11377-64particles-pdbframe.cs` holds 64 particles
 of a refinement of [EMPIAR-11377](https://www.ebi.ac.uk/empiar/EMPIAR-11377/)

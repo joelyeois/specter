@@ -7,6 +7,7 @@ fit has a truth to be compared with.
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import numpy as np
@@ -445,6 +446,71 @@ def test_the_command_writes_a_refined_csfile(
     unit = 1 / (2 * np.pi / FINEST)
     expected = truth[:, 8:].numpy()[_groups()[1].numpy()] * unit
     assert np.abs(after["ctf/shift_A"] - expected).max() < 0.1
+
+
+def _as_star(config: CTFRefinementConfig) -> CTFRefinementConfig:
+    """The same run from a RELION file."""
+    import mrcfile
+
+    from specter.io import convert_csfile_to_starfile, write_mrc
+
+    path = str(config.cs_path).replace(".cs", ".star")
+    convert_csfile_to_starfile(str(config.cs_path), path, symmetry="C1")
+    # A .star file records no data sign: RELION's stacks are inverted.
+    stack = path.replace(".star", "_inverted.mrcs")
+    with mrcfile.open(config.images_path) as mrc:
+        write_mrc(stack, torch.from_numpy(-mrc.data), VOXEL)
+    return dataclasses.replace(config, cs_path=None, star_path=path, images_path=stack)
+
+
+@pytest.mark.parametrize("exposure_terms", [False, True])
+def test_a_starfile_refines_to_what_the_csfile_does(
+    tmp_path: Path, exposure_terms: bool
+) -> None:
+    """Values, half-sets, groups and the written file, and a second round on it."""
+    from specter.io import extract_particle_parameters, particle_ctf_groups
+    from specter.pipelines import run_ctf_refinement
+
+    config = _write_dataset(tmp_path)
+    config.beam_tilt = config.trefoil = config.tetrafoil = exposure_terms
+    star = _as_star(config)
+    out = [run_ctf_refinement(c) for c in (config, star)]
+    assert [p.name for p in out] == ["particles.cs", "particles.star"]
+    a, b = (extract_particle_parameters(p) for p in out)
+    unit = {"tilt": 1e-6, "tref": 0.1, "tetr": 0.3, "dfan": 0.5}
+    for name in a.ctf_params:
+        torch.testing.assert_close(
+            a.ctf_params[name],
+            b.ctf_params[name],
+            rtol=1e-4,
+            atol=unit.get(name[:4], 0.5),
+            msg=name,
+        )
+    torch.testing.assert_close(
+        a.translations_angstrom, b.translations_angstrom, atol=1e-2, rtol=0
+    )
+    assert np.array_equal(
+        particle_ctf_groups(out[0], "exposure_group"),
+        particle_ctf_groups(out[1], "exposure_group"),
+    )
+    again = run_ctf_refinement(dataclasses.replace(star, star_path=str(out[1])))
+    c = extract_particle_parameters(again)
+    torch.testing.assert_close(
+        c.ctf_params["dfu"], b.ctf_params["dfu"], atol=8.0, rtol=0
+    )
+
+
+def test_one_particle_file_is_needed(tmp_path: Path) -> None:
+    from specter.config import validate_config
+
+    config = _write_dataset(tmp_path)
+    for changes, message in (
+        ({"cs_path": None}, "neither is"),
+        ({"star_path": config.cs_path}, "both are"),
+        ({"cs_path": None, "star_path": config.cs_path}, "must be a .star file"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            validate_config(dataclasses.replace(config, **changes))
 
 
 def test_nothing_to_refine_is_an_error(tmp_path: Path) -> None:

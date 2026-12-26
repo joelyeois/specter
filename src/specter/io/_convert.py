@@ -67,6 +67,8 @@ from cryosparc.dataset import Dataset
 from rich.console import Console
 
 from ..constants import energy_to_wavelength
+from ._relion import group_optics
+from ._zernike import even_from_tetrafoil, odd_from_trefoil, zernike_text
 from ._asymmetric_unit import (
     find_pose_symmetry,
     relion_symmetry_name,
@@ -176,42 +178,16 @@ def _euler_degrees(pose: np.ndarray, symmetry: str = "C1") -> np.ndarray:
     return roma.rotmat_to_euler("ZYZ", R, degrees=True).numpy()
 
 
-def _zernike_text(columns: np.ndarray) -> list[str]:
-    """Rows of coefficients as RELION writes a vector: ``[a,b,c]``."""
-    return ["[" + ",".join(f"{v:.8g}" for v in row) + "]" for row in columns]
-
-
 def _odd_zernike(trefoil_a: np.ndarray, wavelength: np.ndarray) -> np.ndarray:
-    """
-    ``ctf/trefoil_A`` as ``rlnOddZernike``, shape (N, 6).
-
-    RELION's order is (n, m) = (1, -1), (1, 1), (3, -3), (3, -1), (3, 1),
-    (3, 3); the beam tilt is added to the coefficients when it is read, so
-    only the (3, +-3) terms, ``k^3 sin(3 phi)`` and ``k^3 cos(3 phi)``, are set.
-    """
+    """``ctf/trefoil_A`` as ``rlnOddZernike``, shape (N, 6)."""
     scale = 2 * np.pi / 3 * wavelength**2
-    out = np.zeros((len(trefoil_a), 6))
-    out[:, 5] = scale * trefoil_a[:, 0]
-    out[:, 2] = scale * trefoil_a[:, 1]
-    return out
+    return odd_from_trefoil(scale * trefoil_a[:, 0], scale * trefoil_a[:, 1])
 
 
 def _even_zernike(tetra_a: np.ndarray, wavelength: np.ndarray) -> np.ndarray:
-    """
-    ``ctf/tetra_A`` as ``rlnEvenZernike``, shape (N, 9).
-
-    RELION's order is (0, 0), (2, -2), (2, 0), (2, 2), (4, -4), (4, -2),
-    (4, 0), (4, 2), (4, 4). A pure fourth-power two-fold term is
-    ``k^4 cos(2 phi) = (Z(4, 2) + 3 Z(2, 2)) / 4``, and sines likewise.
-    """
+    """``ctf/tetra_A`` as ``rlnEvenZernike``, shape (N, 9)."""
     scale = np.pi / 2 * wavelength**3
-    out = np.zeros((len(tetra_a), 9))
-    cos2, sin2 = 4 * scale * tetra_a[:, 0], 4 * scale * tetra_a[:, 1]
-    out[:, 7], out[:, 3] = cos2 / 4, 3 * cos2 / 4
-    out[:, 5], out[:, 1] = sin2 / 4, 3 * sin2 / 4
-    out[:, 8] = scale * tetra_a[:, 2]
-    out[:, 4] = scale * tetra_a[:, 3]
-    return out
+    return even_from_tetrafoil(scale[:, None] * tetra_a * [-4, 4, 1, -1])
 
 
 def _optics_per_particle(dataset: Any, n: int) -> pd.DataFrame:
@@ -261,23 +237,10 @@ def _optics_per_particle(dataset: Any, n: int) -> pd.DataFrame:
             unique, inverse = np.unique(
                 np.c_[values, wavelength], axis=0, return_inverse=True
             )
-            text = _zernike_text(convert(unique[:, :-1], unique[:, -1]))
+            text = zernike_text(convert(unique[:, :-1], unique[:, -1]))
             columns[label] = [text[i] for i in inverse.reshape(-1)]
 
     return pd.DataFrame(columns)
-
-
-def _group_optics(per_particle: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
-    """
-    Collapse per-particle optics to unique rows, numbered from 1 in order of
-    first appearance, and return the group each particle belongs to.
-    """
-    optics = per_particle.drop_duplicates().reset_index(drop=True)
-    optics.insert(0, "rlnOpticsGroup", np.arange(1, len(optics) + 1))
-    merged = per_particle.merge(
-        optics, on=list(per_particle.columns), how="left", sort=False
-    )
-    return optics, merged["rlnOpticsGroup"].to_numpy()
 
 
 def _particles_table(
@@ -462,7 +425,10 @@ def convert_csfile_to_starfile(
     factor are preserved. Beam tilt, trefoil, tetrafoil and anisotropic
     magnification are written to the optics block, the only place RELION
     reads them from, so particles that differ in any of them fall into
-    different optics groups.
+    different optics groups. So do those of different CryoSPARC exposure groups.
+    Where one exposure group holds several sets of values, as after a refinement
+    of each half-set, ``specterExposureGroup`` records which particles were
+    together; RELION ignores the column.
     """
     required = ("alignments3D/pose", "alignments3D/shift", "alignments3D/psize_A")
 
@@ -490,7 +456,14 @@ def convert_csfile_to_starfile(
         )
 
     n = len(np.asarray(dataset["alignments3D/psize_A"]))
-    optics, group_ids = _group_optics(_optics_per_particle(dataset, n))
+    per_particle = _optics_per_particle(dataset, n)
+    exposure = None
+    if _has(dataset, "ctf/exp_group_id"):
+        # Groups of equal values stay apart: a refinement may yet tell them so.
+        exposure = np.asarray(dataset["ctf/exp_group_id"]).astype(np.int64)
+        per_particle["exposure"] = exposure
+    optics, group_ids = group_optics(per_particle)
+    optics = optics.drop(columns="exposure", errors="ignore")
     particles = _particles_table(
         dataset,
         n,
@@ -500,6 +473,8 @@ def convert_csfile_to_starfile(
         _relion_symmetry(csfile_path, symmetry),
     )
 
+    if exposure is not None and len(optics) > len(np.unique(exposure)):
+        particles["specterExposureGroup"] = exposure
     starfile.write(
         {"optics": optics, "particles": particles}, star_path, overwrite=overwrite
     )

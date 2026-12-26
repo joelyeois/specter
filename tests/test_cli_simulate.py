@@ -130,7 +130,7 @@ def test_cli_particles_advanced_flags_reach_the_star_file(tmp_path: Path) -> Non
     result = _invoke_cli(args)
     assert result.returncode == 0, result.stderr
 
-    df = starfile.read(tmp_path / "particles.star")
+    df = starfile.read(tmp_path / "particles.star")["particles"]
     # dfv should differ from dfu now that a nonzero astigmatism was sampled,
     # and shouldn't just be a constant 0 offset either.
     assert not (df["rlnDefocusV"] == df["rlnDefocusU"]).all()

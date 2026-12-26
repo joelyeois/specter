@@ -17,7 +17,7 @@ specter reconstruct [OPTIONS] COMMAND [ARGS]...
 
 Reconstruct a 3D volume from a single-particle stack.
 
-Fits the physics-based forward model that `specter simulate particles` generates with. Takes a CryoSPARC .cs file for the poses and CTF parameters (--cs_path) plus the .mrc/.mrcs stack it indexes (--images_path), and writes the reconstructed volume, per-epoch volumes and FSC curves into a numbered run directory.
+Fits the physics-based forward model that `specter simulate particles` generates with. Takes a CryoSPARC .cs or RELION .star file for the poses and CTF parameters (--cs_path or --star_path) plus the .mrc/.mrcs stack it indexes (--images_path), and writes the reconstructed volume, per-epoch volumes and FSC curves into a numbered run directory.
 
 Start with --test_run, which fits one epoch on binned images and exercises every path and parameter for a fraction of the cost.
 
@@ -37,8 +37,9 @@ specter reconstruct particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--cs_path` | `TEXT` | _required_ | CryoSPARC .cs file holding the particle poses, CTF parameters and per-particle scale. |
-| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the .cs file's row order: row i of the .cs is slice i of the stack. Refused when the .cs file's own blob/idx says otherwise. |
+| `--cs_path` | `TEXT` | _none_ | CryoSPARC .cs file holding the particle poses, CTF parameters and per-particle scale. This or --star_path is required. |
+| `--star_path` | `TEXT` | _none_ | RELION .star file in place of --cs_path, with rlnRandomSubset for the half-sets. |
+| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the particle file's row order: row i of the file is slice i of the stack. Refused when the file's own blob/idx or rlnImageName says otherwise. |
 | `--address_by_blob_idx` | `True` \| `False` | `False` | Read images_path at the .cs file's blob/idx instead of by row, for a stack that is not in row order (a CryoSPARC restack). Otherwise such a stack is refused rather than read wrong. |
 | `--dose` | `FLOAT` | _required_ | Total fluence per image in e-/Angstrom^2. Sets the Poisson statistics the loss is weighted by, so it must be the dataset's real value. |
 | `--image_units` | `normalized` \| `counts` | `normalized` | What images_path's values are: 'normalized' (a CryoSPARC/RELION stack, mapped back to counts from dose) or 'counts' (electrons per pixel, used as is). |

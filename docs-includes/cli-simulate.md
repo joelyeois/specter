@@ -201,6 +201,8 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| `--particles_per_micrograph` | `INTEGER` | _none_ | Particles that share a micrograph: one draw of defocus, astigmatism and phase shift each, and one rlnMicrographName. Unset: every particle is drawn on its own and no micrograph is recorded. |
+| `--micrographs_per_optics_group` | `INTEGER` | _none_ | Micrographs that share an optics group: one draw of beam tilt, trefoil and tetrafoil each. Needs --particles_per_micrograph. Unset: they are drawn per micrograph. |
 | `--astigmatism` | `TEXT` | `0.0` | Astigmatism magnitude (dfu - dfv) in Angstrom: a single value for constant, or 'low,high' ([low, high] in TOML) to sample uniformly per particle. |
 | `--astigmatism_angle` | `TEXT` | `[0.0, 180.0]` | Astigmatism angle in degrees: a single value or 'low,high' ([low, high] in TOML) range. Irrelevant when astigmatism is 0. |
 | `--tiltx` | `TEXT` | `0.0` | Beam tilt (x) in radians: a single value or 'low,high' ([low, high] in TOML) range. |

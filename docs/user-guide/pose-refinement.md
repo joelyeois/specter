@@ -162,5 +162,5 @@ different poses. On 300 particles of the P22 capsid (EMPIAR-10083, 650 Å across
 models, the poses differed by 0.002° and 0.003 Å RMS, against 0.05° and 0.13 Å
 for noise alone. Multislice took 3.2 s per particle and the Rytov model 44 ms.
 
-The `.cs` file must assign its particles to two half-sets and must hold the
-image columns (`blob/idx`).
+The particle file, `.cs` or `.star`, must assign its particles to two half-sets and
+must name each one's image (`blob/idx` or `rlnImageName`).

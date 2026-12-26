@@ -87,7 +87,7 @@ import mrcfile
 import starfile
 
 images = mrcfile.read("particles/particles.mrcs")
-table = starfile.read("particles/particles.star")
+table = starfile.read("particles/particles.star")["particles"]
 
 print(f"images: {images.shape}, {images.dtype}")
 print(table[["rlnDefocusU", "rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].head(3))

@@ -4,7 +4,7 @@
 beam tilt, trefoil and tetrafoil of every exposure group, or both, against a
 reconstruction. It reads the particles and the two half maps of a
 [`specter reconstruct particles`](reconstruction.md) run, and writes the same
-`.cs` file with the corrected values. A second
+particle file, CryoSPARC `.cs` or RELION `.star`, with the corrected values. A second
 reconstruction from that file gives the improved map.
 
 An astigmatism estimated from a micrograph's own power spectrum is limited by
@@ -29,6 +29,9 @@ specter reconstruct particles --config reconstruct.toml \
 resolution of the half maps. `--dose`, `--scattering_model` and
 `--ews_curvature_sign` take the values of the reconstruction. There is no
 learning rate or number of iterations to choose.
+
+`--star_path particles.star` replaces `--cs_path` for a RELION file, and the output is
+then `particles.star`.
 
 `--device 0,1` places each half on its own GPU. On one device the two halves
 share it.
@@ -75,8 +78,12 @@ an exposure group is indistinguishable from an offset of its particles.
 
 | Group | Columns read |
 |---|---|
-| Micrograph | `location/micrograph_uid`, else `location/micrograph_path`, else `motion/path` |
-| Exposure group | `ctf/exp_group_id` |
+| Micrograph | `.cs`: `location/micrograph_uid`, else `location/micrograph_path`, else `motion/path`. `.star`: `rlnMicrographName` |
+| Exposure group | `.cs`: `ctf/exp_group_id`. `.star`: `specterExposureGroup`, else `rlnOpticsGroup` |
+
+The two half-sets are refined apart, so an optics group may end with a set of values
+for each and be written as two groups. `specterExposureGroup` in the `.star` file
+records which particles were together, and RELION ignores the column.
 
 Without a micrograph column the command stops; `--ctf_groups exposure_group`
 shares one astigmatism correction per exposure group instead. Without exposure
@@ -89,7 +96,7 @@ Each run writes a numbered directory under `ctf_refinements/`:
 
 | File | Contents |
 |---|---|
-| `particles.cs` | The input file with only the columns of the refined terms changed |
+| `particles.cs` or `particles.star` | The input file with only the refined terms changed |
 | `agreement.png` | The astigmatism corrections of half B against those of half A |
 | `agreement_aberrations.png` | The same for each exposure-group term, in radians at `--max_resolution` |
 | `corrections.npz` | Each group's astigmatism correction, in Å; with exposure-group terms, the full value of every term instead, in radians at `--max_resolution` |
@@ -186,5 +193,5 @@ the spherical aberration cannot be told from an error in the pixel size: at
 100 kV and 1.9 Å, a pixel size wrong by 0.08% has the effect of a
 spherical-aberration error of 0.3 rad.
 
-The `.cs` file must assign its particles to two half-sets and must hold the
-image columns (`blob/idx`), and most groups must have particles in both halves.
+The particle file must assign its particles to two half-sets and must name each
+one's image (`blob/idx` or `rlnImageName`), and most groups must have particles in both halves.

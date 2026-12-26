@@ -16,7 +16,13 @@ from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
-from ._ctf_refinement import _receive, _save_agreement, astigmatism_groups
+from ._ctf_refinement import (
+    _receive,
+    _save_agreement,
+    astigmatism_groups,
+    exposure_groups,
+    open_refinable,
+)
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -34,7 +40,7 @@ def particle_groups(config: CTFRefinementConfig) -> tuple[np.ndarray, np.ndarray
     """
     Every row's astigmatism group and exposure group.
 
-    A ``.cs`` file without exposure groups is one group, with a warning. An
+    A file without exposure groups is one group, with a warning. An
     astigmatism group that spans exposure groups is split between them.
 
     Returns
@@ -42,28 +48,24 @@ def particle_groups(config: CTFRefinementConfig) -> tuple[np.ndarray, np.ndarray
     micrograph, exposure : numpy.ndarray
         ``(n,)`` integers, in the file's row order.
     """
-    from cryosparc.dataset import Dataset
+    from specter.io import open_particle_file
 
-    from specter.io import particle_ctf_groups
-
-    if "ctf/exp_group_id" in Dataset.load(config.cs_path):
-        exposure = particle_ctf_groups(config.cs_path, "exposure_group")
-    else:
-        exposure = None
+    exposure = exposure_groups(config)
     if not config.astigmatism:
         micrograph = exposure
     else:
         micrograph = astigmatism_groups(config)
     if exposure is None or len(np.unique(exposure)) == 1:
         found = (
-            f"{Path(config.cs_path).name} has no exposure groups (ctf/exp_group_id)"
+            f"{Path(config.particle_path).name} has no exposure groups "
+            "(ctf/exp_group_id or rlnOpticsGroup)"
             if exposure is None
             else "All particles are in one exposure group"
         )
         warnings.warn(
             f"{found}, so one set of values is fitted to the whole dataset. If the "
-            "images were recorded at several beam shifts, assign exposure groups in "
-            "CryoSPARC first.",
+            "images were recorded at several beam shifts, assign exposure or "
+            "optics groups first.",
             stacklevel=3,
         )
     if config.astigmatism and _starts_from_zero(config):
@@ -74,7 +76,7 @@ def particle_groups(config: CTFRefinementConfig) -> tuple[np.ndarray, np.ndarray
             stacklevel=3,
         )
     if exposure is None:
-        n = len(Dataset.load(config.cs_path))
+        n = len(open_particle_file(config.particle_path))
         exposure = np.zeros(n, dtype=np.int64)
     if micrograph is None:
         micrograph = exposure
@@ -84,17 +86,12 @@ def particle_groups(config: CTFRefinementConfig) -> tuple[np.ndarray, np.ndarray
 
 def _starts_from_zero(config: CTFRefinementConfig) -> bool:
     """Whether the exposure-group terms are unrecorded, or to be ignored."""
-    from cryosparc.dataset import Dataset
+    from specter.io import open_particle_file
 
-    dataset = Dataset.load(config.cs_path)
-    recorded = {
-        "beam_tilt": dataset["ctf/tilt_A"],
-        "trefoil": dataset["ctf/trefoil_A"],
-        "tetrafoil": dataset["ctf/tetra_A"],
-    }
-    return config.from_zero or not any(
-        recorded[term].any() for term in config.exposure_terms()
-    )
+    if config.from_zero:
+        return True
+    recorded = open_particle_file(config.particle_path).recorded()
+    return not any(recorded[term] for term in config.exposure_terms())
 
 
 def _refine_half(
@@ -116,21 +113,20 @@ def _refine_half(
     """
     try:
         import torch
-        from cryosparc.dataset import Dataset
 
         from specter.ghostbuster import Ghostbuster
         from specter.ghostbuster._joint_ctf_refinement import (
             ABERRATIONS,
             JointCTFRefiner,
         )
-        from specter.io import extract_parameters_from_csfile
+        from specter.io import extract_particle_parameters, open_particle_file
         from specter.settings import Propagation
 
         # Its own map, so that the halves stay independent. The other half's
         # would fit that half's noise too: on EMPIAR-13202 two rounds of it gave
         # the half maps a correlation of 0.06 in the solvent.
         ghostbuster = Ghostbuster(
-            cs_path=config.cs_path,
+            cs_path=config.particle_path,
             images_path=config.images_path,
             dose=config.dose,
             image_units=config.image_units,
@@ -147,15 +143,15 @@ def _refine_half(
         model, _ = ghostbuster._build_reconstructor_and_loader(
             images, ghostbuster._voxel_size, 1
         )
-        rows = extract_parameters_from_csfile(
-            config.cs_path, halfset=half, n_particles=config.n_particles
+        rows = extract_particle_parameters(
+            config.particle_path, halfset=half, n_particles=config.n_particles
         )[8].numpy()
         own_m, compact_m = np.unique(micrograph[rows], return_inverse=True)
         own_e, compact_e = np.unique(exposure[rows], return_inverse=True)
         model._register_astigmatism(
             torch.as_tensor(compact_m.reshape(-1)), None, len(rows)
         )
-        recorded_shift = np.asarray(Dataset.load(config.cs_path)["ctf/shift_A"])[rows]
+        recorded_shift = open_particle_file(config.particle_path).image_shift()[rows]
         refiner = JointCTFRefiner(
             model.to(torch.device(device)),
             images,
@@ -238,22 +234,6 @@ def _matched(
     known = torch.zeros(len(own), dtype=torch.bool)
     out[i], known[i] = torch.as_tensor(values[j]).double(), True
     return out, known
-
-
-def _write_csfile(config: CTFRefinementConfig, out: Path, halves: list[Any]) -> None:
-    """The input file with each half's refined terms in its own rows."""
-    from cryosparc.dataset import Dataset
-
-    from specter.io import write_aberrations_to_dataset
-
-    dataset = Dataset.load(config.cs_path)
-    for rows, ctf, shift, *_ in halves:
-        write_aberrations_to_dataset(dataset, rows, ctf, shift, config.exposure_terms())
-        if config.astigmatism:
-            dataset["ctf/df1_A"][rows] = ctf["dfu"]
-            dataset["ctf/df2_A"][rows] = ctf["dfv"]
-            dataset["ctf/df_angle_rad"][rows] = np.deg2rad(ctf["dfang"])
-    dataset.save(str(out))
 
 
 def _save_aberration_agreement(
@@ -365,7 +345,7 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
     Returns
     -------
     Path
-        The refined ``particles.cs``, in the run directory.
+        The refined particle file, in the run directory.
     """
     import specter.jobs as jobs
 
@@ -430,8 +410,13 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
                 process.join(timeout=30 if process.exitcode is None else 0)
                 if process.is_alive():
                     process.terminate()
-        out = job.dir / "particles.cs"
-        _write_csfile(config, out, halves)
+        source = open_refinable(config.particle_path)
+        out = job.dir / f"particles{source.suffix}"
+        for rows, ctf, shift, *_ in halves:
+            source.write_aberrations(rows, ctf, shift, config.exposure_terms())
+            if config.astigmatism:
+                source.write_defocus(rows, ctf["dfu"], ctf["dfv"], ctf["dfang"])
+        source.save(out)
         saved: dict[str, Any] = {}
         for half, (m, offset, e, values) in zip("AB", refined, strict=True):
             saved |= {f"groups_{half}": m, f"astigmatism_{half}": offset}

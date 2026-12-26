@@ -19,7 +19,7 @@ Refine astigmatism and aberrations against the half maps.
 
 Takes the particles and the two half maps of a `specter reconstruct particles` run, and refines one astigmatism correction per micrograph. Each term has a flag: --beam_tilt, --trefoil and --tetrafoil add one set per exposure group, and --astigmatism false leaves astigmatism out. Whichever are on are refined together. There is no learning rate or iteration count to set.
 
-Writes particles.cs, the input with only the refined CTF columns changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
+Writes particles.cs or particles.star, the input with only the refined CTF columns changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
 
 Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
@@ -37,8 +37,9 @@ specter refine ctf [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--cs_path` | `TEXT` | _required_ | CryoSPARC .cs file the two half maps were reconstructed from. |
-| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the .cs file's row order. |
+| `--cs_path` | `TEXT` | _none_ | CryoSPARC .cs file the two half maps were reconstructed from. This or --star_path is required. |
+| `--star_path` | `TEXT` | _none_ | RELION .star file in place of --cs_path, with rlnRandomSubset for the half-sets. |
+| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the particle file's row order. |
 | `--map_A` | `TEXT` | _required_ | Half map A, unfiltered (volume_A.mrc of a `specter reconstruct particles` run). Half A's particles are refined against it alone, so the half-map FSC stays a fair measure afterwards. |
 | `--map_B` | `TEXT` | _required_ | Half map B (volume_B.mrc), for half B's particles. |
 | `--dose` | `FLOAT` | _required_ | Total fluence per image in e-/Angstrom^2, as in the reconstruction. |
@@ -85,7 +86,7 @@ Refine each particle's rotation and shift against the half maps.
 
 Takes the particles and the two half maps of a `specter reconstruct particles` run, and refines every particle's rotation and in-plane shift, each half against its own map. It is a local refinement: the poses must already be within a degree or two. There is no learning rate or iteration count to set.
 
-Writes particles.cs, the input with only alignments3D/pose and alignments3D/shift changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
+Writes particles.cs or particles.star, the input with only alignments3D/pose and alignments3D/shift changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
 
 Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
@@ -103,8 +104,9 @@ specter refine poses [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--cs_path` | `TEXT` | _required_ | CryoSPARC .cs file the two half maps were reconstructed from. |
-| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the .cs file's row order. |
+| `--cs_path` | `TEXT` | _none_ | CryoSPARC .cs file the two half maps were reconstructed from. This or --star_path is required. |
+| `--star_path` | `TEXT` | _none_ | RELION .star file in place of --cs_path, with rlnRandomSubset for the half-sets. |
+| `--images_path` | `TEXT` | _required_ | Particle stack (.mrc/.mrcs) in the particle file's row order. |
 | `--map_A` | `TEXT` | _required_ | Half map A, unfiltered (volume_A.mrc of a `specter reconstruct particles` run). Half A's particles are refined against it alone, so the half-map FSC stays a fair measure afterwards. |
 | `--map_B` | `TEXT` | _required_ | Half map B (volume_B.mrc), for half B's particles. |
 | `--dose` | `FLOAT` | _required_ | Total fluence per image in e-/Angstrom^2, as in the reconstruction. |

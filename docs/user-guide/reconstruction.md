@@ -3,7 +3,8 @@
 `specter reconstruct particles` fits a 3D scattering potential to a stack of
 experimental particle images through the forward model that
 `specter simulate particles` uses. The poses and CTF parameters come from a
-CryoSPARC (Punjani et al. 2017) refinement and are held fixed by default.
+CryoSPARC (Punjani et al. 2017) or RELION (Scheres 2012) refinement and are held
+fixed by default.
 [Pipeline overview](../concepts/pipeline-overview.md) and
 [Forward simulation](../concepts/forward-simulation.md) describe the model
 that is fitted. The command is also available as
@@ -15,11 +16,11 @@ This page covers single-particle reconstruction. Tilt-series reconstruction
 
 ## Prerequisites
 
-- A CryoSPARC particle `.cs` file from a refinement. It supplies the poses,
-  the CTF parameters, the per-particle scale and the half-set labels of each
-  particle. RELION `.star` files are not read by this command.
-- The particle stack (`.mrc`/`.mrcs`) in the `.cs` file's row order: row *i*
-  of the `.cs` file is slice *i* of the stack. A stack that the `.cs` file
+- The particle file of a refinement: a CryoSPARC `.cs` (`--cs_path`) or a RELION
+  `.star` (`--star_path`). It supplies the poses, the CTF parameters, the
+  per-particle scale and the half-set labels of each particle.
+- The particle stack (`.mrc`/`.mrcs`) in the particle file's row order: row *i*
+  of the file is slice *i* of the stack. A stack that the file
   reports to be in another order is refused; see
   [Pairing rows to images](#pairing-rows-to-images).
 - The total fluence of the dataset in e⁻/Å². It sets the Poisson statistics
@@ -61,6 +62,10 @@ dose = 40.0
 ```bash
 specter reconstruct particles --config reconstruct.toml --epochs 10
 ```
+
+`--star_path particles.star` replaces `--cs_path` for a RELION file. A `.star` file
+does not record the contrast of its images. A normalized stack is taken to be
+inverted, with light particles on a dark background, as RELION writes them.
 
 A flag given on the command line overrides the file. The
 [command reference](../api/cli/reconstruct.md#specter-reconstruct-particles)

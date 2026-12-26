@@ -16,7 +16,18 @@ import starfile
 import torch
 from rich.console import Console
 
+from ..constants import energy_to_wavelength
 from ._mrc import write_mrc
+from ._zernike import (
+    EVEN,
+    ODD,
+    apply_even,
+    apply_odd,
+    even_from_tetrafoil,
+    odd_from_trefoil,
+    read_zernike,
+    zernike_text,
+)
 from ._common import (
     ParticleParameters,
     _extract,
@@ -35,9 +46,47 @@ _REQUIRED_STAR_COLUMNS = (
 )
 
 
+#: What RELION reads from the optics block alone (`ObservationModel`'s
+#: constructor). It ignores these in the particles block without a word.
+OPTICS_ONLY = (
+    "rlnBeamTiltX",
+    "rlnBeamTiltY",
+    "rlnOddZernike",
+    "rlnEvenZernike",
+    "rlnMagMat00",
+    "rlnMagMat01",
+    "rlnMagMat10",
+    "rlnMagMat11",
+)
+
+
+#: The columns each kind of CTF group is read from, in order of preference.
+#: specter's own keeps an optics group together once its half-sets have been
+#: refined to values, and so to RELION optics groups, of their own.
+STAR_GROUP_COLUMNS: dict[str, tuple[str, ...]] = {
+    "micrograph": ("rlnMicrographName",),
+    "exposure_group": ("specterExposureGroup", "rlnOpticsGroup"),
+}
+
+
+def star_group_columns(star_path: str, by: str) -> tuple[tuple[str, ...], pd.DataFrame]:
+    """The columns that can say `by`, and the particles table to look for them in."""
+    data = starfile.read(star_path)
+    table = data["particles"] if isinstance(data, dict) else data
+    return STAR_GROUP_COLUMNS[by], table
+
+
 def _merge_optics(particles: pd.DataFrame, optics: pd.DataFrame) -> pd.DataFrame:
     """Merge a RELION 3.1+ ``optics`` block into the ``particles`` block."""
     particles = particles.copy()
+    ignored = [c for c in OPTICS_ONLY if c in particles.columns]
+    if ignored:
+        warnings.warn(
+            f"{', '.join(ignored)} in the particles block are ignored, as RELION "
+            "ignores them: from version 3.1 it reads them from the optics block.",
+            stacklevel=4,
+        )
+        particles = particles.drop(columns=ignored)
     if "rlnOpticsGroup" in particles.columns and "rlnOpticsGroup" in optics.columns:
         shared = [
             c
@@ -69,8 +118,7 @@ def _load_starfile_parameters(
     tuple
         ``(voltage_kv, pixel_size, alpha, rotations, translations_angstrom, ctf_params,
         scale, anisomag, split)`` for every particle in the file. ``anisomag``
-        is always ``None`` (anisotropic magnification is not currently parsed
-        from STAR files). ``split`` is ``None`` if the file has no
+        is ``None`` without a magnification matrix, and ``split`` without a
         ``rlnRandomSubset`` column.
     """
     data = starfile.read(starfile_path)
@@ -120,23 +168,13 @@ def _load_starfile_parameters(
         "dfang": dfang_deg,
         "phaseshift": phaseshift_rad,
     }
-    if "rlnBeamTiltX" in particles.columns or "rlnBeamTiltY" in particles.columns:
-        # RELION's beam tilt has the opposite sign to CryoSPARC's and
-        # specter's (see `_convert`).
-        ctf_params["tiltx"] = col("rlnBeamTiltX") * -1e-3
-        ctf_params["tilty"] = col("rlnBeamTiltY") * -1e-3
-
-    dropped = [
-        name
-        for name in ("rlnOddZernike", "rlnEvenZernike")
-        if name in particles.columns
-    ]
-    if dropped:
-        warnings.warn(
-            f"{starfile_path}: {' and '.join(dropped)} (higher-order aberrations) "
-            "are not read, so the transfer function is computed without them.",
-            stacklevel=2,
-        )
+    # RELION's beam tilt has the opposite sign to CryoSPARC's and specter's
+    # (see `_convert`).
+    ctf_params["tiltx"] = col("rlnBeamTiltX") * -1e-3
+    ctf_params["tilty"] = col("rlnBeamTiltY") * -1e-3
+    for name in ("trefoil1", "trefoil2", *(f"tetrafoil{i}" for i in range(1, 5))):
+        ctf_params[name] = torch.zeros(n)
+    zernike_shift = _add_zernike(ctf_params, particles, voltage_kv, starfile_path)
 
     # extract rotations (RELION ZYZ Euler convention: rot, tilt, psi)
     if {"rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"} <= set(particles.columns):
@@ -168,8 +206,13 @@ def _load_starfile_parameters(
     # extract per-particle CTF scale factor
     scale = col("rlnCtfScalefactor", default=1.0)
 
-    # anisotropic magnification is not currently parsed from STAR files
-    anisomag: torch.Tensor | None = None
+    # RELION's matrix acts on frequencies. specter's is its real-space
+    # counterpart, which carries the shift to the corrected image as well.
+    anisomag = _star_magnification(particles)
+    if anisomag is not None:
+        translations_angstrom = (anisomag @ translations_angstrom[..., None])[..., 0]
+    if zernike_shift is not None:
+        translations_angstrom = translations_angstrom + zernike_shift
 
     # extract half-set label (raw RELION values: 1 or 2)
     split = (
@@ -189,6 +232,59 @@ def _load_starfile_parameters(
         anisomag,
         split,
     )
+
+
+def _add_zernike(
+    ctf_params: dict[str, torch.Tensor],
+    particles: pd.DataFrame,
+    voltage_kv: torch.Tensor,
+    source: str,
+) -> torch.Tensor | None:
+    """
+    Add the file's Zernike coefficients to `ctf_params`, in place.
+
+    Returns the image shift, in Å, that the odd ones contain; None without any.
+    """
+    names = [n for n in ("rlnEvenZernike", "rlnOddZernike") if n in particles.columns]
+    if not names:
+        return None
+    wavelength = float(energy_to_wavelength(float(voltage_kv)))
+    ctf = {k: v.double().numpy() for k, v in ctf_params.items()}
+    shift = None
+    if "rlnEvenZernike" in names:
+        even = read_zernike(
+            particles["rlnEvenZernike"], len(EVEN), "rlnEvenZernike", source
+        )
+        apply_even(ctf, even, wavelength)
+    if "rlnOddZernike" in names:
+        odd = read_zernike(
+            particles["rlnOddZernike"], len(ODD), "rlnOddZernike", source
+        )
+        shift = torch.as_tensor(apply_odd(ctf, odd, wavelength), dtype=torch.float32)
+    for name, value in ctf.items():
+        ctf_params[name] = torch.as_tensor(value, dtype=torch.float32)
+    return shift
+
+
+def _star_magnification(particles: pd.DataFrame) -> torch.Tensor | None:
+    """specter's real-space magnification matrices, or None when all are identity."""
+    names = ("rlnMagMat00", "rlnMagMat01", "rlnMagMat10", "rlnMagMat11")
+    if not any(name in particles.columns for name in names):
+        return None
+    identity = (1.0, 0.0, 0.0, 1.0)
+    matrix = np.stack(
+        [
+            particles[name].to_numpy(dtype=np.float64)
+            if name in particles.columns
+            else np.full(len(particles), value)
+            for name, value in zip(names, identity, strict=True)
+        ],
+        axis=1,
+    )
+    if np.allclose(matrix, identity, atol=1e-8):
+        return None
+    fourier = torch.as_tensor(matrix, dtype=torch.float32).reshape(-1, 2, 2)
+    return torch.inverse(fourier.mT)
 
 
 def extract_parameters_from_starfile(
@@ -369,9 +465,17 @@ def create_particle_starfile(
     dose_per_angstrom: torch.Tensor | float | None = None,
     coincidence_radius: torch.Tensor | float | None = None,
     bfactor: torch.Tensor | float | None = None,
+    anisomag: torch.Tensor | None = None,
+    micrographs: np.ndarray | torch.Tensor | None = None,
+    halfset: np.ndarray | torch.Tensor | None = None,
 ) -> None:
     """
     Save particle stack as MRCS and create RELION .star file.
+
+    The file has RELION 3.1's two blocks. Voltage, spherical aberration, beam
+    tilt, trefoil, tetrafoil and the magnification matrix are written to
+    ``optics``, the only place RELION reads the last four from; particles that
+    differ in any of them get optics groups of their own.
 
     Parameters
     ----------
@@ -395,8 +499,10 @@ def create_particle_starfile(
     ctf_params : dict[str, torch.Tensor], optional
         CTF parameters for each particle, keyed by name as
         :attr:`specter.imaging.CTF.params` is: ``cs``, ``dfu``, ``dfv`` (Å),
-        ``dfang`` (degrees) and ``phaseshift`` (radians). Missing keys are
-        written as zero, and a missing ``dfv`` as ``dfu``.
+        ``dfang`` (degrees), ``phaseshift``, ``tiltx``, ``tilty`` (radians),
+        ``trefoil1``, ``trefoil2`` (rad Å^3) and ``tetrafoil1`` to
+        ``tetrafoil4`` (rad Å^4). Missing keys are written as zero, and a
+        missing ``dfv`` as ``dfu``.
     dose_per_angstrom : torch.Tensor or float, optional
         Total electron dose (fluence) per particle image in e⁻/Å². Saved as
         ``specterDosePerAngstrom``.
@@ -404,6 +510,15 @@ def create_particle_starfile(
         Coincidence radius per particle in pixels. Saved as ``specterCoincidenceRadius``.
     bfactor : torch.Tensor or float, optional
         Per-particle B-factor. Saved as ``specterBfactor``.
+    anisomag : torch.Tensor, optional
+        Magnification matrices as specter images with them, shape (N, 2, 2).
+    micrographs : array, optional
+        Which micrograph each particle is from, as integers counted from 0,
+        shape (N,). Saved as ``rlnMicrographName``. Default None leaves the
+        column out.
+    halfset : array, optional
+        The half-set of each particle, 1 or 2 as RELION numbers them, shape
+        (N,). Saved as ``rlnRandomSubset``. Default None leaves it out.
 
     Notes
     -----
@@ -430,6 +545,9 @@ def create_particle_starfile(
             "rotations": rotations,
             "translations": translations,
             "ctf_params": ctf_params,
+            "anisomag": anisomag,
+            "micrographs": micrographs,
+            "halfset": halfset,
         },
         broadcast={
             "voltage": voltage,
@@ -487,7 +605,7 @@ def create_particle_starfile(
     # exactly what `extract_parameters_from_csfile` hands back for voltage,
     # pixel size and alpha, so the round trip through this function was the
     # easy way to hit it.
-    d = {
+    optics_columns = {
         "rlnVoltage": _scalar_col(voltage, n),
         # Å -> mm before broadcasting, not after, so this goes through the
         # same helper as every other scalar column rather than being the one
@@ -496,7 +614,21 @@ def create_particle_starfile(
         "rlnSphericalAberration": _scalar_col(cs_angstrom / 1e7, n),
         "rlnAmplitudeContrast": _scalar_col(alpha, n),
         "rlnImagePixelSize": _scalar_col(dx, n),
+        "rlnImageSize": np.full(n, particles.shape[-1]),
+        "rlnImageDimensionality": np.full(n, 2),
+        **_aberration_columns(ctf_params, n),
+    }
+    if anisomag is not None:
+        real = torch.as_tensor(anisomag, dtype=torch.float64)
+        fourier = torch.inverse(real).mT
+        for c, name in enumerate(("00", "01", "10", "11")):
+            optics_columns[f"rlnMagMat{name}"] = fourier.reshape(n, 4)[:, c].numpy()
+        # The file's origins are those of the image as recorded.
+        translations = (fourier.mT @ translations.double()[..., None])[..., 0]
+    optics, groups = group_optics(pd.DataFrame(optics_columns))
+    d = {
         "rlnImageName": [str(i) + "@" + filename + ".mrcs" for i in range(1, n + 1)],
+        "rlnOpticsGroup": groups,
         "rlnDefocusU": dfu,
         "rlnDefocusV": dfv,
         "rlnDefocusAngle": dfang,
@@ -505,6 +637,12 @@ def create_particle_starfile(
         "rlnOriginXAngst": translations[:, 0],
         "rlnOriginYAngst": translations[:, 1],
     }
+    if micrographs is not None:
+        d["rlnMicrographName"] = [
+            f"{filename}_micrograph_{int(i) + 1:06d}.mrc" for i in micrographs
+        ]
+    if halfset is not None:
+        d["rlnRandomSubset"] = np.asarray(halfset).astype(int)
     if euler is not None:
         d["rlnAngleRot"] = euler[:, 0]
         d["rlnAngleTilt"] = euler[:, 1]
@@ -520,8 +658,57 @@ def create_particle_starfile(
     particles_df = pd.DataFrame(data=d)
 
     star_path = os.path.join(output_dir, filename + ".star")
-    starfile.write(particles_df, star_path, overwrite=True)
+    starfile.write(
+        {"optics": optics, "particles": particles_df}, star_path, overwrite=True
+    )
     _console.print(f"  [green]✓[/green] {star_path}")
+
+
+def _aberration_columns(
+    ctf_params: dict[str, torch.Tensor], n: int
+) -> dict[str, np.ndarray | list[str]]:
+    """The optics columns of beam tilt, trefoil and tetrafoil; none when all are zero."""
+
+    def term(name: str) -> np.ndarray:
+        value = torch.as_tensor(ctf_params.get(name, 0.0)).detach().cpu().double()
+        return value.reshape(-1).expand(n).numpy()
+
+    columns: dict[str, np.ndarray | list[str]] = {}
+    tilt = [term("tiltx"), term("tilty")]
+    if np.any(tilt):
+        for axis, value in zip("XY", tilt, strict=True):
+            columns[f"rlnBeamTilt{axis}"] = -1e3 * value
+    trefoil = term("trefoil1"), term("trefoil2")
+    if np.any(trefoil):
+        columns["rlnOddZernike"] = zernike_text(odd_from_trefoil(*trefoil))
+    tetrafoil = np.stack([term(f"tetrafoil{i}") for i in range(1, 5)], axis=1)
+    if np.any(tetrafoil):
+        columns["rlnEvenZernike"] = zernike_text(even_from_tetrafoil(tetrafoil))
+    return columns
+
+
+def group_optics(per_particle: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    """
+    Collapse per-particle optics to unique rows, numbered from 1.
+
+    Parameters
+    ----------
+    per_particle : pandas.DataFrame
+        The optics values of each particle.
+
+    Returns
+    -------
+    optics : pandas.DataFrame
+        One row per distinct set, in order of first appearance.
+    groups : numpy.ndarray
+        The ``rlnOpticsGroup`` each particle belongs to.
+    """
+    groups = per_particle.groupby(list(per_particle.columns), sort=False).ngroup()
+    optics = per_particle.drop_duplicates().reset_index(drop=True)
+    numbers = np.arange(1, len(optics) + 1)
+    optics.insert(0, "rlnOpticsGroup", numbers)
+    optics.insert(1, "rlnOpticsGroupName", [f"opticsGroup{i}" for i in numbers])
+    return optics, groups.to_numpy() + 1
 
 
 def create_micrograph_starfile(

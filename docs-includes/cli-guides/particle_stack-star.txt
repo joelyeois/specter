@@ -1,4 +1,4 @@
-16 rows, 16 columns
+16 rows, 14 columns
    rlnAngleRot  rlnAngleTilt  rlnAnglePsi  rlnOriginXAngst  rlnDefocusU  specterDosePerAngstrom
 0        172.2          90.4        -45.5              0.7       7782.5                    20.0
 1        169.1          57.6         25.1              1.5       9819.6                    20.0

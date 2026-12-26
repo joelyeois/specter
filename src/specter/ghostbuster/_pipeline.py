@@ -341,8 +341,8 @@ class Ghostbuster(_GhostbusterBase):
         torch.Tensor | None,
         torch.Tensor,
     ]:
-        """Extract poses, CTF parameters, and particle indices from a .cs file."""
-        from ..io import extract_parameters_from_csfile
+        """Extract poses, CTF parameters, and particle indices from a particle file."""
+        from ..io import extract_particle_parameters
 
         console.print(f"Loading particle parameters from {Path(cs_path).name} ...")
         (
@@ -356,8 +356,8 @@ class Ghostbuster(_GhostbusterBase):
             anisomag,
             indices,
             _split,
-        ) = extract_parameters_from_csfile(
-            str(cs_path), halfset=halfset, n_particles=n_particles
+        ) = extract_particle_parameters(
+            cs_path, halfset=halfset, n_particles=n_particles
         )
         n_loaded = len(rotations)
         voltage_val = float(voltage.item() if hasattr(voltage, "item") else voltage)

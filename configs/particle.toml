@@ -180,6 +180,8 @@ oversample = 2                  # the Fourier-space counterpart of pad_fft: fine
 
 # --- Advanced: aberrations ---
 # Synthetic generation only; a .cs/.star file brings its own.
+# particles_per_micrograph = 30        # share one defocus, astigmatism and phase shift
+# micrographs_per_optics_group = 5     # share one beam tilt, trefoil and tetrafoil
 astigmatism = 0.0                # Å, magnitude of dfu - dfv; single value or [low, high]
 astigmatism_angle = [0.0, 180.0] # degrees, dfang; irrelevant when astigmatism is 0
 tiltx = 0.0                      # radians

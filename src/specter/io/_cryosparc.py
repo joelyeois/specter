@@ -6,7 +6,7 @@ file.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -518,3 +518,51 @@ def write_poses_to_dataset(
     pose = roma.unitquat_to_rotvec(quaternions.detach().cpu().float()).numpy()
     dataset["alignments3D/pose"][rows] = pose
     dataset["alignments3D/shift"][rows] = shifts / psize[:, None]
+
+
+def write_aberrations_to_dataset(
+    dataset: Dataset,
+    rows: np.ndarray,
+    ctf_params: Mapping[str, np.ndarray | torch.Tensor],
+    image_shift: np.ndarray,
+    terms: Collection[str] = ("beam_tilt", "trefoil", "tetrafoil"),
+) -> None:
+    """
+    Store beam tilt, trefoil, fourth-order terms and image shift in a CryoSPARC dataset.
+
+    The inverse of what `extract_parameters_from_csfile` does to
+    ``ctf/tilt_A``, ``ctf/trefoil_A`` and ``ctf/tetra_A``.
+
+    Parameters
+    ----------
+    dataset : cryosparc.dataset.Dataset
+        Changed in place.
+    rows : numpy.ndarray
+        Rows of `dataset` the values belong to, shape (n,).
+    ctf_params : mapping of str to array
+        ``tiltx``, ``tilty``, ``trefoil1``, ``trefoil2`` and ``tetrafoil1`` to
+        ``tetrafoil4`` as the reader returns them, shape (n,) each.
+    image_shift : numpy.ndarray
+        Shift in Angstrom added to ``ctf/shift_A``, shape (n, 2).
+    terms : collection of str, optional
+        What to write; the columns of the rest are left as they are. The image
+        shift goes with ``"beam_tilt"``. Default all three.
+    """
+    wavelength = float(
+        energy_to_wavelength(float(np.asarray(dataset["ctf/accel_kv"])[0]))
+    )
+    cs = np.asarray(dataset["ctf/cs_mm"], dtype=np.float64)[rows] * 1e7
+    p = {k: np.asarray(v, dtype=np.float64) for k, v in ctf_params.items()}
+    if "beam_tilt" in terms:
+        for c, name in enumerate(("tiltx", "tilty")):
+            dataset["ctf/tilt_A"][rows, c] = np.sin(p[name]) * cs
+        recorded = np.asarray(dataset["ctf/shift_A"], dtype=np.float64)[rows]
+        dataset["ctf/shift_A"][rows] = recorded + image_shift
+    third = 2 * np.pi / 3 * wavelength**2
+    if "trefoil" in terms:
+        for c, name in enumerate(("trefoil1", "trefoil2")):
+            dataset["ctf/trefoil_A"][rows, c] = p[name] / third
+    fourth = np.pi / 2 * wavelength**3
+    for c, factor in enumerate((-4 * fourth, 4 * fourth, fourth, -fourth)):
+        if "tetrafoil" in terms:
+            dataset["ctf/tetra_A"][rows, c] = p[f"tetrafoil{c + 1}"] / factor

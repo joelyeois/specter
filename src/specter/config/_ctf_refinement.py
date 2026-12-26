@@ -1,4 +1,4 @@
-"""CTFRefinementConfig: parameters for per-micrograph CTF refinement."""
+"""CTFRefinementConfig: parameters for CTF refinement against two half maps."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from ._field import help_of, setting
 
 @dataclass
 class CTFRefinementConfig:
-    """Parameters for per-micrograph astigmatism refinement.
+    """Parameters for CTF refinement.
 
     Drives `specter.pipelines.run_ctf_refinement` (the `specter refine ctf`
     command). Nothing here names an optimiser: the fit is Gauss-Newton,
@@ -53,6 +53,32 @@ class CTFRefinementConfig:
         ),
         check="positive",
     )
+    # --- Terms: whichever are on are refined together ---
+    astigmatism: bool = setting(
+        True, help="Refine astigmatism, one correction per micrograph."
+    )
+    beam_tilt: bool = setting(
+        False,
+        help=(
+            "Refine beam tilt, per exposure group (ctf/exp_group_id), with the "
+            "image shift that partly has the same effect."
+        ),
+    )
+    trefoil: bool = setting(False, help="Refine trefoil, per exposure group.")
+    tetrafoil: bool = setting(
+        False,
+        help="Refine CryoSPARC's four tetrafoil values, per exposure group.",
+    )
+    from_zero: bool = setting(
+        False,
+        help=(
+            "Ignore the recorded values of the exposure-group terms being refined "
+            "and find them from zero, coarse to fine. Also done when the .cs file "
+            "records none of them. Astigmatism always starts from its recorded value."
+        ),
+    )
+
+    # --- Data, continued ---
     image_units: ImageUnits = setting(
         "normalized",
         help=(
@@ -116,6 +142,11 @@ class CTFRefinementConfig:
             "with."
         ),
     )
+
+    def exposure_terms(self) -> tuple[str, ...]:
+        """The terms being refined that an exposure group shares."""
+        names = ("beam_tilt", "trefoil", "tetrafoil")
+        return tuple(name for name in names if getattr(self, name))
 
 
 CTF_REFINEMENT_HELP: dict[str, str] = help_of(CTFRefinementConfig)

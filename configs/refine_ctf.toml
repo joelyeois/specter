@@ -16,6 +16,13 @@ max_resolution = 3.0   # about the half maps' resolution, in A
 # n_particles = 1000   # the first N of each half, for a quick check
 ctf_groups = "micrograph"   # "exposure_group" shares a correction more widely
 
+[terms]   # whichever are on are refined together
+astigmatism = true   # per micrograph
+beam_tilt = false   # per exposure group, as are the rest; includes image shift
+trefoil = false
+tetrafoil = false
+# from_zero = false   # ignore the recorded values of the exposure-group terms
+
 [compute]
 device = "cuda"   # "0,1" puts each half on its own GPU
 

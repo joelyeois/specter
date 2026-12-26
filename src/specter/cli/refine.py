@@ -30,6 +30,16 @@ _REFINE_CTF_GROUPS: list[tuple[str, list[str]]] = [
             "ctf_groups",
         ],
     ),
+    (
+        "Terms",
+        [
+            "astigmatism",
+            "beam_tilt",
+            "trefoil",
+            "tetrafoil",
+            "from_zero",
+        ],
+    ),
     ("Compute", ["device"]),
     ("Output & job tracking", ["output_dir", "project", "job_id"]),
     ("Advanced", ["scattering_model", "ews_curvature_sign"]),
@@ -86,13 +96,15 @@ def build_refine_group() -> click.RichGroup:
             CTF_REFINEMENT_HELP,
             _REFINE_CTF_GROUPS,
             _ctf_callback,
-            summary="Refine each micrograph's astigmatism against the half maps.",
+            summary="Refine astigmatism and aberrations against the half maps.",
             help="Takes the particles and the two half maps of a `specter "
             "reconstruct particles` run, and refines one astigmatism correction "
-            "per micrograph, each half against its own map. There is no learning "
-            "rate or iteration count to set.\n\n"
-            "Writes particles.cs, the input with only the defocus values and "
-            "astigmatism angle changed. Reconstruct from it again to get the "
+            "per micrograph. Each term has a flag: --beam_tilt, --trefoil and "
+            "--tetrafoil add one set per exposure group, and --astigmatism false "
+            "leaves astigmatism out. Whichever are on are refined together. There "
+            "is no learning rate or iteration count to set.\n\n"
+            "Writes particles.cs, the input with only the refined CTF columns "
+            "changed. Reconstruct from it again to get the "
             "improved map; other software can match it to its own particles by uid.",
         )
     )

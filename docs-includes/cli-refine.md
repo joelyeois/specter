@@ -10,16 +10,16 @@ specter refine [OPTIONS] COMMAND [ARGS]...
 
 | Command | Description |
 | --- | --- |
-| [`ctf`](#specter-refine-ctf) | Refine each micrograph's astigmatism against the half maps. |
+| [`ctf`](#specter-refine-ctf) | Refine astigmatism and aberrations against the half maps. |
 | [`poses`](#specter-refine-poses) | Refine each particle's rotation and shift against the half maps. |
 
 ## `specter refine ctf` { #specter-refine-ctf }
 
-Refine each micrograph's astigmatism against the half maps.
+Refine astigmatism and aberrations against the half maps.
 
-Takes the particles and the two half maps of a `specter reconstruct particles` run, and refines one astigmatism correction per micrograph, each half against its own map. There is no learning rate or iteration count to set.
+Takes the particles and the two half maps of a `specter reconstruct particles` run, and refines one astigmatism correction per micrograph. Each term has a flag: --beam_tilt, --trefoil and --tetrafoil add one set per exposure group, and --astigmatism false leaves astigmatism out. Whichever are on are refined together. There is no learning rate or iteration count to set.
 
-Writes particles.cs, the input with only the defocus values and astigmatism angle changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
+Writes particles.cs, the input with only the refined CTF columns changed. Reconstruct from it again to get the improved map; other software can match it to its own particles by uid.
 
 Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
@@ -47,6 +47,16 @@ specter refine ctf [OPTIONS]
 | `--address_by_blob_idx` | `True` \| `False` | `False` | Read images_path at the .cs file's blob/idx instead of by row, for a stack that is not in row order (a CryoSPARC restack). |
 | `--n_particles` | `INTEGER` | _none_ | Use only the first N particles of each half, for a quick check. |
 | `--ctf_groups` | `micrograph` \| `exposure_group` | `micrograph` | What shares one astigmatism correction: micrograph (location/micrograph_uid, else motion/path) or exposure_group (ctf/exp_group_id). |
+
+**Terms**{ #specter-refine-ctf-terms }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--astigmatism` | `True` \| `False` | `True` | Refine astigmatism, one correction per micrograph. |
+| `--beam_tilt` | `True` \| `False` | `False` | Refine beam tilt, per exposure group (ctf/exp_group_id), with the image shift that partly has the same effect. |
+| `--trefoil` | `True` \| `False` | `False` | Refine trefoil, per exposure group. |
+| `--tetrafoil` | `True` \| `False` | `False` | Refine CryoSPARC's four tetrafoil values, per exposure group. |
+| `--from_zero` | `True` \| `False` | `False` | Ignore the recorded values of the exposure-group terms being refined and find them from zero, coarse to fine. Also done when the .cs file records none of them. Astigmatism always starts from its recorded value. |
 
 **Compute**{ #specter-refine-ctf-compute }
 

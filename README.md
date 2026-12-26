@@ -182,7 +182,7 @@ Python examples, from short recipes to full workflows.
 | `specter simulate tiltseries` | A cryo-ET tilt series through a tomogram specimen volume, with dose accumulation across tilts. |
 | `specter build ice` | A replacement `IceBank` library, for a larger cell, a wider S(k) range or more configurations than the bundled one. |
 | `specter reconstruct particles` (alias: `specter ghostbuster particles`) | Reconstruct a 3D map from a particle stack, at the poses and defocus values of its `.cs` file. |
-| `specter refine ctf` | Refine each micrograph's astigmatism against the two half maps, and write the corrected `.cs` file. |
+| `specter refine ctf` | Refine each micrograph's astigmatism, each exposure group's beam tilt, trefoil and tetrafoil, or both, against the two half maps, and write the corrected `.cs` file. |
 | `specter refine poses` | Refine each particle's rotation and shift against the two half maps, and write the corrected `.cs` file. |
 | `specter match particles` | Derive a `matched.toml` for `specter simulate particles` from a real particle set, with a report of how close the match is. |
 | `specter align symmetry/volumes` | Align a map to the axes of its point-group symmetry, or to another map, by one rotation and one shift. |

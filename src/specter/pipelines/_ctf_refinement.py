@@ -1,4 +1,4 @@
-"""`specter refine ctf`: per-micrograph astigmatism against the two half maps."""
+"""`specter refine ctf`: CTF terms refined against the two half maps."""
 
 from __future__ import annotations
 
@@ -134,13 +134,17 @@ def _write_csfile(source: str, out: Path, halves: list[tuple[Any, ...]]) -> None
 
 
 def _save_agreement(
-    path: Path, a: np.ndarray, b: np.ndarray, correlation: tuple[float, float]
+    path: Path,
+    a: np.ndarray,
+    b: np.ndarray,
+    correlation: tuple[float, float],
+    names: tuple[str, str] = ("along the axis", "at 45° to it"),
 ) -> None:
     """Half B's corrections against half A's: the evidence that they are real."""
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(1, 2, figsize=(9, 4.4))
-    for c, name in enumerate(("along the axis", "at 45° to it")):
+    for c, name in enumerate(names):
         ax = axes[c]
         limit = float(np.percentile(np.abs(np.r_[a[:, c], b[:, c]]), 99.5)) * 1.1 or 1.0
         ax.axline((0, 0), slope=1, color="0.5", lw=1)
@@ -155,7 +159,11 @@ def _save_agreement(
 
 def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
     """
-    Refine one astigmatism correction per micrograph against two half maps.
+    Refine CTF terms against two half maps.
+
+    Astigmatism is refined per micrograph, beam tilt, trefoil and
+    tetrafoil per exposure group; whichever `config` switches on
+    are solved for together.
 
     Parameters
     ----------
@@ -177,7 +185,7 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
     Raises
     ------
     ValueError
-        When the file names no images of its own, when a half holds no
+        When no term is switched on, when the file names no images of its own, when a half holds no
         particles, or when the halves share too few groups.
     """
     import torch
@@ -187,6 +195,12 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
     from specter.ghostbuster._ctf_refinement import prior_width
 
     validate_config(config)
+    terms = ("astigmatism",) * config.astigmatism + config.exposure_terms()
+    if not terms:
+        raise ValueError(
+            "nothing to refine: switch on at least one of astigmatism, beam_tilt, "
+            "trefoil and tetrafoil."
+        )
     start = time.time()
     section("CTF refinement")
     source = Dataset.load(config.cs_path)
@@ -200,10 +214,17 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
     if len(np.unique(split)) != 2:
         raise ValueError("alignments3D/split must assign particles to both halves.")
     console.print(
-        f"  {Path(config.cs_path).name}  |  one correction per "
-        f"{config.ctf_groups.replace('_', ' ')}  |  20-{config.max_resolution:g} Å"
-        f"  |  {config.scattering_model}"
+        f"  {Path(config.cs_path).name}  |  {', '.join(terms).replace('_', ' ')}  |  "
+        f"20-{config.max_resolution:g} Å  |  {config.scattering_model}"
     )
+    if config.astigmatism:
+        console.print(
+            f"  one astigmatism correction per {config.ctf_groups.replace('_', ' ')}"
+        )
+    if config.exposure_terms():
+        from ._joint_ctf_refinement import run_joint_ctf_refinement
+
+        return run_joint_ctf_refinement(config, start)
     devices = list(parse_device(resolve_available_device(config.device)).devices)
     root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
     with jobs.Job(

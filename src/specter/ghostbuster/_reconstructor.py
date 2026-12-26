@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from specter import logger
 
+import math
 import os
 import warnings
 from pathlib import Path
@@ -21,6 +22,7 @@ from torch.optim.lr_scheduler import LRScheduler
 from .._defaults import LR_DECAY, SCHEDULER
 from ..io import read_mrc
 from .. import nufft
+from ..constants import energy_to_wavelength
 from ..imaging import CTF, Exposure, ExitWave, Poses, Specimen
 from ..fsc import MAP_TO_MODEL_FSC_THRESHOLD, FSCCurve, fsc_curve
 from ..symmetries import apply_symmetry, get_rotation_matrices
@@ -36,6 +38,8 @@ from ._io import (
 from ._losses import mse_loss
 from ..settings import Optics, Propagation
 from specter.options import Scheduler, SymmetryMode
+
+_FOURTH_ORDER = ("tetrafoil1", "tetrafoil2", "tetrafoil3", "tetrafoil4")
 
 #: Share of the FSC mask's weight beyond the exact-rotation window's flat
 #: region above which `Reconstructor` warns.
@@ -415,6 +419,8 @@ class Reconstructor(_BaseReconstructor):
         """Register each particle's group and the groups' astigmatism corrections."""
         self.ctf_groups: torch.Tensor | None = None
         self.astigmatism_offset: torch.Tensor | None = None
+        self.aberration_groups: torch.Tensor | None = None
+        self.aberration_offset: torch.Tensor | None = None
         if ctf_groups is None:
             if astigmatism_offset is not None:
                 raise ValueError("astigmatism_offset needs ctf_groups.")
@@ -478,7 +484,50 @@ class Reconstructor(_BaseReconstructor):
         params = {name: getattr(self, name)[idx] for name in self.ctf_params}
         if self.astigmatism_offset is not None:
             params.update(self._corrected_astigmatism(idx, params))
+        if self.aberration_offset is not None:
+            params.update(self._corrected_aberrations(idx, params))
         return CTF(params)
+
+    def register_aberrations(self, groups: torch.Tensor) -> None:
+        """
+        Give every group of particles a correction to its higher-order aberrations.
+
+        The corrections start at zero, in ``aberration_offset``, shape (G, 8):
+        the phase coefficients of coma (x, y) and trefoil (1, 2) in rad Å^3 and
+        of the fourth-order terms (``tetrafoil1`` to ``tetrafoil4``) in rad
+        Å^4. Coma is stored in place of the beam tilt that causes it, whose
+        phase depends on the spherical aberration.
+
+        Parameters
+        ----------
+        groups : torch.Tensor
+            Each particle's group, shape (N,).
+        """
+        names = ("tiltx", "tilty", "trefoil1", "trefoil2", *_FOURTH_ORDER)
+        missing = {"cs", *names} - set(self.ctf_params)
+        if missing:
+            raise ValueError(f"ctf_params lacks {sorted(missing)}.")
+        if bool((self.cs == 0).any()):
+            raise ValueError("beam tilt has no phase at zero spherical aberration.")
+        device = self.scale.device
+        self.aberration_groups = groups.long().to(device)
+        self.aberration_offset = torch.zeros(int(groups.max()) + 1, 8, device=device)
+
+    def _corrected_aberrations(
+        self, idx: torch.Tensor | int | slice, params: dict[str, torch.Tensor]
+    ) -> dict[str, torch.Tensor]:
+        """The tilt, trefoil and fourth-order terms with their groups' corrections."""
+        assert self.aberration_groups is not None and self.aberration_offset is not None
+        correction = self.aberration_offset[self.aberration_groups[idx]]
+        wavelength = float(energy_to_wavelength(self.voltage))
+        coma = 2 * math.pi * wavelength**2 * params["cs"]
+        new = {
+            name: torch.arcsin(torch.sin(params[name]) + correction[..., c] / coma)
+            for c, name in enumerate(("tiltx", "tilty"))
+        }
+        for c, name in enumerate(("trefoil1", "trefoil2", *_FOURTH_ORDER), start=2):
+            new[name] = params[name] + correction[..., c]
+        return new
 
     def _corrected_astigmatism(
         self, idx: torch.Tensor | int | slice, params: dict[str, torch.Tensor]

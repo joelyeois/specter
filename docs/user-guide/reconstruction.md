@@ -398,7 +398,8 @@ use the same sign.
 The rotations, shifts and defocus values of the `.cs` file are held fixed.
 `--defocus_offset` adds a constant, in Å, to every particle's `dfu` and `dfv`.
 
-The astigmatism of each micrograph is refined by a separate command,
+The astigmatism of each micrograph and the beam tilt, trefoil
+and tetrafoil of each exposure group are refined by a separate command,
 [`specter refine ctf`](ctf-refinement.md), against the two half maps of a
 finished reconstruction, and the rotation and shift of each particle by
 [`specter refine poses`](pose-refinement.md).

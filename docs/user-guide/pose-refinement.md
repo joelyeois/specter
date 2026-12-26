@@ -112,16 +112,17 @@ measure.
 
 ## Measured gains
 
-Three icosahedral capsids were refined once with the Rytov model, starting
-from CryoSPARC's poses. The rotation corrections were 3.3 to 3.8
-times the size that noise alone would give, and the shift corrections about
-twice:
+Three icosahedral capsids and one ribosome were refined once with the Rytov
+model, starting from CryoSPARC's poses. The gain follows how wrong those poses
+were. On the capsids the rotation corrections were 3.3 to 3.8 times the size
+that noise alone would give, and on the ribosome 1.2 times:
 
 | Dataset | Particles | Rotations moved, noise alone | Shifts moved, noise alone |
 |---|---|---|---|
 | EMPIAR-10551 | 39,647 | 0.15°, 0.04° | 0.07 Å, 0.04 Å |
 | EMPIAR-12391 | 23,342 | 0.15°, 0.04° | 0.09 Å, 0.06 Å |
 | EMPIAR-10083 | 47,911 | 0.15°, 0.05° | 0.26 Å, 0.12 Å |
+| EMPIAR-11377, 70S ribosome | 120,000 | 0.040°, 0.033° | 0.053 Å, 0.040 Å |
 
 The bands of the map-to-model FSC are those around the resolution $r$ of the
 first map ($1.26\,r$ to $1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
@@ -131,17 +132,24 @@ first map ($1.26\,r$ to $1.105\,r$, $1.105\,r$ to $r$, and $r$ to $0.92\,r$):
 | EMPIAR-10551, $r = 1.60$ Å | 1.603, 1.583 | 0.727, 0.487, 0.298 | 0.742, 0.529, 0.343 |
 | EMPIAR-12391, $r = 2.16$ Å | 2.169, 2.149 | 0.443, 0.279, 0.113 | 0.451, 0.302, 0.134 |
 | EMPIAR-10083, $r = 3.20$ Å | 3.203 and 3.225, 3.102 | 0.562, 0.340, 0.151 | 0.597, 0.399, 0.212 |
+| EMPIAR-11377, $r = 1.65$ Å | 1.652, 1.647 | 0.474, 0.311, 0.137 | 0.478, 0.316, 0.142 |
 
 The map before refinement was reconstructed twice from different seeds. The
-two resolutions agreed to 0.001 Å on the first two datasets and are both given
-for the third. A second round on EMPIAR-10551 moved the poses by 0.01° and did
-not change the map.
+two resolutions agreed to 0.001 Å except on EMPIAR-10083, for which both are
+given. A second round on EMPIAR-10551 moved the poses by 0.01° and did not
+change the map.
+
+The ribosome shows the case in which refinement has little to add. The command
+warned that a new reconstruction was unlikely to improve, and the map gained
+0.005 Å. Its particles are a random 120,000 of the 669,305 complete ribosomes in
+the dataset, all of which CryoSPARC had used to refine the starting poses.
 
 ## Limitations
 
-The gain depends on how wrong the input poses are. All three datasets measured
-are icosahedral capsids. In a structure of lower symmetry or mass, each
-particle determines its pose less precisely.
+Poses that are already near the noise limit leave little to gain. The three
+datasets with a clear gain are icosahedral capsids, and the one structure
+without symmetry started from poses near that limit, so the gain on asymmetric
+particles with less accurate poses has not been measured.
 
 The finite-difference derivatives are approximate, within about 2% for the
 rotations. The phase ramp is exact only without an anisotropic-magnification

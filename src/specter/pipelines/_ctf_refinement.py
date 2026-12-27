@@ -26,6 +26,18 @@ if TYPE_CHECKING:
 _FREE_ITERATIONS = 2
 
 
+def half_devices(device: str) -> list[str]:
+    """The device of each half, A then B; one device serves both."""
+    devices = list(parse_device(resolve_available_device(device)).devices)
+    if len(devices) > 2:
+        warnings.warn(
+            f"a refinement runs one process per half, so only {devices[0]} and "
+            f"{devices[1]} of the {len(devices)} devices given are used.",
+            stacklevel=3,
+        )
+    return [devices[0], devices[1 % len(devices)]]
+
+
 def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
     """
     Every row's astigmatism group, numbered from 0.
@@ -277,7 +289,7 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
         from ._joint_ctf_refinement import run_joint_ctf_refinement
 
         return run_joint_ctf_refinement(config, start)
-    devices = list(parse_device(resolve_available_device(config.device)).devices)
+    devices = half_devices(config.device)
     root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
     with jobs.Job(
         "ctf_refinements", config.project, job_id=config.job_id, base_dir=root
@@ -289,7 +301,7 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
             here, there = context.Pipe()
             process = context.Process(
                 target=_refine_half,
-                args=(config, half, devices[i % len(devices)], there),
+                args=(config, half, devices[i], there),
             )
             process.start()
             there.close()  # so that a dead worker reads as end-of-file here

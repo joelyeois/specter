@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from specter.config import CTFRefinementConfig
-from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
@@ -21,6 +20,7 @@ from ._ctf_refinement import (
     _save_agreement,
     astigmatism_groups,
     exposure_groups,
+    half_devices,
     open_refinable,
 )
 
@@ -364,7 +364,7 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
             else ""
         )
     )
-    devices = list(parse_device(resolve_available_device(config.device)).devices)
+    devices = half_devices(config.device)
     root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
     with jobs.Job(
         "ctf_refinements", config.project, job_id=config.job_id, base_dir=root
@@ -380,7 +380,7 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
                 args=(
                     config,
                     half,
-                    devices[i % len(devices)],
+                    devices[i],
                     micrograph,
                     exposure,
                     from_zero,

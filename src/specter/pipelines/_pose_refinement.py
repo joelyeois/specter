@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from specter.config import PoseRefinementConfig, validate_config
-from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
-from ._ctf_refinement import _receive, open_refinable
+from ._ctf_refinement import _receive, half_devices, open_refinable
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -159,7 +158,7 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
         f"  {Path(config.particle_path).name}  |  20-{config.max_resolution:g} Å"
         f"  |  {config.scattering_model}"
     )
-    devices = list(parse_device(resolve_available_device(config.device)).devices)
+    devices = half_devices(config.device)
     root = resolve_output_dir(config, "pose_refinements", create=True, tracked=True)
     with jobs.Job(
         "pose_refinements", config.project, job_id=config.job_id, base_dir=root
@@ -171,7 +170,7 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
             here, there = context.Pipe()
             process = context.Process(
                 target=_refine_half,
-                args=(config, half, devices[i % len(devices)], there),
+                args=(config, half, devices[i], there),
             )
             process.start()
             there.close()  # so that a dead worker reads as end-of-file here

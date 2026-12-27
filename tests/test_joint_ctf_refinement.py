@@ -281,6 +281,19 @@ def test_reused_responses_reach_the_same_answer() -> None:
     torch.testing.assert_close(once.values(), always.values(), atol=5e-3, rtol=0)
 
 
+def test_the_sampled_matrix_stands_for_every_particle() -> None:
+    """Its sum over a micrograph is near that of all of them, and unbiased."""
+    refiner = _refiner(_data()[2])
+    idx = torch.arange(N)
+    with torch.no_grad():
+        full = refiner._equations(refiner.model.exit_waves(idx), idx)[2].sum(0)
+        sampled = refiner._matrix(idx)
+    used = sampled.abs().sum((1, 2)) > 0
+    assert int(used.sum()) == EXPOSURES * MICROGRAPHS * PER_MICROGRAPH // 4
+    ratio = sampled.sum(0).diagonal() / full.diagonal()
+    assert float((ratio - 1).abs().max()) < 0.3
+
+
 def test_a_micrograph_in_two_exposure_groups_is_refused() -> None:
     with pytest.raises(ValueError, match="one exposure group"):
         JointCTFRefiner(_model(), torch.zeros(N, BOX, BOX), torch.arange(N) % 2, FINEST)

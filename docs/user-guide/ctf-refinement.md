@@ -146,9 +146,11 @@ Beam tilt with image shift has four unknowns in each exposure group, trefoil two
 tetrafoil four, each expressed as the phase it gives at
 `--max_resolution`. With astigmatism, the two unknowns of every micrograph are
 eliminated from its group's equations in closed form, so that one step solves
-for all of them. Forward-mode differentiation gives the Gauss-Newton matrix,
-which is kept between steps, and backpropagation gives the exact gradient at
-every step.
+for all of them. Forward-mode differentiation gives the Gauss-Newton matrix
+from every fourth particle of each micrograph, scaled to all of them, and the matrix
+is kept between steps. It sets only how far a step goes. Backpropagation gives the
+exact gradient from every particle at each step, and that alone determines where the
+steps end.
 
 Each half is refined against its own map, which keeps the halves independent. That
 map contains the noise of the particles being fitted, imaged through the recorded

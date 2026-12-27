@@ -29,9 +29,11 @@ if TYPE_CHECKING:
 
     import torch
 
-#: Most steps with only a loose prior. They must converge: what is still missing
-#: from the aberrations would be missing from the prior's width as well.
-_FREE_ITERATIONS = 12
+#: Most steps with only a loose prior, from recorded values and from zero. They
+#: must converge in the groups the prior is measured on: what is still missing
+#: from their values would be missing from its width as well. Groups too small
+#: for that may be left to the steps that follow.
+_FREE_ITERATIONS = (6, 16)
 #: Fewest groups, and particles of each half in a group, the prior is measured on.
 _MIN_GROUPS, _MIN_PARTICLES = 10, 30
 
@@ -197,9 +199,10 @@ def _refine_half(
 
         found = stage(
             "measuring errors",
-            max_iterations=_FREE_ITERATIONS,
+            max_iterations=_FREE_ITERATIONS[from_zero],
             tolerance=0.03,
-            fresh=2,
+            # From a shared value, a group may still move by radians.
+            fresh=2 if from_zero else 1,
         )
         count = np.bincount(compact_e.reshape(-1))
         unit = float(refiner.unit[0])

@@ -49,8 +49,14 @@ _MAX_STEP = 4.0
 #: Width, in radians, of the prior that only keeps a group of few particles in
 #: the range where its images respond linearly.
 _LOOSE = 10.0
-#: Unknowns differentiated in one run of the model.
-_TANGENTS = 4
+#: One particle of a micrograph in this many is differentiated for the
+#: Gauss-Newton matrix, which is scaled up to all of them. The matrix only sets
+#: how far a step goes; where the steps end is set by the gradient, which takes
+#: every particle.
+_CURVATURE_STRIDE = 4
+#: Steps after which a block still moving has its matrix formed again, now from
+#: every particle. Few need it: groups of few particles, or far from the start.
+_RENEW_AFTER = 4
 #: Particles the starting values shared by all groups are fitted to.
 _SHARED_PARTICLES = 3000
 #: Resolutions, in Angstrom, at which the shared fit's band opens. From about
@@ -182,6 +188,9 @@ class JointCTFRefiner(AstigmatismRefiner):
         self._matrices: torch.Tensor = torch.zeros(
             len(self.offset), 12, 12, dtype=torch.float64
         )
+        #: Every unknown is differentiated at once, in three times the memory.
+        self._matrix_batch: int = max(1, self.batchsize // 3)
+        self._sampled, self._stands_for = self._curvature_sample()
         self.recorded_astigmatism, self._axes = self._recorded_astigmatism()
         self._nudge()
 
@@ -305,12 +314,53 @@ class JointCTFRefiner(AstigmatismRefiner):
 
             return torch.func.jvp(predict, (at,), (tangent,))[1]
 
-        units = torch.eye(12, device=at.device)[self._unknowns()].split(_TANGENTS)
-        return torch.cat([torch.func.vmap(respond)(u) for u in units]).transpose(0, 1)
+        units = torch.eye(12, device=at.device)[self._unknowns()]
+        return torch.func.vmap(respond)(units).transpose(0, 1)
 
     def _unknowns(self) -> list[int]:
         """Places among the 12 unknowns of those refined."""
         return [0, 1] * self.astigmatism + [2 + i for i in self.free]
+
+    def _curvature_sample(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """
+        The particles the matrix is formed from, and what each stands for.
+
+        Every `_CURVATURE_STRIDE`-th particle of each micrograph, the first
+        always. The second is the number of its micrograph's particles for each
+        one taken, shape (M,).
+        """
+        order = torch.argsort(self.micrographs, stable=True)
+        sizes = torch.bincount(self.micrographs, minlength=len(self.offset))
+        first = sizes.cumsum(0) - sizes
+        rank = torch.empty_like(order)
+        rank[order] = torch.arange(len(order), device=order.device)
+        rank -= first[self.micrographs]
+        taken = -(-sizes // _CURVATURE_STRIDE)
+        return rank % _CURVATURE_STRIDE == 0, sizes / taken.clamp(min=1)
+
+    def _matrix(self, idx: torch.Tensor, sampled: bool = True) -> torch.Tensor:
+        """
+        The Gauss-Newton matrix of particles `idx`, shape (B, 12, 12).
+
+        Zero for a particle that is not in the sample, and scaled up for one
+        that is, so that sums over a micrograph stand for all of it. Without
+        `sampled`, every particle is computed.
+        """
+        out = self.unit.new_zeros((len(idx), 12, 12), dtype=torch.float64)
+        inside = self._sampled[idx] | (not sampled)
+        chosen = idx[inside]
+        if len(chosen) > 0:
+            stands_for = self._stands_for[self.micrographs[chosen]].double()
+            if not sampled:
+                stands_for = torch.ones_like(stands_for)
+            matrix = torch.cat(
+                [
+                    self._equations(self.model.exit_waves(part), part)[2]
+                    for part in chosen.split(self._matrix_batch)
+                ]
+            )
+            out[inside] = matrix * stands_for[:, None, None]
+        return out
 
     def _equations(
         self, waves: ExitWave, idx: torch.Tensor
@@ -473,27 +523,26 @@ class JointCTFRefiner(AstigmatismRefiner):
                 if float(step.abs().max()) > 0.5:
                     misfit, gradient, matrix = self._sum_equations(idx)
                 else:  # the matrix has hardly changed
-                    misfit = float(self.misfit(idx).sum())
-                    gradient = torch.zeros_like(gradient)
-                    for batch in idx.split(self.batchsize):
-                        waves = self.model.exit_waves(batch)
-                        gradient += self._gradient(waves, batch).sum(0)
+                    misfit, gradient, _ = self._sum_equations(idx, with_matrix=False)
             else:
                 damping *= 10
                 if damping > 1e4:
                     return
 
     def _sum_equations(
-        self, idx: torch.Tensor
+        self, idx: torch.Tensor, with_matrix: bool = True
     ) -> tuple[float, torch.Tensor, torch.Tensor]:
-        misfit = 0.0
+        """The misfit, gradient and matrix of `idx`, the last from a sample of them."""
+        misfit = float(self.misfit(idx).sum())
         gradient = self.unit.new_zeros(12, dtype=torch.float64)
         matrix = self.unit.new_zeros((12, 12), dtype=torch.float64)
         for batch in idx.split(self.batchsize):
-            m, g, h = self._equations(self.model.exit_waves(batch), batch)
-            misfit += float(m.sum())
-            gradient += g.sum(0)
-            matrix += h.sum(0)
+            gradient += self._gradient(self.model.exit_waves(batch), batch).sum(0)
+        if with_matrix:
+            sample = idx[::_CURVATURE_STRIDE]
+            for batch in sample.split(self._matrix_batch):
+                matrix += self._equations(self.model.exit_waves(batch), batch)[2].sum(0)
+            matrix *= len(idx) / len(sample)
         return misfit, gradient, matrix
 
     def _move(
@@ -514,7 +563,7 @@ class JointCTFRefiner(AstigmatismRefiner):
         self,
         astigmatism_prior: GroupPrior | None = None,
         prior: GroupPrior | None = None,
-        max_iterations: int = 6,
+        max_iterations: int = 16,
         tolerance: float = 0.01,
         fresh: int = 1,
         report: Callable[[float], None] | None = None,
@@ -530,13 +579,13 @@ class JointCTFRefiner(AstigmatismRefiner):
             On each group's refined aberrations, in the order of `ABERRATIONS`.
             None leaves them to the data.
         max_iterations : int, optional
-            Most steps a group takes. Default 6.
+            Most steps a group takes. Default 16.
         tolerance : float, optional
             Root-mean-square step, in radians, that ends a block's iterations.
         fresh : int, optional
-            Steps that compute the Gauss-Newton matrix anew, which costs 15
-            images. Later ones keep it and compute the gradient alone, so they
-            reach the same minimum. Default 1; 0 keeps an earlier run's.
+            Steps that compute the Gauss-Newton matrix anew. Later ones keep
+            it and compute the gradient alone, which is exact, so they reach the
+            same minimum. Default 1; 0 keeps an earlier run's.
         report : callable, optional
             Called with the fraction of the particles done after each block.
 
@@ -576,17 +625,15 @@ class JointCTFRefiner(AstigmatismRefiner):
             for _ in range(max_iterations):
                 taken += 1
                 g = eye.new_zeros((len(micrographs), 12))
-                if taken <= fresh:
+                renew = taken > 1 and (taken - 1) % _RENEW_AFTER == 0
+                if taken <= fresh or renew:
                     data_h.zero_()
                 for idx in block:
                     waves = kept if kept is not None else self.model.exit_waves(idx)
                     where = torch.searchsorted(micrographs, self.micrographs[idx])
-                    if taken <= fresh:
-                        _, gradient, matrix = self._equations(waves, idx)
-                        data_h.index_add_(0, where, matrix)
-                    else:
-                        gradient = self._gradient(waves, idx)
-                    g.index_add_(0, where, gradient)
+                    if taken <= fresh or renew:
+                        data_h.index_add_(0, where, self._matrix(idx, not renew))
+                    g.index_add_(0, where, self._gradient(waves, idx))
                 h = data_h.clone()
                 if self.astigmatism:
                     now_a = self.astigmatism_values()[micrographs]

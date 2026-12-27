@@ -12,7 +12,9 @@
 # star_path = "path/to/particles.star"  # ... or a RELION .star file (mutually exclusive)
 
 [specimen]
-pdb_source = "6bdf"
+pdb_source = "6bdf"           # a list, ["8b0x", "free_50S.cif"], mixes several structures
+# pdb_fractions = [0.6, 0.4]  # the share of each; equal when unset
+# pdb_frame = "shared"        # shared: superposed files stay so | separate: each centred
 assembly = true
 n_pixels = 256
 pixel_size = 1.0              # Å

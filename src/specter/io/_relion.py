@@ -468,6 +468,7 @@ def create_particle_starfile(
     anisomag: torch.Tensor | None = None,
     micrographs: np.ndarray | torch.Tensor | None = None,
     halfset: np.ndarray | torch.Tensor | None = None,
+    classes: torch.Tensor | np.ndarray | None = None,
 ) -> None:
     """
     Save particle stack as MRCS and create RELION .star file.
@@ -519,6 +520,9 @@ def create_particle_starfile(
     halfset : array, optional
         The half-set of each particle, 1 or 2 as RELION numbers them, shape
         (N,). Saved as ``rlnRandomSubset``. Default None leaves it out.
+    classes : array, optional
+        Which structure each particle is of, counted from 1, shape (N,). Saved
+        as ``rlnClassNumber``. Default None leaves it out.
 
     Notes
     -----
@@ -548,6 +552,7 @@ def create_particle_starfile(
             "anisomag": anisomag,
             "micrographs": micrographs,
             "halfset": halfset,
+            "classes": classes,
         },
         broadcast={
             "voltage": voltage,
@@ -643,6 +648,8 @@ def create_particle_starfile(
         ]
     if halfset is not None:
         d["rlnRandomSubset"] = np.asarray(halfset).astype(int)
+    if classes is not None:
+        d["rlnClassNumber"] = np.asarray(classes).astype(int)
     if euler is not None:
         d["rlnAngleRot"] = euler[:, 0]
         d["rlnAngleTilt"] = euler[:, 1]

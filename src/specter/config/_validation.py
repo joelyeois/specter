@@ -18,6 +18,7 @@ from typing import (
 )
 
 from ._common_fields import ParticleFileConfig
+from ._particle import ParticleStackConfig, particle_structures
 from ._reconstruction import parse_cryosparc_ref
 from ..devices import parse_device
 from ._scalar_range import parse_scalar_or_range
@@ -445,9 +446,13 @@ def validate_config(config: Any) -> None:
 
     # A structure given as a path has to exist; a 4-character accession is
     # fetched, so it can only be checked by trying.
-    pdb_source = getattr(config, "pdb_source", None)
-    if pdb_source and (
-        os.sep in str(pdb_source) or str(pdb_source).endswith((".cif", ".pdb"))
-    ):
-        if not Path(str(pdb_source)).is_file():
-            _fail("pdb_source", pdb_source, "looks like a path, but no such file")
+    structures: list[str]
+    if isinstance(config, ParticleStackConfig):
+        structures = particle_structures(config)[0]  # refuses shares that do not fit
+    else:
+        single = getattr(config, "pdb_source", None)
+        structures = [str(single)] if single else []
+    for source in structures:
+        named = os.sep in source or source.endswith((".cif", ".pdb"))
+        if named and not Path(source).is_file():
+            _fail("pdb_source", source, "looks like a path, but no such file")

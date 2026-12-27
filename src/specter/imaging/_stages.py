@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 
 from ..cpu_threads import limited_cpu_threads
-from ..crowding import CrowdWithDuplicates
+from ..crowding import CrowdWithDuplicates, MixedCrowd
 from ..ice import IceBank, RandomIcemaker
 from ..ice._blend import IceSlabBlender
 from ..potential import (
@@ -420,6 +420,7 @@ SEED_STAGE_ICE = 1
 SEED_STAGE_DETECTOR = 2
 SEED_STAGE_SPECIMEN = 3
 SEED_STAGE_DEFORMATION = 4
+SEED_STAGE_STRUCTURE = 5
 
 
 def packer_seed(item_seed: int, packing_seed: int | None) -> int:
@@ -476,7 +477,9 @@ def reflect_index(n: int, pad: int, device: torch.device) -> torch.Tensor:
 
 
 def crowd_into(
-    V: torch.Tensor, crowd: CrowdWithDuplicates, seeds: list[int] | None
+    V: torch.Tensor,
+    crowd: CrowdWithDuplicates | MixedCrowd,
+    seeds: list[int] | None,
 ) -> None:
     """
     Stamp neighbouring copies of the template into each item of `V`, in place.
@@ -493,7 +496,7 @@ def crowd_into(
     ----------
     V : torch.Tensor
         ``(B, Z, Y, X)`` canvases, modified in place.
-    crowd : CrowdWithDuplicates
+    crowd : CrowdWithDuplicates or MixedCrowd
         The crowding stage.
     seeds : list of int or None
         One seed per item for its placement draws, or None for the global RNG.
@@ -517,8 +520,8 @@ def crowd_into(
 
 
 def crowd_placements(
-    crowd: CrowdWithDuplicates, seeds: list[int] | None, n: int
-) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None]:
+    crowd: CrowdWithDuplicates | MixedCrowd, seeds: list[int] | None, n: int
+) -> list[Any]:
     """
     Each item's crowd placements (:meth:`CrowdWithDuplicates.placements`).
 
@@ -528,7 +531,7 @@ def crowd_placements(
 
     Parameters
     ----------
-    crowd : CrowdWithDuplicates
+    crowd : CrowdWithDuplicates or MixedCrowd
         The crowding stage.
     seeds : list of int or None
         One seed per item, or None for the global RNG.
@@ -540,7 +543,7 @@ def crowd_placements(
     list
         One placement (or None, for no copies) per item.
     """
-    placed: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None] = []
+    placed: list[Any] = []
     with torch.no_grad(), limited_cpu_threads():
         if seeds is None:
             return [crowd.placements() for _ in range(n)]

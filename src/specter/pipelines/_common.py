@@ -486,7 +486,8 @@ class _HostStack:
         self.count = 0
         self.tensor: torch.Tensor | None = None
 
-    def append(self, batch: torch.Tensor) -> None:
+    def append(self, batch: torch.Tensor, at: torch.Tensor | None = None) -> None:
+        """Put `batch` after the last one, or at the positions `at` of the stack."""
         end = self.count + len(batch)
         if end > self.n:
             raise RuntimeError("generation produced more images than requested")
@@ -500,7 +501,10 @@ class _HostStack:
             raise RuntimeError(
                 "generation changed image shape or dtype between batches"
             )
-        self.tensor[self.count : end].copy_(batch.detach())
+        if at is None:
+            self.tensor[self.count : end].copy_(batch.detach())
+        else:
+            self.tensor[at] = batch.detach().cpu()
         self.count = end
 
     def finish(self) -> torch.Tensor:

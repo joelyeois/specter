@@ -67,7 +67,15 @@ _PARTICLE_STACK_GROUPS: list[tuple[str, list[str]]] = [
     ),
     (
         "Specimen",
-        ["pdb_source", "assembly", "n_pixels", "pixel_size", "ice_thickness"],
+        [
+            "pdb_source",
+            "pdb_fractions",
+            "pdb_frame",
+            "assembly",
+            "n_pixels",
+            "pixel_size",
+            "ice_thickness",
+        ],
     ),
     (
         "Microscope",

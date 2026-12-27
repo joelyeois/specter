@@ -176,7 +176,7 @@ Python examples, from short recipes to full workflows.
 
 | Command | What it does |
 |---|---|
-| `specter simulate particles` | Single-particle image stack from a PDB code, or a "twin" of a real CryoSPARC/RELION dataset via `--cs_path`/`--star_path`. |
+| `specter simulate particles` | Single-particle image stack from a PDB code or a mixture of several, or a "twin" of a real CryoSPARC/RELION dataset via `--cs_path`/`--star_path`. |
 | `specter simulate micrograph` | A full field of view: many particles, crowding, and ice. |
 | `specter build tomogram` | Composite a specimen volume from membranes, filaments, microtubules, beads, and packed protein species. |
 | `specter simulate tiltseries` | A cryo-ET tilt series through a tomogram specimen volume, with dose accumulation across tilts. |

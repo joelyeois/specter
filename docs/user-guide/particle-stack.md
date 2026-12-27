@@ -177,6 +177,47 @@ On the command line the same fields take a comma-separated string, since a
 flag carries one token: `--defocus 5000,15000`. A TOML file accepts that
 spelling as well.
 
+## Several structures in one stack
+
+`pdb_source` accepts several models, separated by commas on the command line
+or as a list in a config. Each particle is then one of them, and the stack
+records which. Such a stack has a known answer against which a method that
+sorts particles by structure can be tested.
+
+```toml
+[specimen]
+pdb_source = ["8b0x", "free_50S.cif"]
+pdb_fractions = [0.6, 0.4]
+```
+
+`pdb_fractions` gives the share of each model and defaults to equal shares. The
+number of particles of each model is that share to the nearest particle, and
+their order in the stack is random. In the `.star` file `rlnClassNumber` holds
+the model of each particle, counted from 1. Two further outputs describe the
+mixture:
+
+| File | Contents |
+|---|---|
+| `<filename>_structures.json` | The model, share and number of particles of each class number |
+| `<filename>_structure_<n>.mrc` | The potential of each model, in volts, in the frame of the poses |
+
+**The models share one frame by default.** Their coordinates are taken as they
+stand in the files, and all are centred by the first model. Models superposed
+on each other therefore stay superposed. Centring each on itself would shift
+the free 50S subunit above by 38 Å against the complete ribosome, and a
+classification could find that shift in place of the structural difference. For
+unrelated molecules, `pdb_frame = "separate"` centres each on itself. A model
+that reaches outside the box is refused, which is the usual sign that files
+assumed to be superposed are not.
+
+**Neighbours are mixed in the same shares.** The particles around the central
+one are drawn from all the models, at least the largest model's diameter apart
+unless `crowd_min_distance` is set.
+
+A particle does not depend on what else the stack contains. With crowding off
+and the same seed, it is the image that a stack of its own model alone would hold
+at that index.
+
 ## Preferred orientations
 
 Particle orientations are uniform over SO(3) by default.

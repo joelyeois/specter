@@ -14,7 +14,11 @@ from ._loader import (
 )
 from ._match import MATCH_HELP, MatchConfig
 from ._micrograph import MICROGRAPH_HELP, MicrographConfig
-from ._particle import PARTICLE_STACK_HELP, ParticleStackConfig
+from ._particle import (
+    PARTICLE_STACK_HELP,
+    ParticleStackConfig,
+    particle_structures,
+)
 from ._pose_refinement import POSE_REFINEMENT_HELP, PoseRefinementConfig
 from ._potential import POTENTIAL_HELP, PotentialConfig
 from ._paths import (
@@ -49,6 +53,7 @@ __all__ = [
     "MatchConfig",
     "MICROGRAPH_HELP",
     "PARTICLE_STACK_HELP",
+    "particle_structures",
     "PDB_CACHE_ENV_VAR",
     "POSE_REFINEMENT_HELP",
     "PoseRefinementConfig",

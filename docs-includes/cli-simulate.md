@@ -43,7 +43,9 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--pdb_source` | `TEXT` | _required_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache. A local file is read where it lies and never copied into the cache; an existing file wins over a same-named accession code. |
+| `--pdb_source` | `TEXT` | _required_ | Path to a local .cif/.pdb file, or a 4-character PDB accession code to fetch and cache; an existing file wins over a same-named code. Several, separated by commas (a list in a TOML config), make a stack in which each particle is one of them; the .star file records which. |
+| `--pdb_fractions` | `TEXT` | _none_ | With several pdb_source: the share of the particles that are each one, separated by commas (a list in a TOML config), e.g. 0.7,0.3. Unset: equal shares. The neighbours in a crowded image are mixed in the same shares. |
+| `--pdb_frame` | `shared` \| `separate` | `shared` | With several pdb_source: 'shared' keeps the files' own coordinates, so that structures superposed on each other stay so, and centres them all by the first one. 'separate' centres each on itself, for unrelated molecules. |
 | `--assembly` | `True` \| `False` | `True` | Fetch the biological assembly. |
 | `--n_pixels` | `INTEGER` | `256` | Number of pixels per axis for the 3-D potential box. |
 | `--pixel_size` | `FLOAT` | `1.0` | Pixel size in Angstrom. |
@@ -176,7 +178,7 @@ specter simulate particles [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset uses the structure's maximum diameter; 0 disables crowding. |
+| `--crowd_min_distance` | `FLOAT` | _none_ | Minimum distance between crowded particles in Angstrom. Unset uses the maximum diameter of the structure, or of the largest of several; 0 disables crowding. |
 | `--crowd_max_distance_z` | `FLOAT` | _none_ | Maximum z-distance between crowded particles in Angstrom. |
 | `--crowd_max_distance_xy` | `FLOAT` | _none_ | Maximum xy-distance between crowded particles in Angstrom. |
 | `--crowd_chunk_size` | `INTEGER` | `1` | Crowding duplicate volumes rotated per batch. Lowering it to 1 costs no wall time: wall time is flat in this while peak memory grows linearly with it, so raising it above the default buys nothing. |

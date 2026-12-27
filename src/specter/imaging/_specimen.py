@@ -11,8 +11,9 @@ it. The building is :mod:`specter.imaging._stages`; this module only orders it.
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar, cast
 
@@ -25,6 +26,7 @@ from ..arrays import compute_nz, pad_volume, padded_nxy
 from ..cpu_threads import limited_cpu_threads
 from ..crowding import (
     CrowdWithDuplicates,
+    MixedCrowd,
     rotation_safe_crop,
     support_radius,
     zero_outside_sphere_,
@@ -215,6 +217,9 @@ class Specimen:
     molecular_mass : float, optional
         In daltons; sets how much ice the template displaces. Without it the
         template is read against protein's mean inner potential.
+    crowd_kinds : tuple of (Specimen, float)
+        What the neighbours are, and how common each is. Empty, copies of the
+        template. Set by :meth:`crowd`.
     crowding : Crowding, optional
         Set by :meth:`crowd`.
     crowd_on_cpu : bool
@@ -234,6 +239,7 @@ class Specimen:
     voxel_size: float
     molecular_mass: float | None = None
     crowding: Crowding | None = None
+    crowd_kinds: tuple[tuple[Specimen, float], ...] = field(default=(), repr=False)
     crowd_on_cpu: bool = False
     ice: Ice | None = None
     icemaker: IceBank | RandomIcemaker | None = field(default=None, repr=False)
@@ -312,6 +318,7 @@ class Specimen:
         crowding: Crowding | None = None,
         *,
         on_cpu: bool = False,
+        kinds: Sequence[tuple[Specimen, float]] = (),
         **settings: Any,
     ) -> Specimen:
         """
@@ -320,11 +327,26 @@ class Specimen:
         Takes a `Crowding`, or its fields as keywords. ``max_distance_z``
         defaults to the template's own depth, not the ice's: thicker ice is a
         contrast setting, not a denser specimen.
+
+        `kinds` makes the neighbours a mixture: bare specimens with how common
+        each is, in the template's box and voxel size. The template itself is
+        a neighbour only if it is among them. Under one seed the copies lie at
+        the same places in the same orientations whatever the mixture.
         """
         crowding = settings_group(Crowding, crowding, settings)
         if crowding.min_distance is None:
             raise ValueError("crowd() needs min_distance")
-        return replace(self, crowding=crowding, crowd_on_cpu=on_cpu)
+        for kind, _ in kinds:
+            if (
+                kind.potential.shape != self.potential.shape
+                or kind.voxel_size != self.voxel_size
+            ):
+                raise ValueError(
+                    "every kind of neighbour needs the template's box and voxel size"
+                )
+        return replace(
+            self, crowding=crowding, crowd_on_cpu=on_cpu, crowd_kinds=tuple(kinds)
+        )
 
     def solvate(
         self,
@@ -383,7 +405,22 @@ class Specimen:
     def to(self, device: torch.device | str) -> Specimen:
         """The same specimen, on `device`."""
         icemaker = None if self.icemaker is None else self.icemaker.to(device)
-        return replace(self, potential=self.potential.to(device), icemaker=icemaker)
+        potential = self.potential.to(device)
+        # The template stays the same tensor among its neighbours' kinds, so
+        # that its filtered fields are made once.
+        kinds = tuple(
+            (
+                replace(
+                    kind,
+                    potential=potential
+                    if kind.potential is self.potential
+                    else kind.potential.to(device),
+                ),
+                weight,
+            )
+            for kind, weight in self.crowd_kinds
+        )
+        return replace(self, potential=potential, icemaker=icemaker, crowd_kinds=kinds)
 
     def plan(
         self,
@@ -1033,15 +1070,17 @@ class Specimen:
         full = template_occupancy_reference(
             self.potential, self.voxel_size, self.molecular_mass
         )
-        damaged, occupancy, damaged_occupancy = self._template_fields(
-            exposure,
-            float(doses[0]),
-            pre_f,
-            voltage,
-            float(torch.full((1,), full).reshape(-1)[0]),
+        fields_of = functools.partial(
+            Specimen._template_fields,
+            exposure=exposure,
+            dose=float(doses[0]),
+            pre=pre_f,
+            voltage=voltage,
+            full=float(torch.full((1,), full).reshape(-1)[0]),
             need_occupancy=absorbs,
             need_free=self.icemaker is not None,
         )
+        damaged, occupancy, damaged_occupancy = fields_of(self)
         R = roma.unitquat_to_rotmat(poses.quaternions.to(device))
         T = rotations.translations_angstrom_to_torch(
             poses.shifts.to(device), self.nxy, self.voxel_size
@@ -1054,35 +1093,46 @@ class Specimen:
             if self.crowding is None
             else derive_seeds(seed, poses.ids, stages.SEED_STAGE_CROWD)
         )
-        Posed = tuple[torch.Tensor, CrowdWithDuplicates | None, list[Any]]
+        Crowd = CrowdWithDuplicates | MixedCrowd | None
+        Posed = tuple[torch.Tensor, Crowd, list[Any]]
 
-        def place(crop: torch.Tensor) -> tuple[CrowdWithDuplicates | None, list[Any]]:
-            crowd = self._build_crowd(pads, template=crop)
+        def place(which: int) -> tuple[Crowd, list[Any]]:
+            crowd = self._build_crowd(
+                pads, lambda s: cast(torch.Tensor, fields_of(s)[which])
+            )
             placed = (
                 [] if crowd is None else stages.crowd_placements(crowd, crowd_seeds, n)
             )
             return crowd, placed
 
         with torch.no_grad():
+            # Each with its place in `_template_fields`' result.
             crops = [
-                f
-                for f in (occupancy if absorbs else None, damaged_occupancy, damaged)
+                (which, f)
+                for which, f in (
+                    (1, occupancy if absorbs else None),
+                    (2, damaged_occupancy),
+                    (0, damaged),
+                )
                 if f is not None
             ]
             # One exact rotation for every field: the NUFFT's points are set
             # once per pose rather than once per field, and each field comes
             # out as its own rotation would give it.
             posed = rotate_volumes_exact(
-                [self._uncropped(c) for c in crops],
+                [self._uncropped(c) for _, c in crops],
                 affine,
                 eps=rotator.tolerance,
                 align_corners=rotator.align_corners,
             )
-            fields = {id(c): (X, *place(c)) for c, X in zip(crops, posed, strict=True)}
+            fields = {
+                which: (X, *place(which))
+                for (which, _), X in zip(crops, posed, strict=True)
+            }
             del posed
-            occ = None if not absorbs else fields[id(occupancy)]
-            fre = None if damaged_occupancy is None else fields[id(damaged_occupancy)]
-            dam = fields[id(damaged)]
+            occ = None if not absorbs else fields[1]
+            fre = None if damaged_occupancy is None else fields[2]
+            dam = fields[0]
             del fields
             ices = None
             if self.icemaker is not None:
@@ -1296,15 +1346,17 @@ class Specimen:
         pre = exposure.pre_exposure
         pre_f = 0.0 if pre is None else float(torch.as_tensor(pre).reshape(-1)[0])
         absorbs = rates is not None and rates.inelastic_specimen is not None
-        damaged, occupancy, damaged_occupancy = self._template_fields(
-            exposure,
-            float(doses[0]),
-            pre_f,
-            voltage,
-            float(full.reshape(-1)[0]),
+        fields_of = functools.partial(
+            Specimen._template_fields,
+            exposure=exposure,
+            dose=float(doses[0]),
+            pre=pre_f,
+            voltage=voltage,
+            full=float(full.reshape(-1)[0]),
             need_occupancy=absorbs,
             need_free=self.icemaker is not None,
         )
+        _, occupancy, damaged_occupancy = fields_of(self)
         device = self.potential.device
         R = roma.unitquat_to_rotmat(poses.quaternions.to(device))
         T = rotations.translations_angstrom_to_torch(
@@ -1318,18 +1370,20 @@ class Specimen:
             else derive_seeds(seed, poses.ids, stages.SEED_STAGE_CROWD)
         )
 
-        def posed(crop: torch.Tensor) -> torch.Tensor:
+        def posed(which: int) -> torch.Tensor:
             # The rotator was built for the template's shape, so the image's
             # own copy is turned in the whole box; the box is freed before the
             # neighbours are stamped from the crop, which the crowd would cut
             # anyway (an 800-voxel box is 2 GB at that peak).
-            field = self._uncropped(crop)
+            field = self._uncropped(cast(torch.Tensor, fields_of(self)[which]))
             X = rotator(field, affine)
             del field
             X = pad_volume(
                 X, self.nxy, self.nz, thickness, p.pads(False), xy_pad_mode="constant"
             )
-            crowd = self._build_crowd(p.pads(False), template=crop)
+            crowd = self._build_crowd(
+                p.pads(False), lambda s: cast(torch.Tensor, fields_of(s)[which])
+            )
             if crowd is not None:
                 stages.crowd_into(X, crowd, crowd_seeds)
             del crowd
@@ -1340,20 +1394,14 @@ class Specimen:
             if absorbs:
                 assert occupancy is not None and rates is not None
                 v_ab = stages.mfp_absorption_from_occupancy(
-                    posed(occupancy).clamp_(0.0, 1.0),
+                    posed(1).clamp_(0.0, 1.0),
                     rates,
                     has_solvent=self.icemaker is not None,
                 )
             free = None
             if damaged_occupancy is not None:
-                free = (
-                    posed(damaged_occupancy)
-                    .neg_()
-                    .add_(1.0)
-                    .clamp_(0.0, 1.0)
-                    .to(torch.float16)
-                )
-        V = posed(damaged)
+                free = posed(2).neg_().add_(1.0).clamp_(0.0, 1.0).to(torch.float16)
+        V = posed(0)
         return V, v_ab, free
 
     def _render_atoms(self, poses: Poses, device: torch.device) -> torch.Tensor:
@@ -1383,42 +1431,61 @@ class Specimen:
         )
 
     def _build_crowd(
-        self, pad_fft: bool, template: torch.Tensor | None = None
-    ) -> CrowdWithDuplicates | None:
+        self,
+        pad_fft: bool,
+        template_of: Callable[[Specimen], torch.Tensor] = lambda s: s.potential,
+    ) -> CrowdWithDuplicates | MixedCrowd | None:
+        """
+        The neighbours' stage, or None. ``template_of`` says which of a
+        specimen's fields is stamped: its potential, or a filtered field of it.
+        """
         c = self.crowding
         if c is None:
             return None
-        return CrowdWithDuplicates(
-            self.potential if template is None else template,
-            self.voxel_size,
-            cast(float, c.min_distance),
-            nxy_out=self.pad_nxy(pad_fft),
-            nz_out=self.nz,
-            max_distance_z=(
-                c.max_distance_z
-                if c.max_distance_z is not None
-                else self.potential.shape[0] * self.voxel_size
-            ),
-            # Stated rather than left to the crowd's default, which reads the
-            # template's size: :meth:`_posed_fields` hands it a cropped field.
-            max_distance_xy=(
-                c.max_distance_xy
-                if c.max_distance_xy is not None
-                else self.potential.shape[0] * self.voxel_size
-                + cast(float, c.min_distance)
-            ),
-            method=c.method,
-            n_points=c.n_points if c.n_points is not None else torch.inf,
-            seed=c.seed,
-            move_to_cpu=self.crowd_on_cpu,
-            progressbars=False,
-            chunk_size=c.chunk_size,
-            water_air_interface=c.water_air_interface,
-            sigma_frac=c.sigma_frac,
-            peak_amplitude=c.peak_amplitude,
-            baseline=c.baseline,
-            orientations=c.orientations,
-        ).to(self.potential.device)
+
+        def build(template: torch.Tensor) -> CrowdWithDuplicates:
+            return CrowdWithDuplicates(
+                template,
+                self.voxel_size,
+                cast(float, c.min_distance),
+                nxy_out=self.pad_nxy(pad_fft),
+                nz_out=self.nz,
+                max_distance_z=(
+                    c.max_distance_z
+                    if c.max_distance_z is not None
+                    else self.potential.shape[0] * self.voxel_size
+                ),
+                # Stated rather than left to the crowd's default, which reads the
+                # template's size: :meth:`_posed_fields` hands it a cropped field.
+                max_distance_xy=(
+                    c.max_distance_xy
+                    if c.max_distance_xy is not None
+                    else self.potential.shape[0] * self.voxel_size
+                    + cast(float, c.min_distance)
+                ),
+                method=c.method,
+                n_points=c.n_points if c.n_points is not None else torch.inf,
+                seed=c.seed,
+                move_to_cpu=self.crowd_on_cpu,
+                progressbars=False,
+                chunk_size=c.chunk_size,
+                water_air_interface=c.water_air_interface,
+                sigma_frac=c.sigma_frac,
+                peak_amplitude=c.peak_amplitude,
+                baseline=c.baseline,
+                orientations=c.orientations,
+            ).to(self.potential.device)
+
+        if not self.crowd_kinds:
+            return build(template_of(self))
+        kinds = [
+            self if kind.potential is self.potential else kind
+            for kind, _ in self.crowd_kinds
+        ]
+        return MixedCrowd(
+            [build(template_of(kind)) for kind in kinds],
+            [weight for _, weight in self.crowd_kinds],
+        )
 
     def _solvent_exposure_filter(
         self, exposure: Exposure | None, doses: torch.Tensor | None

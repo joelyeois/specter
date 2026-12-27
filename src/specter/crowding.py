@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import weakref
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._device_module import DeviceModule
@@ -1010,7 +1011,28 @@ class CrowdWithDuplicates(DeviceModule):
             nxy_out) -- ``into`` itself when given. All-zeros (or ``into``
             unchanged) if no candidate positions were generated.
         """
-        placed = self.placements()
+        return self.stamp(self.placements(), into)
+
+    def stamp(
+        self,
+        placed: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None,
+        into: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """
+        Rotate the copies of :meth:`placements` and insert them, as :meth:`forward`.
+
+        Parameters
+        ----------
+        placed : tuple or None
+            :meth:`placements`.
+        into : torch.Tensor, optional
+            As for :meth:`forward`.
+
+        Returns
+        -------
+        torch.Tensor
+            As for :meth:`forward`.
+        """
         if placed is None:
             if into is not None:
                 return into
@@ -1040,12 +1062,12 @@ class CrowdWithDuplicates(DeviceModule):
         # micrograph's 10 s of crowding). Same values either way.
         staging: torch.Tensor | None = None
         for start in track(
-            range(0, self.N, self.chunk_size),
+            range(0, len(whole), self.chunk_size),
             description="Rotating duplicates and insert into micrograph",
             transient=True,
             disable=not self.progressbars,
         ):
-            end = min(start + self.chunk_size, self.N)
+            end = min(start + self.chunk_size, len(whole))
             volumes = rotations.rotate_volume(
                 template,
                 theta[start:end],
@@ -1064,3 +1086,94 @@ class CrowdWithDuplicates(DeviceModule):
                 micrograph=micrograph,
             )
         return micrograph
+
+
+class MixedCrowd:
+    """
+    A crowd whose copies are of several structures, in given proportions.
+
+    Positions and orientations are drawn as a single-structure crowd draws
+    them, and only then the structure of each copy, so under one seed the
+    copies lie where `CrowdWithDuplicates` puts them, whatever the mixture.
+    It takes that class's place in `specter.imaging`: the same
+    :meth:`placements`, :meth:`stamp_rows` and call.
+
+    Parameters
+    ----------
+    crowds : sequence of CrowdWithDuplicates
+        One per structure, alike in everything but their templates. The
+        first draws the placements.
+    weights : sequence of float
+        How common each structure is among the copies; need not sum to 1.
+    """
+
+    def __init__(
+        self, crowds: Sequence[CrowdWithDuplicates], weights: Sequence[float]
+    ) -> None:
+        if len(crowds) != len(weights) or not crowds:
+            raise ValueError(f"{len(crowds)} crowds for {len(weights)} weights")
+        self.crowds = list(crowds)
+        self.weights = torch.as_tensor(list(weights), dtype=torch.float64)
+        if bool((self.weights < 0).any()) or not float(self.weights.sum()) > 0:
+            raise ValueError("weights must be non-negative, and not all zero")
+
+    @property
+    def packing_seed(self) -> int | None:
+        """The first crowd's, which draws for them all."""
+        return self.crowds[0].packing_seed
+
+    @packing_seed.setter
+    def packing_seed(self, seed: int | None) -> None:
+        self.crowds[0].packing_seed = seed
+
+    def placements(
+        self,
+    ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None] | None:
+        """
+        Draw the copies, and share them out among the structures.
+
+        Returns
+        -------
+        list, or None
+            :meth:`CrowdWithDuplicates.placements` for each structure's own
+            copies, None for a structure that got none; None when no position
+            was drawn.
+        """
+        lead = self.crowds[0]
+        lead.generate_coordinates()
+        lead.generate_affine_matrices()
+        if len(lead.coords) == 0:
+            return None
+        kind = torch.multinomial(self.weights, len(lead.coords), replacement=True)
+        placed: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None] = []
+        for k, crowd in enumerate(self.crowds):
+            mine = kind == k
+            if not bool(mine.any()):
+                placed.append(None)
+                continue
+            template = crowd._rotation_template()
+            theta, whole = fold_subvoxel_offsets(
+                lead.theta[mine.to(lead.theta.device)].to(template.device),
+                lead.coords[mine.to(lead.coords.device)],
+                lead.dx,
+                template.shape,
+            )
+            placed.append((template, theta, whole))
+        return placed
+
+    def stamp_rows(
+        self,
+        into: torch.Tensor,
+        z_start: int,
+        placed: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None] | None,
+    ) -> torch.Tensor:
+        """`CrowdWithDuplicates.stamp_rows`, one structure after another."""
+        for crowd, own in zip(self.crowds, placed or [], strict=False):
+            crowd.stamp_rows(into, z_start, own)
+        return into
+
+    def __call__(self, into: torch.Tensor) -> torch.Tensor:
+        """Draw the copies and add them to the canvas `into`, in place."""
+        for crowd, own in zip(self.crowds, self.placements() or [], strict=False):
+            crowd.stamp(own, into)
+        return into

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 from ._common_fields import (
@@ -24,7 +25,6 @@ from ._common_fields import (
     noise_model_setting,
     oversample_setting,
     pdb_cache_dir_setting,
-    pdb_source_setting,
     pixel_size_setting,
     save_clean_exitwaves_setting,
     save_exitwaves_setting,
@@ -93,7 +93,30 @@ class ParticleStackConfig:
     """
 
     # --- Structure & potential (basic) ---
-    pdb_source: str = pdb_source_setting()
+    pdb_source: str | list[str] = setting(
+        help=(
+            "Path to a local .cif/.pdb file, or a 4-character PDB accession code to "
+            "fetch and cache; an existing file wins over a same-named code. Several, "
+            "separated by commas (a list in a TOML config), make a stack in which each "
+            "particle is one of them; the .star file records which."
+        )
+    )
+    pdb_fractions: str | list[float] | None = setting(
+        None,
+        help=(
+            "With several pdb_source: the share of the particles that are each one, "
+            "separated by commas (a list in a TOML config), e.g. 0.7,0.3. Unset: equal "
+            "shares. The neighbours in a crowded image are mixed in the same shares."
+        ),
+    )
+    pdb_frame: Literal["shared", "separate"] = setting(
+        "shared",
+        help=(
+            "With several pdb_source: 'shared' keeps the files' own coordinates, so "
+            "that structures superposed on each other stay so, and centres them all by "
+            "the first one. 'separate' centres each on itself, for unrelated molecules."
+        ),
+    )
     assembly: bool = assembly_setting()
     n_pixels: int = setting(
         256,
@@ -322,7 +345,8 @@ class ParticleStackConfig:
         None,
         help=(
             "Minimum distance between crowded particles in "
-            "Angstrom. Unset uses the structure's maximum diameter; 0 "
+            "Angstrom. Unset uses the maximum diameter of the structure, or of "
+            "the largest of several; 0 "
             "disables crowding."
         ),
         check="non_negative",
@@ -693,3 +717,54 @@ class ParticleStackConfig:
 
 
 PARTICLE_STACK_HELP: dict[str, str] = help_of(ParticleStackConfig)
+
+
+def particle_structures(config: ParticleStackConfig) -> tuple[list[str], list[float]]:
+    """
+    The structures a particle stack is made of, and each one's share of it.
+
+    Parameters
+    ----------
+    config : ParticleStackConfig
+        Its ``pdb_source`` and ``pdb_fractions``.
+
+    Returns
+    -------
+    sources : list of str
+        ``pdb_source`` as a list. A string that names an existing file is one
+        source, commas and all.
+    fractions : list of float
+        Summing to 1.
+
+    Raises
+    ------
+    ValueError
+        When a source is empty, or the fractions do not fit the sources.
+    """
+    given = config.pdb_source
+    if isinstance(given, str):
+        sources = [given] if os.path.exists(given) else given.split(",")
+    else:
+        sources = list(given)
+    sources = [source.strip() for source in sources]
+    if not sources or not all(sources):
+        raise ValueError(f"pdb_source={given!r} names an empty source.")
+    shares = config.pdb_fractions
+    if shares is None:
+        return sources, [1 / len(sources)] * len(sources)
+    try:
+        values = [
+            float(x) for x in (shares.split(",") if isinstance(shares, str) else shares)
+        ]
+    except ValueError as exc:
+        raise ValueError(f"pdb_fractions={shares!r} must be numbers.") from exc
+    if len(values) != len(sources):
+        raise ValueError(
+            f"pdb_fractions has {len(values)} value(s) for {len(sources)} pdb_source."
+        )
+    total = sum(values)
+    if min(values) <= 0 or abs(total - 1) > 1e-3:
+        raise ValueError(
+            f"pdb_fractions={values} must be greater than 0 and sum to 1, not {total:g}."
+        )
+    return sources, [value / total for value in values]

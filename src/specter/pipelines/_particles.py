@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
+import json
 import logging
 import multiprocessing
 import os
@@ -20,18 +21,23 @@ import torch
 import specter
 from specter import rotations
 from specter.arrays import compute_nz, padded_nxy
-from specter.config import ParticleStackConfig, validate_config
+from specter.config import (
+    ParticleStackConfig,
+    particle_structures,
+    validate_config,
+)
 from specter.ice import IceBank, RandomIcemaker, resolve_icemaker
 from specter.image import normalize_particles
 from specter.imaging import CTF, Exposure, Poses, Specimen, Structure
 from specter.imaging._data import sample_uniform
-from specter.imaging._stages import read_dose_weights
+from specter.imaging._stages import SEED_STAGE_STRUCTURE, read_dose_weights
 from specter.io import (
     create_particle_starfile,
     extract_parameters_from_csfile,
     extract_parameters_from_starfile,
     particle_ctf_groups,
     read_orientations,
+    write_mrc,
 )
 from specter.memory import (
     available_memory_bytes,
@@ -41,6 +47,7 @@ from specter.memory import (
 from specter.pdb import PDB
 from specter.potential import molecular_mass_from_atoms
 from specter.devices import parse_device, resolve_available_device
+from specter.random_seed import derive_seed
 from specter.settings import (
     Camera,
     Crowding,
@@ -74,13 +81,18 @@ _POTENTIAL_CACHE: dict[tuple, tuple[PDB, torch.Tensor]] = {}
 _POTENTIAL_CACHE_MAX = 4
 
 
-def _potential_cache_key(config: ParticleStackConfig, pixel_size: float) -> tuple:
-    source = config.pdb_source
+def _potential_cache_key(
+    config: ParticleStackConfig,
+    pixel_size: float,
+    source: str,
+    centre: tuple[float, float, float] | None,
+) -> tuple:
     if os.path.exists(source):
         source = os.path.realpath(source)
     species = tuple(config.atom_species) if config.atom_species is not None else None
     return (
         source,
+        centre,
         config.assembly,
         config.pdb_cache_dir,
         str(config.readd_hydrogens),
@@ -105,10 +117,22 @@ def _potential_device(config: ParticleStackConfig) -> str:
 
 
 def _structure_and_potential(
-    config: ParticleStackConfig, pixel_size: float, build: bool
+    config: ParticleStackConfig,
+    pixel_size: float,
+    build: bool,
+    source: str | None = None,
+    centre: tuple[float, float, float] | None = None,
 ) -> tuple[PDB, torch.Tensor]:
-    """Parse the structure and build its potential, reusing a same-process result."""
-    key = _potential_cache_key(config, pixel_size)
+    """
+    Parse a structure and build its potential, reusing a same-process result.
+
+    `source` is the config's own when None; `centre`, in the file's
+    coordinates, is the point put at the middle of the box, by default the
+    structure's own centre.
+    """
+    if source is None:
+        (source,), _ = particle_structures(config)
+    key = _potential_cache_key(config, pixel_size, source, centre)
     if build and key in _POTENTIAL_CACHE:
         pdb, V = _POTENTIAL_CACHE[key]
         return pdb, V.clone()  # callers pad and move it; keep the cached copy pristine
@@ -120,7 +144,8 @@ def _structure_and_potential(
         config.scattering_factors == "shtyrov" and config.atom_species is None
     )
     pdb = PDB(
-        config.pdb_source,
+        source,
+        origin=centre,
         assembly=config.assembly,
         pdb_cache_dir=config.pdb_cache_dir,
         compute_atom_species=_derive_atom_species,
@@ -154,6 +179,89 @@ def _structure_and_potential(
         _POTENTIAL_CACHE.pop(next(iter(_POTENTIAL_CACHE)))
     _POTENTIAL_CACHE[key] = (pdb, V)
     return pdb, V
+
+
+def _file_centre(
+    config: ParticleStackConfig, source: str
+) -> tuple[float, float, float]:
+    """The geometric centre of a structure, in its file's own coordinates."""
+    pdb = PDB(
+        source,
+        origin=(0.0, 0.0, 0.0),
+        assembly=config.assembly,
+        pdb_cache_dir=config.pdb_cache_dir,
+        compute_atom_species=config.scattering_factors == "shtyrov",
+        readd_hydrogens=config.readd_hydrogens,
+        monomer_library_path=config.monomer_library_path,
+    )
+    x, y, z = pdb.coordinates.mean(dim=0).tolist()
+    return x, y, z
+
+
+def _mixture(
+    config: ParticleStackConfig, pixel_size: float
+) -> tuple[list[PDB], list[torch.Tensor], list[str], list[float]]:
+    """
+    Every structure of the stack with its potential, and the shares of each.
+
+    Structures in a shared frame are placed by the first one's centre. A
+    centre of their own would shift each against the others, which no real
+    difference between them does, and a classification would find the shift.
+    """
+    sources, fractions = particle_structures(config)
+    if len(sources) == 1:
+        pdb, V = _structure_and_potential(config, pixel_size, build=True)
+        return [pdb], [V], sources, fractions
+    if config.atom_species is not None:
+        raise ValueError("atom_species types one structure; give one pdb_source.")
+    centre = _file_centre(config, sources[0]) if config.pdb_frame == "shared" else None
+    pdbs: list[PDB] = []
+    potentials: list[torch.Tensor] = []
+    half_box = config.n_pixels * pixel_size / 2
+    for source, fraction in zip(sources, fractions, strict=True):
+        pdb, V = _structure_and_potential(
+            config, pixel_size, build=True, source=source, centre=centre
+        )
+        reach = float(pdb.coordinates.abs().max())
+        if reach > half_box:
+            raise ValueError(
+                f"{source} reaches {reach:.0f} Å from the middle of a box whose edge "
+                f"is at {half_box:.0f} Å. "
+                + (
+                    f"Its coordinates are taken as superposed on {sources[0]}'s; if "
+                    "they are not, set pdb_frame to 'separate'. Otherwise raise "
+                    "n_pixels."
+                    if centre is not None
+                    else "Raise n_pixels."
+                )
+            )
+        offset = float(pdb.coordinates.mean(dim=0).norm())
+        console.print(
+            f"  {len(pdbs) + 1}: {source}  |  {fraction:.1%} of the particles"
+            + (f"  |  centre {offset:.1f} Å from the first's" if centre else "")
+        )
+        pdbs.append(pdb)
+        potentials.append(V)
+    return pdbs, potentials, sources, fractions
+
+
+def _assign_structures(n: int, fractions: list[float], seed: int) -> torch.Tensor:
+    """
+    Which structure each of `n` particles is, shape (n,), counted from 0.
+
+    The numbers of each are the shares to the nearest particle, and their
+    order is random. Drawn from a generator of its own, so the poses, CTF and
+    noise of a stack do not depend on what it is a mixture of.
+    """
+    exact = torch.tensor(fractions, dtype=torch.float64) * n
+    counts = exact.floor().long()
+    short = n - int(counts.sum())
+    counts[torch.argsort(exact - counts, descending=True, stable=True)[:short]] += 1
+    generator = torch.Generator().manual_seed(
+        derive_seed(seed, 0, SEED_STAGE_STRUCTURE)
+    )
+    ordered = torch.repeat_interleave(torch.arange(len(fractions)), counts)
+    return ordered[torch.randperm(n, generator=generator)]
 
 
 def run_particle_stack(config: ParticleStackConfig) -> None:
@@ -221,7 +329,7 @@ def run_particle_stack(config: ParticleStackConfig) -> None:
     dataset_particles, pixel_size, voltage, alpha = _resolve_imaging_parameters(config)
     # Unused when cs_path/star_path is set, since Cs then comes per particle.
     cs_angstrom = _mm_to_angstrom(config.cs)
-    pdb, V = _structure_and_potential(config, pixel_size, build=True)
+    pdbs, potentials, sources, fractions = _mixture(config, pixel_size)
 
     section("Sampling poses, defocus, and translations")
     n, quats, translations, ctf_params, anisomag = _sample_poses_and_ctf(
@@ -249,12 +357,14 @@ def run_particle_stack(config: ParticleStackConfig) -> None:
 
     run = _ParticleRun(
         config=config,
-        potential=V,
+        potentials=potentials,
+        structure=_assign_structures(n, fractions, run_seed),
+        fractions=fractions,
         pixel_size=pixel_size,
         voltage=voltage,
         alpha=alpha,
-        molecular_mass=molecular_mass_from_atoms(pdb.atomic_numbers),
-        max_diameter=pdb.max_diameter,
+        molecular_masses=[molecular_mass_from_atoms(p.atomic_numbers) for p in pdbs],
+        max_diameter=max(p.max_diameter for p in pdbs),
         poses=Poses(quats, translations, torch.arange(n)),
         ctf=CTF(ctf_params),
         exposure=Exposure(
@@ -296,7 +406,10 @@ def run_particle_stack(config: ParticleStackConfig) -> None:
             coincidence_radius,
             True,
             anisomag,
+            None if len(sources) == 1 else run.structure.numpy() + 1,
         )
+        if len(sources) > 1:
+            _save_structures(config, output_dir, run, sources)
 
     _print_total_time(t_start)
 
@@ -306,16 +419,19 @@ class _ParticleRun:
     """
     One particle stack's inputs, resolved once and picklable into a worker.
 
-    The template is held on the host; each device builds its own specimen
-    (and ice library) from it, so a worker never re-renders the potential.
+    The templates are held on the host; each device builds its own specimens
+    (and ice library) from them, so a worker never re-renders a potential.
+    ``structure`` says which template each particle is.
     """
 
     config: ParticleStackConfig
-    potential: torch.Tensor
+    potentials: list[torch.Tensor]
+    structure: torch.Tensor
+    fractions: list[float]
     pixel_size: float
     voltage: float
     alpha: float
-    molecular_mass: float
+    molecular_masses: list[float]
     max_diameter: float
     poses: Poses
     ctf: CTF
@@ -324,15 +440,42 @@ class _ParticleRun:
     anisomag: torch.Tensor | None
     seed: int
 
-    def specimen(self, device: str) -> Specimen:
-        """The template with this run's crowding, ice and damage, on `device`."""
+    def specimens(self, device: str, which: list[int]) -> dict[int, Specimen]:
+        """
+        The templates `which`, with this run's crowding, ice and damage, on `device`.
+
+        They share one ice library and, when crowded, one set of neighbours'
+        templates: every structure of the stack, in its share.
+        """
         config = self.config
-        specimen = Specimen(
-            self.potential.to(device),
-            self.pixel_size,
-            molecular_mass=self.molecular_mass,
-        )
         min_distance = _crowd_min_distance(config.crowd_min_distance, self.max_diameter)
+        # A crowd needs every structure on the device, a lone particle its own.
+        loaded = which if min_distance is None else range(len(self.potentials))
+        bare = {
+            k: Specimen(
+                self.potentials[k].to(device),
+                self.pixel_size,
+                molecular_mass=self.molecular_masses[k],
+            )
+            for k in loaded
+        }
+        icemaker = _build_icemaker(config, self.pixel_size, device)
+        kinds = (
+            [(bare[k], self.fractions[k]) for k in range(len(bare))]
+            if min_distance is not None and len(self.potentials) > 1
+            else []
+        )
+        return {k: self._dressed(bare[k], min_distance, kinds, icemaker) for k in which}
+
+    def _dressed(
+        self,
+        specimen: Specimen,
+        min_distance: float | None,
+        kinds: list[tuple[Specimen, float]],
+        icemaker: IceBank | RandomIcemaker | None,
+    ) -> Specimen:
+        """One template with its neighbours, ice and damage."""
+        config = self.config
         if min_distance is not None:
             crowding = bundle_from_config(
                 Crowding,
@@ -346,11 +489,12 @@ class _ParticleRun:
                     else read_orientations(config.orientation_distribution_path)
                 ),
             )
-            specimen = specimen.crowd(crowding, on_cpu=config.crowd_move_to_cpu)
+            specimen = specimen.crowd(
+                crowding, on_cpu=config.crowd_move_to_cpu, kinds=kinds
+            )
         ice = bundle_from_config(
             Ice, config, prefix="ice_", parameterization=config.bulk_scattering_factors
         )
-        icemaker = _build_icemaker(config, self.pixel_size, device)
         if icemaker is None:
             # The thickness still sizes the box when there is no ice in it.
             specimen = replace(specimen, ice=ice)
@@ -374,8 +518,10 @@ class _ParticleRun:
             (:meth:`~specter.imaging.Specimen.dry`).
         """
         config = self.config
-        specimen = self.specimen(device)
-        dry = specimen.dry() if config.save_clean_exitwaves else None
+        structure = self.structure[start:stop]
+        present = structure.unique().tolist()
+        specimens = self.specimens(device, present)
+        specimen = specimens[present[0]]  # they are dressed alike
         propagation = bundle_from_config(Propagation, config, alpha=self.alpha)
         # Settled once, from the specimen as dressed: the clean exit waves of
         # its dry copy are then posed the way the images are, not on the
@@ -390,11 +536,24 @@ class _ParticleRun:
         microscope = _Microscope.from_config(config)
         n = stop - start
         images, exitwaves, clean = _HostStack(n), _HostStack(n), _HostStack(n)
+        # A batch is of one structure, since its images share a template. Every
+        # particle's draws derive from its own index, so what is made when
+        # changes no image.
+        batches: list[tuple[int, slice | torch.Tensor]] = []
+        for k in present:
+            if len(present) == 1:
+                batches += [
+                    (k, slice(lo, min(lo + batchsize, stop)))
+                    for lo in range(start, stop, batchsize)
+                ]
+            else:
+                own = (structure == k).nonzero().flatten() + start
+                batches += [(k, part) for part in own.split(batchsize)]
         with torch.no_grad():
-            for lo in progress(
-                range(start, stop, batchsize), description="Generating images"
-            ):
-                i = slice(lo, min(lo + batchsize, stop))
+            for k, i in progress(batches, description="Generating images"):
+                specimen = specimens[k]
+                dry = specimen.dry() if config.save_clean_exitwaves else None
+                at = None if isinstance(i, slice) else i - start
                 exposure = self.exposure[i]
                 beam = dict(
                     voltage=self.voltage,
@@ -405,9 +564,9 @@ class _ParticleRun:
                 )
                 waves = specimen.scatter(self.poses[i], **beam)
                 if config.save_exitwaves:
-                    exitwaves.append(waves.pixels())
+                    exitwaves.append(waves.pixels(), at)
                 if dry is not None:
-                    clean.append(dry.scatter(self.poses[i], **beam).pixels())
+                    clean.append(dry.scatter(self.poses[i], **beam).pixels(), at)
                 counts = microscope.image(
                     waves,
                     self.ctf[i],
@@ -416,11 +575,11 @@ class _ParticleRun:
                     anisomag=None if self.anisomag is None else self.anisomag[i],
                     seed=self.seed,
                 )
-                images.append(counts.array)
+                images.append(counts.array, at)
         return (
             images.finish(),
             exitwaves.finish() if config.save_exitwaves else None,
-            clean.finish() if dry is not None else None,
+            clean.finish() if config.save_clean_exitwaves else None,
         )
 
 
@@ -832,6 +991,7 @@ def _save_stack(
     coincidence_radius: torch.Tensor,
     is_main: bool,
     anisomag: torch.Tensor | None = None,
+    classes: np.ndarray | None = None,
 ) -> None:
     """Normalise the images if asked, then write the ``.mrcs``/``.star`` pair and any exit waves."""
     # --- Post-processing ---
@@ -867,6 +1027,7 @@ def _save_stack(
         micrographs=_recorded_micrographs(config, len(particles)),
         # Alternating, so that both half-sets have particles of every micrograph.
         halfset=np.arange(len(particles)) % 2 + 1,
+        classes=classes,
     )
 
     if is_main:
@@ -893,3 +1054,34 @@ def _save_stack(
                 config.n_pixels,
                 pixel_size,
             )
+
+
+def _save_structures(
+    config: ParticleStackConfig, output_dir: str, run: _ParticleRun, sources: list[str]
+) -> None:
+    """
+    What a mixed stack is made of: the key to ``rlnClassNumber``, and the maps.
+
+    ``<filename>_structures.json`` names each class's structure, its share and
+    its number of particles; ``<filename>_structure_<class>.mrc`` is its
+    potential, in volts and in the frame of the poses.
+    """
+    section("Saving structures")
+    counts = torch.bincount(run.structure, minlength=len(sources)).tolist()
+    key = []
+    for k, source in enumerate(sources):
+        name = f"{config.filename}_structure_{k + 1}.mrc"
+        write_mrc(os.path.join(output_dir, name), run.potentials[k], run.pixel_size)
+        key.append(
+            {
+                "rlnClassNumber": k + 1,
+                "pdb_source": source,
+                "fraction": run.fractions[k],
+                "particles": counts[k],
+                "map": name,
+            }
+        )
+    path = os.path.join(output_dir, f"{config.filename}_structures.json")
+    with open(path, "w") as f:
+        json.dump({"pdb_frame": config.pdb_frame, "structures": key}, f, indent=2)
+    console.print(f"  [green]✓[/green] {path}")

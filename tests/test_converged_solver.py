@@ -466,6 +466,27 @@ def test_auto_batchsize_on_the_cpu_is_capped_by_the_particle_count() -> None:
     assert solver.batchsize == min(_CPU_BATCHSIZE, len(images))
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_memory_reused_from_a_held_segment_is_measured() -> None:
+    """A probe that fits in memory PyTorch could not return still needs it."""
+    device, mib = torch.device("cuda"), 2**20
+    torch.cuda.empty_cache()
+    held = torch.empty(400 * mib, dtype=torch.uint8, device=device)
+    del held
+    live = torch.empty(40 * mib, dtype=torch.uint8, device=device)
+    torch.cuda.empty_cache()
+    if torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device) < (
+        300 * mib
+    ):
+        pytest.skip("the allocator returned the segment")
+    with _PeakMemory(device) as meter:
+        probe = torch.empty(200 * mib, dtype=torch.uint8, device=device)
+        del probe
+    del live
+    torch.cuda.empty_cache()
+    assert 190 * mib < meter.peak < 260 * mib
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
 @pytest.mark.parametrize("scattering_model", ["rytov", "firstborn", "multislice"])
 def test_auto_batchsize_fits_a_small_device_and_does_not_change_the_map(
@@ -490,7 +511,9 @@ def test_auto_batchsize_fits_a_small_device_and_does_not_change_the_map(
     reference = ConvergedSolver(model, images, np.ones(n // 2 + 1), batchsize=2)
     expected = reference.solve(start, 3).volume
 
-    budget = 2**30
+    # All 48 need about 0.96 GiB. The prediction varies by a tenth with what the
+    # process allocated before, so a budget near that would pass or fail by luck.
+    budget = 0.75 * 2**30
     monkeypatch.setattr(_memory, "_free_bytes", lambda device: float(budget))
     solver = ConvergedSolver(model, images, np.ones(n // 2 + 1))
     nufft.clear_plan_cache()
@@ -499,7 +522,7 @@ def test_auto_batchsize_fits_a_small_device_and_does_not_change_the_map(
         result = solver.solve(start, 3)
     prediction = solver.batch_prediction
     assert prediction is not None
-    assert 2 <= solver.batchsize < n_particles
+    assert 2 <= solver.batchsize < n_particles, prediction
     assert meter.peak <= budget
     scale = float(expected.abs().max())
     assert torch.allclose(result.volume, expected, rtol=1e-3, atol=1e-4 * scale)

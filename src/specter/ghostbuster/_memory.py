@@ -140,6 +140,12 @@ class _PeakMemory:
     Adding the two peaks instead double-counts: the sampled use less PyTorch's
     reserved memory spikes by gigabytes as PyTorch empties its cache, which
     cuFINUFFT's plan construction does, and NVML has not yet caught up.
+
+    Memory PyTorch already holds but does not use is counted when the block
+    takes it. After other work, a cached segment with one live tensor in it
+    cannot be returned to the driver, and a small probe fits in the rest of it
+    and leaves both readings where they were. A larger batch does not fit, so a
+    line through such probes would put its need too low.
     """
 
     def __init__(self, device: torch.device) -> None:
@@ -163,6 +169,7 @@ class _PeakMemory:
         torch.cuda.reset_peak_memory_stats(self.device)
         self._start = self._top = self._read()
         self._start_reserved = torch.cuda.memory_reserved(self.device)
+        self._start_allocated = torch.cuda.memory_allocated(self.device)
         self._thread = threading.Thread(target=self._sample, daemon=True)
         self._thread.start()
         return self
@@ -174,7 +181,9 @@ class _PeakMemory:
         self._top = max(self._top, self._read())
         sampled = self._top - self._start
         torch_peak = torch.cuda.max_memory_reserved(self.device) - self._start_reserved
-        self.peak = float(max(sampled, torch_peak))
+        allocated = torch.cuda.max_memory_allocated(self.device) - self._start_allocated
+        reused = max(allocated - torch_peak, 0)
+        self.peak = float(max(sampled, torch_peak) + reused)
 
 
 def _free_bytes(device: torch.device) -> float:

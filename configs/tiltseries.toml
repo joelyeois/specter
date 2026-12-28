@@ -48,6 +48,9 @@ defocus = 22000.0                  # Å (positive = underfocus)
 min_tilt_angle = -45.0             # degrees
 max_tilt_angle = 45.0              # degrees
 n_tilts = 61
+tilt_scheme = "sequential"         # sequential | dose_symmetric (0, +, -, ... outwards)
+# tilt_angles = [0, 3, -3, -6, 6]  # degrees, every tilt in acquisition order; replaces
+                                   # the four keys above
 tilt_axis = "y"                    # x | y
 
 [specimen_deformation]

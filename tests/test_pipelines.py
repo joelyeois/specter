@@ -692,6 +692,44 @@ def test_run_tilt_series_forwards_absorption_and_exposure_settings(
     assert not seen["exposure"].weighted  # a tilt is a plain sum
 
 
+def test_run_tilt_series_images_listed_angles_in_acquisition_order(
+    tmp_path: Path,
+) -> None:
+    """The stack, the .star and the damage all follow the listed order."""
+    volume_path = tmp_path / "volume.pt"
+    torch.manual_seed(0)
+    torch.save(torch.rand(16, 32, 32) * 0.01, volume_path)
+
+    def run(name: str, angles: str) -> tuple[list[float], np.ndarray]:
+        run_tilt_series(
+            TiltSeriesConfig(
+                volume_path=str(volume_path),
+                voxel_size=4.0,
+                tilt_angles=angles,
+                dose_per_tilt=30.0,
+                dose_envelope=True,
+                ice_model="none",
+                noise_model="none",
+                device="cpu",
+                output_dir=str(tmp_path / name),
+                filename="ts",
+            )
+        )
+        star = starfile.read(tmp_path / name / "ts.star")
+        images = mrcfile.read(tmp_path / name / "ts.mrcs")
+        return star["specterTiltAngle"].tolist(), images
+
+    angles, images = run("a", "0,20,-20,10")
+    assert angles == [0, 20, -20, 10]
+    assert len(images) == 4
+    swapped_angles, swapped = run("b", "20,0,-20,10")
+    assert swapped_angles == [20, 0, -20, 10]
+    # Same angle and same dose before it: the same image. Recorded later, the
+    # untilted specimen is more damaged and has less contrast.
+    np.testing.assert_allclose(images[2:], swapped[2:], rtol=1e-4)
+    assert swapped[1].std() < images[0].std()
+
+
 @pytest.mark.parametrize(
     ("ice_model", "suffix"), [("random", "exitwave"), ("none", "clean_exitwave")]
 )

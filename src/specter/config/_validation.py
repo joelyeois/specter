@@ -22,6 +22,7 @@ from ._particle import ParticleStackConfig, particle_structures
 from ._reconstruction import parse_cryosparc_ref
 from ..devices import parse_device
 from ._scalar_range import parse_scalar_or_range
+from ._tiltseries import TiltSeriesConfig, tilt_series_angles
 
 # ---------------------------------------------------------------------------
 # Validation
@@ -443,6 +444,8 @@ def validate_config(config: Any) -> None:
             min_tilt,
             f"must be less than max_tilt_angle ({max_tilt})",
         )
+    if isinstance(config, TiltSeriesConfig):
+        tilt_series_angles(config)  # refuses a list that does not hold angles
 
     # A structure given as a path has to exist; a 4-character accession is
     # fetched, so it can only be checked by trying.

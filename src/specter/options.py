@@ -133,6 +133,10 @@ CarbonEdgeSide = Literal["random", "left", "right", "top", "bottom"]
 #: Axis a tilt series is tilted about.
 TiltAxis = Literal["x", "y"]
 
+#: Order the evenly spaced tilts of a series are recorded in: one sweep from
+#: the lowest angle to the highest, or outwards from zero, alternating sides.
+TiltScheme = Literal["sequential", "dose_symmetric"]
+
 #: Shape of a specimen's beam-induced bending (`settings.Deformation`): a
 #: film over a support hole, clamped at the rim, a smooth random deflection, or
 #: none.
@@ -181,4 +185,5 @@ __all__ = [
     "Scheduler",
     "MembraneKind",
     "TiltAxis",
+    "TiltScheme",
 ]

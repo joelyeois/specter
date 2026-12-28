@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, fields
 
 from ._common_fields import (
     klim_setting,
@@ -55,6 +56,7 @@ from specter.options import (
     NoiseModel,
     ScatteringFactors,
     TiltAxis,
+    TiltScheme,
     TemporalCoherence,
 )
 
@@ -180,6 +182,24 @@ class TiltSeriesConfig:
         help="Number of tilt angles (evenly spaced from min to max).",
         check="positive",
     )
+    tilt_scheme: TiltScheme = setting(
+        "sequential",
+        help=(
+            "Order the evenly spaced tilts are recorded in: 'sequential' (one sweep "
+            "from min to max) or 'dose_symmetric' (from the tilt nearest zero "
+            "outwards, alternating sides, positive first). The stack is written in "
+            "this order, and each tilt's pre-exposure is the dose of those before it."
+        ),
+    )
+    tilt_angles: str | list[float] | None = setting(
+        None,
+        help=(
+            "Every tilt angle in degrees, in acquisition order, separated by commas "
+            "(a list in a TOML config), e.g. 0,3,-3,-6,6. For grouped, bidirectional, "
+            "off-zero or uneven series; replaces min_tilt_angle, max_tilt_angle, "
+            "n_tilts and tilt_scheme."
+        ),
+    )  # degrees
     tilt_axis: TiltAxis = setting("y", help="Tilt axis.")
 
     # --- Specimen deformation ---
@@ -372,3 +392,64 @@ class TiltSeriesConfig:
 
 
 TILT_SERIES_HELP: dict[str, str] = help_of(TiltSeriesConfig)
+
+
+def tilt_series_angles(config: TiltSeriesConfig) -> list[float]:
+    """
+    The tilt angles of a series in degrees, in acquisition order.
+
+    Parameters
+    ----------
+    config : TiltSeriesConfig
+        Its ``tilt_angles`` when set, else ``n_tilts`` evenly spaced angles
+        ordered by ``tilt_scheme``.
+
+    Returns
+    -------
+    list of float
+        One angle per tilt.
+
+    Raises
+    ------
+    ValueError
+        If ``tilt_angles`` is empty, holds something other than angles between
+        -90 and 90 degrees, or is set beside a changed ``min_tilt_angle``,
+        ``max_tilt_angle``, ``n_tilts`` or ``tilt_scheme``.
+    """
+    given = config.tilt_angles
+    if given is None:
+        import torch  # deferred: the CLI starts without it
+
+        angles = torch.linspace(
+            config.min_tilt_angle, config.max_tilt_angle, config.n_tilts
+        ).tolist()
+        if config.tilt_scheme == "dose_symmetric":
+            # Rounded, so that float32 spacing does not decide which of a
+            # +/- pair comes first.
+            angles.sort(key=lambda a: (round(abs(a), 3), a < 0))
+        return angles
+
+    # A value equal to its default cannot be told from an unset one, and the
+    # shipped config spells the defaults out, so only a changed value conflicts.
+    replaced = ("min_tilt_angle", "max_tilt_angle", "n_tilts", "tilt_scheme")
+    changed = [
+        f.name
+        for f in fields(config)
+        if f.name in replaced and getattr(config, f.name) != f.default
+    ]
+    if changed:
+        raise ValueError(
+            f"tilt_angles lists every tilt, so {', '.join(changed)} cannot be set "
+            "beside it: remove one or the other."
+        )
+    try:
+        parts = given.split(",") if isinstance(given, str) else given
+        angles = [float(a) for a in parts]
+    except (TypeError, ValueError):
+        angles = []
+    if not angles or not all(math.isfinite(a) and abs(a) < 90 for a in angles):
+        raise ValueError(
+            f"tilt_angles={given!r} is invalid: must be one or more angles between "
+            "-90 and 90 degrees, separated by commas."
+        )
+    return angles

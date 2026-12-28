@@ -709,3 +709,42 @@ def test_simulation_and_reconstruction_default_to_one_curvature_sign() -> None:
         return field.default
 
     assert default(ParticleStackConfig) == default(ReconstructionConfig) == "negative"
+
+
+def test_dose_symmetric_scheme_alternates_outwards_from_zero() -> None:
+    from specter.config import tilt_series_angles
+
+    def angles(**kwargs) -> list[float]:
+        return tilt_series_angles(TiltSeriesConfig(**kwargs))
+
+    span = {"min_tilt_angle": -6, "max_tilt_angle": 6, "n_tilts": 5}
+    assert angles(**span) == [-6, -3, 0, 3, 6]
+    assert angles(**span, tilt_scheme="dose_symmetric") == [0, 3, -3, 6, -6]
+    # Spacings float32 cannot hold still pair up, positive first.
+    uneven = angles(
+        min_tilt_angle=-50, max_tilt_angle=50, n_tilts=42, tilt_scheme="dose_symmetric"
+    )
+    assert all(
+        p > 0 and p == pytest.approx(-m, abs=1e-4)
+        for p, m in zip(uneven[::2], uneven[1::2])
+    )
+
+
+def test_tilt_angles_keep_the_listed_order_and_refuse_a_second_geometry() -> None:
+    from specter.config import tilt_series_angles, validate_config
+
+    listed = [0.0, 3.0, 6.0, -3.0, -6.0]
+    for given in ("0,3,6,-3,-6", [0, 3, 6, -3, -6]):
+        config = TiltSeriesConfig(tilt_angles=given)
+        validate_config(config)
+        assert tilt_series_angles(config) == listed
+
+    with pytest.raises(ValueError, match="n_tilts, tilt_scheme cannot be set"):
+        validate_config(
+            TiltSeriesConfig(
+                tilt_angles=listed, n_tilts=5, tilt_scheme="dose_symmetric"
+            )
+        )
+    for bad in ("", "0,three", [0.0, 95.0], [float("nan")], []):
+        with pytest.raises(ValueError, match="tilt_angles"):
+            validate_config(TiltSeriesConfig(tilt_angles=bad))

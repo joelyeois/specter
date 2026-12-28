@@ -37,7 +37,7 @@ from ._reconstruction import (
     parse_cryosparc_ref,
 )
 from ._scalar_range import ScalarOrRange, parse_scalar_or_range
-from ._tiltseries import TILT_SERIES_HELP, TiltSeriesConfig
+from ._tiltseries import TILT_SERIES_HELP, TiltSeriesConfig, tilt_series_angles
 from ._tomogram import TOMOGRAM_HELP, TomogramConfig
 from ._tomogram_reconstruction import (
     TOMOGRAM_RECONSTRUCTION_HELP,
@@ -65,6 +65,7 @@ __all__ = [
     "REPO_ROOT",
     "PROJECT_MARKER",
     "TILT_SERIES_HELP",
+    "tilt_series_angles",
     "TOMOGRAM_HELP",
     "TOMOGRAM_RECONSTRUCTION_HELP",
     "ConfigT",

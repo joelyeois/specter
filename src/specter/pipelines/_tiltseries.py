@@ -23,6 +23,7 @@ import specter
 from specter.config import (
     TiltSeriesConfig,
     TomogramConfig,
+    tilt_series_angles,
     validate_config,
 )
 from specter.config import parse_scalar_or_range
@@ -228,13 +229,17 @@ def run_tilt_series(
         )
     else:
         micrograph_size = int(volume.shape[-1])
-    angles = torch.linspace(
-        config.min_tilt_angle, config.max_tilt_angle, config.n_tilts
-    )
-    console.print(
-        f"  Tilt angles: {config.n_tilts} steps from {config.min_tilt_angle}° "
-        f"to {config.max_tilt_angle}°"
-    )
+    angles = torch.tensor(tilt_series_angles(config))
+    n_tilts = len(angles)
+    if config.tilt_angles is not None:
+        listed = ", ".join(f"{a:g}" for a in angles.tolist())
+        console.print(f"  Tilt angles: {n_tilts}, in the order given: {listed}")
+    else:
+        order = ", dose-symmetric" if config.tilt_scheme == "dose_symmetric" else ""
+        console.print(
+            f"  Tilt angles: {n_tilts} steps from {config.min_tilt_angle}° "
+            f"to {config.max_tilt_angle}°{order}"
+        )
 
     cs_angstrom = _mm_to_angstrom(config.cs)
     # The mean-free-path model replaces the amplitude-contrast ratio as the
@@ -271,7 +276,7 @@ def run_tilt_series(
     weights, weights_max_frequency = read_dose_weights(microscope.camera)
     exposure = Exposure.tilt_series(
         config.dose_per_tilt,
-        config.n_tilts,
+        n_tilts,
         n_frames=microscope.camera.n_frames,
         weights=weights,
         weights_max_frequency=weights_max_frequency,
@@ -314,7 +319,7 @@ def run_tilt_series(
         images_list: list[torch.Tensor] = []
         exitwaves_list: list[torch.Tensor] = []
         for image, exitwave in _image_tilts(
-            series, list(devices.devices), config.n_tilts, image_tilt
+            series, list(devices.devices), n_tilts, image_tilt
         ):
             assert image is not None
             images_list.append(image)
@@ -338,15 +343,15 @@ def run_tilt_series(
         console.print(f"  [green]✓[/green] {mrcs_path}")
 
         ctf_params_broadcast = {
-            "cs": torch.full((config.n_tilts,), cs_angstrom),
-            "dfu": torch.full((config.n_tilts,), config.defocus),
+            "cs": torch.full((n_tilts,), cs_angstrom),
+            "dfu": torch.full((n_tilts,), config.defocus),
         }
         if "phaseshift" in ctf_params:
             ctf_params_broadcast["phaseshift"] = ctf_params["phaseshift"].expand(
-                config.n_tilts
+                n_tilts
             )
         create_micrograph_starfile(
-            n=config.n_tilts,
+            n=n_tilts,
             voltage=config.voltage,
             pixel_size=dx,
             alpha=alpha,

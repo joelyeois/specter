@@ -572,6 +572,7 @@ TILTSERIES = CommandSpec(
         Flag("min_tilt_angle", "-30.0"),
         Flag("max_tilt_angle", "30.0"),
         Flag("n_tilts", "5", expect="changes"),
+        Flag("tilt_scheme", "dose_symmetric"),
         Flag("tilt_axis", "x"),
         Flag("deformation_model", "dome", context=DOME[2:]),
         Flag("deformation_model", "random", context=RANDOM_BEND[2:]),

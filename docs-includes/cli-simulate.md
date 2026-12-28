@@ -463,6 +463,8 @@ specter simulate tiltseries [OPTIONS]
 | `--min_tilt_angle` | `FLOAT` | `-45.0` | Minimum tilt angle in degrees. |
 | `--max_tilt_angle` | `FLOAT` | `45.0` | Maximum tilt angle in degrees. |
 | `--n_tilts` | `INTEGER` | `61` | Number of tilt angles (evenly spaced from min to max). |
+| `--tilt_scheme` | `sequential` \| `dose_symmetric` | `sequential` | Order the evenly spaced tilts are recorded in: 'sequential' (one sweep from min to max) or 'dose_symmetric' (from the tilt nearest zero outwards, alternating sides, positive first). The stack is written in this order, and each tilt's pre-exposure is the dose of those before it. |
+| `--tilt_angles` | `TEXT` | _none_ | Every tilt angle in degrees, in acquisition order, separated by commas (a list in a TOML config), e.g. 0,3,-3,-6,6. For grouped, bidirectional, off-zero or uneven series; replaces min_tilt_angle, max_tilt_angle, n_tilts and tilt_scheme. |
 | `--tilt_axis` | `x` \| `y` | `y` | Tilt axis. |
 
 **Specimen deformation**{ #specter-simulate-tiltseries-specimen-deformation }

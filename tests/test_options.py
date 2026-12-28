@@ -37,6 +37,7 @@ _FIELD_ALIAS = {
     "rotate_mode": options.PoseMode,
     "symmetry_mode": options.SymmetryMode,
     "tilt_axis": options.TiltAxis,
+    "tilt_scheme": options.TiltScheme,
     "scheduler": options.Scheduler,
 }
 

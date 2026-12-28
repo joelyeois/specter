@@ -98,7 +98,9 @@ for the two forms in detail.
 - **Defocus**: `defocus` (Å, positive is underfocus), the same at every
   tilt.
 - **Tilt geometry**: `min_tilt_angle`, `max_tilt_angle` (degrees) and
-  `n_tilts` span an evenly spaced series, and `tilt_axis` (`x` or `y`) is the
+  `n_tilts` span an evenly spaced series, recorded in the order `tilt_scheme`
+  gives; `tilt_angles` lists the angles instead (see
+  [Acquisition order](#acquisition-order)). `tilt_axis` (`x` or `y`) is the
   in-plane axis the specimen rotates about. A tilt axis at an arbitrary
   angle requires the Python API; see
   [Beyond angles: real tilt geometry](#beyond-angles-real-tilt-geometry-quaternions-and-aretomo3).
@@ -280,6 +282,34 @@ From Python, the same bend is a `specter.settings.Deformation` passed to
 `TiltSeries.displaced` and `TiltSeries.rotation` give where any specimen
 point is, and how it is turned, at each tilt.
 
+## Acquisition order
+
+The dose a specimen has received before a tilt is the summed dose of the
+tilts recorded before it. The order of acquisition therefore decides which
+angles are damaged (`dose_envelope`) and how far the specimen has bent at each
+of them (`deformation_model`). With both off, the order changes only the noise
+drawn for each tilt.
+
+- `tilt_scheme = "sequential"` (default) records one sweep from
+  `min_tilt_angle` to `max_tilt_angle`.
+- `tilt_scheme = "dose_symmetric"` (Hagen et al. 2017) starts at the tilt
+  nearest zero and works outwards, alternating sides with the positive angle
+  first, so that the low tilts are recorded before the specimen is damaged.
+- `tilt_angles` lists every angle in acquisition order, for grouped,
+  bidirectional, off-zero or uneven series. It replaces `min_tilt_angle`,
+  `max_tilt_angle`, `n_tilts` and `tilt_scheme`; setting one of these to
+  anything but its default beside it is an error.
+
+```bash
+specter simulate tiltseries --volume_path tomograms/tomogram.mrc \
+    --tilt_scheme dose_symmetric --dose_envelope true
+specter simulate tiltseries --volume_path tomograms/tomogram.mrc \
+    --tilt_angles 0,3,6,-3,-6,9,12,-9,-12 --dose_envelope true
+```
+
+The stack and the `.star` file are written in acquisition order, not sorted by
+angle. The `specterTiltAngle` column gives the angle of each image.
+
 ## Advanced options
 
 - **Envelopes**: `convergence_angle` (mrad) is unset by default, which
@@ -290,8 +320,7 @@ point is, and how it is turned, at each tilt.
   envelope on the CTF). `cc = 0` disables it. `dose_envelope` applies the
   Grant & Grigorieff (2015) radiation-damage envelope per tilt: each tilt is
   an exposure of `dose_per_tilt` taken after the summed dose of the tilts
-  before it, in index order, so a dose-symmetric scheme (Hagen et al. 2017)
-  requires the tilt geometry in acquisition order. See
+  before it, in [acquisition order](#acquisition-order). See
   [Aberrations](../concepts/aberrations.md).
 - **Radiation damage on the specimen**: `dose_envelope_target = "specimen"`
   damages the specimen's contrast against its ice in place of the whole
@@ -334,8 +363,8 @@ memory.
 
 ## Beyond angles: real tilt geometry (quaternions and AreTomo3)
 
-The `min_tilt_angle`, `max_tilt_angle`, `n_tilts` and `tilt_axis` fields
-describe an evenly spaced series about a horizontal or vertical axis. An
+The tilt geometry fields describe a series of angles about a horizontal or
+vertical axis. An
 experimental acquisition has a tilt axis at an arbitrary angle and, after
 alignment, a shift per tilt. `specter.tilt` (`read_aretomo3_aln`,
 `read_aretomo3_xf`, `read_aretomo3_global_shifts`, `tilt_to_quaternions`)

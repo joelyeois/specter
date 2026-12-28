@@ -220,7 +220,14 @@ _TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
     ("Phase plate", ["phase_shift_rad", *_PHASE_PLATE_FIELDS]),
     (
         "Tilt geometry",
-        ["min_tilt_angle", "max_tilt_angle", "n_tilts", "tilt_axis"],
+        [
+            "min_tilt_angle",
+            "max_tilt_angle",
+            "n_tilts",
+            "tilt_scheme",
+            "tilt_angles",
+            "tilt_axis",
+        ],
     ),
     (
         "Specimen deformation",

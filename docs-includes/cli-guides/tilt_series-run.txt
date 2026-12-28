@@ -47,6 +47,7 @@ Total time: 50s
 ──────────────────────────────────── Saving ────────────────────────────────────
   ✓ tiltseries/tilt_series.mrcs
   ✓ tiltseries/tilt_series.star
+  ✓ tiltseries/tilt_series_tomograms.star
   ✓ tiltseries/tilt_series.aln
   ✓ tiltseries/tilt_series_CTF.txt
   ✓ tiltseries/tilt_series.xf

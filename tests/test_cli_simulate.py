@@ -287,11 +287,19 @@ def test_cli_tiltseries_smoke(tmp_path: Path) -> None:
         "tiltseries.xf",
         "tiltseries_CTF.txt",
         "tiltseries_TLT.txt",
+        "tiltseries_tomograms.star",
         "volume.pt",
     ]
     assert list(starfile.read(tmp_path / "tiltseries.star").columns) == [
         *_MICROGRAPH_STAR_COLUMNS,
         "specterTiltAngle",
+        "rlnMicrographPreExposure",
+        "rlnTomoNominalStageTiltAngle",
+        "rlnTomoXTilt",
+        "rlnTomoYTilt",
+        "rlnTomoZRot",
+        "rlnTomoXShiftAngst",
+        "rlnTomoYShiftAngst",
     ]
 
 

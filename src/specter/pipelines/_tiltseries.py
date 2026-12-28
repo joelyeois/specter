@@ -31,7 +31,11 @@ from specter.ice import resolve_icemaker
 from specter.imaging import CTF, Exposure, Poses, RigidBodies, Sample, TiltSeries
 from specter.imaging._stages import SEED_STAGE_SPECIMEN, read_dose_weights
 from specter.random_seed import derive_seed
-from specter.io import create_micrograph_starfile, write_mrc
+from specter.io import (
+    create_micrograph_starfile,
+    create_tomogram_starfile,
+    write_mrc,
+)
 from specter.specimen import load_specimen_volume, volume_field_of_view
 
 from specter.devices import parse_device, resolve_available_device
@@ -362,6 +366,18 @@ def run_tilt_series(
             dose_per_angstrom=config.dose_per_tilt,
             coincidence_radius=config.coincidence_radius,
             tilt_angles=angles,
+            tilt_axis=tilt.tilt_axis,
+            pre_exposure=series.pre_exposure,
+        )
+        create_tomogram_starfile(
+            config.filename,
+            (int(volume.shape[-3]), int(volume.shape[-2]), int(volume.shape[-1])),
+            dx,
+            config.voltage,
+            config.cs,
+            alpha,
+            series.propagation.ews_curvature_sign,
+            output_dir=output_dir,
         )
         for path in write_tilt_geometry(
             os.path.join(output_dir, config.filename),

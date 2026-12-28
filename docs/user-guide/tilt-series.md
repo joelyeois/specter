@@ -132,7 +132,7 @@ documents every field, including the phase plate.
 The command writes `{filename}.mrcs`, the `(n_tilts, H, W)` tilt stack, and
 `{filename}.star`, with one row per tilt: voltage, pixel size, CTF
 parameters, dose, coincidence radius and tilt angle. The geometry is also
-written in the formats of AreTomo3 and IMOD (see
+written in the formats of AreTomo3, IMOD and RELION 5 (see
 [Geometry files](#geometry-files)). `save_exitwaves` also
 writes the complex exit wave as `{filename}_exitwave_magnitude.mrcs` and
 `{filename}_exitwave_phase.mrcs` (`clean_exitwave_*` when
@@ -144,7 +144,7 @@ A bent series also writes its ground truth; see
 
 ### Geometry files
 
-Five files give the true geometry of the series, one row per image in the
+These files give the true geometry of the series, one row per image in the
 order of the stack, so that it can be reconstructed without being aligned:
 
 | File | Read by | Holds |
@@ -154,12 +154,23 @@ order of the stack, so that it can be reconstructed without being aligned:
 | `{filename}_TLT.txt` | AreTomo3 | Tilt angle and acquisition number. |
 | `{filename}.xf` | IMOD | The rotation that brings the tilt axis onto y, and the image shift in pixels. |
 | `{filename}.tlt` | IMOD | Tilt angle. |
+| `{filename}.star` | RELION 5 | Tilt angles (`rlnTomoXTilt`, `rlnTomoYTilt`, `rlnTomoZRot`), image shift in Å (`rlnTomoXShiftAngst`, `rlnTomoYShiftAngst`), defocus and pre-exposure. |
+| `{filename}_tomograms.star` | RELION 5 | One row for the series: microscope settings, defocus hand, the size of the specimen volume and the path of `{filename}.star`. |
 
 The shifts are zero, since the simulated images are aligned. AreTomo3
 reconstructs from these files with `-Cmd 2`, given the stack under the same
 name with an `.mrc` extension; its `-FlipVol 1` reverses the z axis of the
 volume. IMOD takes `.xf` in `newstack -xform` and `.tlt` in
 `tilt -TILTFILE`.
+
+RELION 5 (Burt et al. 2024) takes `{filename}_tomograms.star` as its tomogram
+set. The paths in the two `.star` files are relative to the output directory,
+which is therefore the directory to run RELION from. RELION's tomogram has the
+axes of the specimen volume, so the position of a particle in voxels of that
+volume is its `rlnCoordinateX`, `rlnCoordinateY` and `rlnCoordinateZ`. RELION
+measures the tilt in the opposite sense to SPECTER, so `rlnTomoXTilt` and
+`rlnTomoYTilt` hold minus the tilt angle, and `specterTiltAngle` holds the
+angle itself.
 
 A geometry error is introduced by editing a copy of these files before the
 reconstruction, which leaves the images correct and the recorded geometry
@@ -182,7 +193,8 @@ with open("tiltseries/perturbed.aln", "w") as f:
         f.write(line + "\n")
 ```
 
-An error in the defocus is introduced in the same way in `_CTF.txt`. The
+An error in the defocus is introduced in the same way in `_CTF.txt`. For
+RELION, the columns of `{filename}.star` are edited instead. The
 standard deviations above illustrate the edit and are not measured values.
 
 ## Chaining with `specter build tomogram`
@@ -478,6 +490,11 @@ the engines beneath them.
   motion of vitrified specimen on holey carbon film. *Journal of Structural
   Biology*, 177(3), 630–637.
   [doi:10.1016/j.jsb.2012.02.003](https://doi.org/10.1016/j.jsb.2012.02.003)
+- Burt, A., Toader, B., Warshamanage, R., von Kügelgen, A., Pyle, E.,
+  Zivanov, J., Kimanius, D., Bharat, T. A. M., & Scheres, S. H. W. (2024). An
+  image processing pipeline for electron cryo-tomography in RELION-5. *FEBS
+  Open Bio*, 14(11), 1788–1804.
+  [doi:10.1002/2211-5463.13873](https://doi.org/10.1002/2211-5463.13873)
 - Chan, H., Cherukara, M. J., Narayanan, B., Loeffler, T. D., Benmore, C.,
   Gray, S. K., & Sankaranarayanan, S. K. R. S. (2019). Machine learning
   coarse grained models for water. *Nature Communications*, 10(1), 379.

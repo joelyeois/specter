@@ -17,6 +17,7 @@ import torch
 from rich.console import Console
 
 from ..constants import energy_to_wavelength
+from ..options import EwaldSphereSign
 from ._mrc import write_mrc
 from ._zernike import (
     EVEN,
@@ -730,6 +731,8 @@ def create_micrograph_starfile(
     coincidence_radius: torch.Tensor | float | None = None,
     bfactor: torch.Tensor | float | None = None,
     tilt_angles: torch.Tensor | None = None,
+    tilt_axis: Literal["x", "y"] | None = None,
+    pre_exposure: torch.Tensor | None = None,
 ) -> str:
     """
     Create a RELION-compatible .star file for a simulated micrograph stack.
@@ -760,6 +763,15 @@ def create_micrograph_starfile(
         B-factor per micrograph. Saved as ``specterBfactor``.
     tilt_angles : torch.Tensor, optional
         Tilt angles in degrees for each micrograph. Saved as ``specterTiltAngle``.
+    tilt_axis : {"x", "y"}, optional
+        The axis `tilt_angles` turn the specimen about. When given, the file is
+        also a RELION 5 tilt-series table: it gains the ``rlnTomo*`` columns,
+        and its block is named after the series (:func:`tomogram_name`). A
+        tilt about x is written as ``rlnTomoXTilt``, so that RELION's
+        tomogram has the axes of the specimen volume.
+    pre_exposure : torch.Tensor, optional
+        Dose in e⁻/Å² received before each image. Saved as
+        ``rlnMicrographPreExposure``, which RELION requires of a tilt series.
 
     Returns
     -------
@@ -809,13 +821,99 @@ def create_micrograph_starfile(
         d["specterBfactor"] = _scalar_col(bfactor, n)
     if tilt_angles is not None:
         d["specterTiltAngle"] = torch.as_tensor(tilt_angles)
+    if pre_exposure is not None:
+        d["rlnMicrographPreExposure"] = torch.as_tensor(pre_exposure)
+    if tilt_axis is not None:
+        if tilt_angles is None:
+            raise ValueError("tilt_axis needs tilt_angles")
+        angles = torch.as_tensor(tilt_angles)
+        about_x = tilt_axis == "x"
+        d["rlnTomoNominalStageTiltAngle"] = angles
+        # RELION turns the specimen the other way: with these signs its
+        # tomogram is the specimen volume, and without them its z mirror image.
+        d["rlnTomoXTilt"] = 0.0 - angles if about_x else zeros
+        d["rlnTomoYTilt"] = zeros if about_x else 0.0 - angles
+        d["rlnTomoZRot"] = zeros
+        d["rlnTomoXShiftAngst"] = zeros
+        d["rlnTomoYShiftAngst"] = zeros
 
     df = pd.DataFrame(data=d)
 
     star_path = os.path.join(output_dir, filename + ".star")
-    starfile.write(df, star_path, overwrite=True)
+    table = df if tilt_axis is None else {tomogram_name(filename): df}
+    starfile.write(table, star_path, overwrite=True)
     _console.print(f"  [green]✓[/green] {star_path}")
     return star_path
+
+
+def tomogram_name(filename: str) -> str:
+    """The RELION name of the series saved as `filename`: it without whitespace."""
+    return "_".join(filename.split())
+
+
+def create_tomogram_starfile(
+    filename: str,
+    volume_shape: tuple[int, int, int],
+    pixel_size: float,
+    voltage: float,
+    cs: float,
+    alpha: float,
+    defocus_hand: EwaldSphereSign,
+    output_dir: str = "",
+) -> str:
+    """
+    Create the RELION 5 tomogram set that names one simulated tilt series.
+
+    Written as ``{filename}_tomograms.star``. It points at
+    ``{filename}.star``, written by :func:`create_micrograph_starfile` with a
+    ``tilt_axis``; paths in both are relative to `output_dir`.
+
+    Parameters
+    ----------
+    filename : str
+        Base name of the tilt series' files.
+    volume_shape : tuple of int
+        ``(nz, ny, nx)`` of the specimen volume, whose voxels RELION's
+        unbinned coordinates then count.
+    pixel_size : float
+        Pixel size in Å.
+    voltage : float
+        Accelerating voltage in kV.
+    cs : float
+        Spherical aberration in mm.
+    alpha : float
+        Amplitude contrast ratio.
+    defocus_hand : {"negative", "positive"}
+        The Ewald-sphere sign the images were formed with, written as
+        ``rlnTomoHand``: +1 for ``"negative"``, where a point nearer the
+        volume's last slice has the larger defocus, and -1 for ``"positive"``.
+    output_dir : str, optional
+        Directory to save the file. Default is "" (current directory).
+
+    Returns
+    -------
+    str
+        Path to the saved file.
+    """
+    nz, ny, nx = volume_shape
+    row = {
+        "rlnTomoName": [tomogram_name(filename)],
+        "rlnTomoTiltSeriesStarFile": [filename + ".star"],
+        "rlnVoltage": [float(voltage)],
+        "rlnSphericalAberration": [float(cs)],
+        "rlnAmplitudeContrast": [float(alpha)],
+        "rlnMicrographOriginalPixelSize": [float(pixel_size)],
+        "rlnTomoTiltSeriesPixelSize": [float(pixel_size)],
+        "rlnTomoHand": [1.0 if defocus_hand == "negative" else -1.0],
+        "rlnOpticsGroupName": ["opticsGroup1"],
+        "rlnTomoSizeX": [nx],
+        "rlnTomoSizeY": [ny],
+        "rlnTomoSizeZ": [nz],
+    }
+    path = os.path.join(output_dir, filename + "_tomograms.star")
+    starfile.write({"global": pd.DataFrame(row)}, path, overwrite=True)
+    _console.print(f"  [green]✓[/green] {path}")
+    return path
 
 
 def read_micrograph_starfile(starfile_path: str) -> dict[str, torch.Tensor]:

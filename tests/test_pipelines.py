@@ -778,6 +778,20 @@ def test_run_tilt_series_geometry_files_read_back_as_the_poses_imaged(
         [a, i + 1] for i, a in enumerate(angles)
     ]
 
+    # RELION 5's tilt is minus SPECTER's: with the signs below its tomogram of
+    # a bead phantom was the specimen volume, and with the others its z mirror
+    # image (relion_tomo_reconstruct_tomogram, 2026-12-28).
+    (name, tilts), *_ = starfile.read(stem + ".star", always_dict=True).items()
+    turned, still = ("XTilt", "YTilt") if axis == "x" else ("YTilt", "XTilt")
+    assert tilts[f"rlnTomo{turned}"].tolist() == [-a for a in angles]
+    assert not tilts[[f"rlnTomo{still}", "rlnTomoZRot"]].to_numpy().any()
+    assert tilts["rlnMicrographPreExposure"].tolist() == [0.0, 3.0, 6.0, 9.0]
+    row = starfile.read(stem + "_tomograms.star").iloc[0]
+    assert row["rlnTomoName"] == name == "ts"
+    assert row["rlnTomoTiltSeriesStarFile"] == "ts.star"
+    assert row["rlnTomoHand"] == 1  # the same phantom's beads were sharper than at -1
+    assert row[[f"rlnTomoSize{a}" for a in "XYZ"]].tolist() == [24, 24, 8]
+
 
 @pytest.mark.parametrize(
     ("ice_model", "suffix"), [("random", "exitwave"), ("none", "clean_exitwave")]

@@ -26,6 +26,7 @@ from ._dose_weights import load_dose_weights
 from ._mrc import read_mrc, write_mrc
 from ._relion import (
     create_micrograph_starfile,
+    create_tomogram_starfile,
     create_particle_starfile,
     read_micrograph_starfile,
     extract_parameters_from_starfile,
@@ -54,6 +55,7 @@ __all__ = [
     "row_order_conflict",
     "write_row_ordered_csfile",
     "create_micrograph_starfile",
+    "create_tomogram_starfile",
     "create_particle_starfile",
     "read_micrograph_starfile",
     "extract_parameters_from_starfile",

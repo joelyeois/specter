@@ -33,8 +33,9 @@ The first iterations then fit a band that widens from that resolution to
 `--max_resolution`, which keeps a particle from settling in a neighbouring
 minimum of the fine band. A value near 8 Å suits errors of a few degrees.
 
-`--device 0,1` places each half on its own GPU. On one device the two halves
-share it.
+`--device 0,1` places each half on its own GPU, and any number may be listed: with
+`--device 0,1,2,3`, half A is spread over GPUs 0 and 2 and half B over 1 and 3. On
+one device the two halves share it.
 
 ## Outputs
 

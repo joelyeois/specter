@@ -152,6 +152,10 @@ class Ghostbuster(_GhostbusterBase):
         from it. None (default) uses PyTorch's global generator, so the map
         differs slightly from run to run. A seeded run still differs a little,
         since GPU sums are not evaluated in a fixed order.
+    subset : numpy.ndarray, optional
+        Places, among the particles selected by ``halfset`` and
+        ``n_particles``, of the ones to load. ``specter refine`` gives each of
+        its processes a share this way. Default None loads all.
     halfset : {"A", "B", "all"}
         Gold-standard half-set [1]_ [2]_ to extract from the ``.cs`` file.
     run_dir : str or Path, optional
@@ -212,6 +216,7 @@ class Ghostbuster(_GhostbusterBase):
         precision: str = "16-mixed",
         num_workers: int = 0,
         n_particles: int | None = None,
+        subset: np.ndarray | None = None,
         halfset: Literal["A", "B", "all"] = "all",
         run_dir: str | Path | None = None,
         image_units: ImageUnits = "normalized",
@@ -238,6 +243,11 @@ class Ghostbuster(_GhostbusterBase):
             anisomag,
             indices,
         ) = self._load_particle_parameters(cs_path, halfset, n_particles)
+        if subset is not None:
+            rotations, translations = rotations[subset], translations[subset]
+            ctf_params = {k: v[subset] for k, v in ctf_params.items()}
+            scale, indices = scale[subset], indices[subset]
+            anisomag = None if anisomag is None else anisomag[subset]
         images = self._load_particle_images(
             cs_path, indices, images_path, address_by_blob_idx
         )

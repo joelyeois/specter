@@ -18,7 +18,7 @@ max_resolution = 3.0   # about the half maps' resolution, in A
 # n_particles = 1000   # the first N of each half, for a quick check
 
 [compute]
-device = "cuda"   # "0,1" puts each half on its own GPU
+device = "cuda"   # "0,1" puts each half on its own GPU; "0,1,2,3" two on each
 # batchsize = 32   # particles per forward pass; unset scales with the image area
 
 [output]

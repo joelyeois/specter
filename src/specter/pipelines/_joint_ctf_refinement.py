@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import time
 import traceback
 import warnings
@@ -16,13 +15,13 @@ from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
 from ._ctf_refinement import (
-    _receive,
     _save_agreement,
     astigmatism_groups,
     exposure_groups,
-    half_devices,
+    half_rows,
     open_refinable,
 )
+from ._halves import HALVES, HalfWorkers
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -96,17 +95,19 @@ def _starts_from_zero(config: CTFRefinementConfig) -> bool:
     return not any(recorded[term] for term in config.exposure_terms())
 
 
-def _refine_half(
-    config: CTFRefinementConfig,
+def _refine_share(
     half: Literal["A", "B"],
+    label: str,
     device: str,
+    places: np.ndarray,
+    pipe: Connection,
+    config: CTFRefinementConfig,
     micrograph: np.ndarray,
     exposure: np.ndarray,
     from_zero: bool,
-    pipe: Connection,
 ) -> None:
     """
-    One half's refinement, in a process of its own.
+    The refinement of one half's particles, or a share of them, in one process.
 
     Sends ``("free", ...)`` after the steps with a loose prior and waits for
     the priors; sends ``("refined", ...)`` and waits for the other half's
@@ -121,7 +122,7 @@ def _refine_half(
             ABERRATIONS,
             JointCTFRefiner,
         )
-        from specter.io import extract_particle_parameters, open_particle_file
+        from specter.io import open_particle_file
         from specter.settings import Propagation
 
         # Its own map, so that the halves stay independent. The other half's
@@ -135,6 +136,7 @@ def _refine_half(
             address_by_blob_idx=config.address_by_blob_idx,
             halfset=half,
             n_particles=config.n_particles,
+            subset=places,
             init_volume=config.map_A if half == "A" else config.map_B,
             propagation=Propagation(
                 scattering_model=config.scattering_model,
@@ -145,9 +147,7 @@ def _refine_half(
         model, _ = ghostbuster._build_reconstructor_and_loader(
             images, ghostbuster._voxel_size, 1
         )
-        rows = extract_particle_parameters(
-            config.particle_path, halfset=half, n_particles=config.n_particles
-        )[8].numpy()
+        rows = half_rows(config, half)[places]
         own_m, compact_m = np.unique(micrograph[rows], return_inverse=True)
         own_e, compact_e = np.unique(exposure[rows], return_inverse=True)
         model._register_astigmatism(
@@ -166,11 +166,11 @@ def _refine_half(
         passes: list[dict[str, Any]] = []
         if from_zero:
             refiner.forget_recorded()
-            console.print(f"  half {half}  one correction for all, from zero")
+            console.print(f"  {label}  one correction for all, from zero")
 
             def shown_band(band: float, mean: torch.Tensor) -> None:
                 found = " ".join(f"{float(mean[i]):.2f}" for i in refiner.free)
-                console.print(f"  half {half}  to {band:g} Å: {found} rad")
+                console.print(f"  {label}  to {band:g} Å: {found} rad")
 
             refiner.refine_shared(shown_band)
             shared = refiner.values().mean(0)
@@ -182,12 +182,12 @@ def _refine_half(
             def report(done: float) -> None:
                 if done - shown[0] >= 0.25 and done < 1.0:
                     shown[0] = done
-                    console.print(f"  half {half}  {name}: {done:.0%}")
+                    console.print(f"  {label}  {name}: {done:.0%}")
 
             result, found = refiner.refine_groups(report=report, **options)
             seconds = time.time() - start
             console.print(
-                f"  half {half}  {name}: {result.iterations:.1f} steps per group, "
+                f"  {label}  {name}: {result.iterations:.1f} steps per group, "
                 f"last RMS step {result.rms_step:.3f} rad  |  {format_elapsed(seconds)}"
             )
             passes.append({"stage": name, **vars(result), "seconds": seconds})
@@ -364,55 +364,19 @@ def run_joint_ctf_refinement(config: CTFRefinementConfig, start: float) -> Path:
             else ""
         )
     )
-    devices = half_devices(config.device)
+    groups = [exposure[half_rows(config, half)] for half in HALVES]
     root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
     with jobs.Job(
         "ctf_refinements", config.project, job_id=config.job_id, base_dir=root
     ) as job:
         job.log(vars(config))
-        context = multiprocessing.get_context("spawn")
-        pipes: list[Any] = []
-        processes: list[Any] = []
-        for i, half in enumerate("AB"):
-            here, there = context.Pipe()
-            process = context.Process(
-                target=_refine_half,
-                args=(
-                    config,
-                    half,
-                    devices[i],
-                    micrograph,
-                    exposure,
-                    from_zero,
-                    there,
-                ),
-            )
-            process.start()
-            there.close()  # so that a dead worker reads as end-of-file here
-            pipes.append(here)
-            processes.append(process)
-
-        def gather() -> list[tuple[Any, ...]]:
-            return [
-                _receive(pipe, process, half)
-                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
-            ]
-
-        try:
-            priors, results = _priors(config, gather(), job.dir)
-            for pipe in pipes:
-                pipe.send(priors)
-            refined = gather()
-            for pipe, other in zip(pipes, reversed(refined), strict=True):
-                pipe.send(other)
-            halves = gather()
-        finally:
-            for pipe in pipes:
-                pipe.close()  # a half still waiting for a message ends here
-            for process in processes:
-                process.join(timeout=30 if process.exitcode is None else 0)
-                if process.is_alive():
-                    process.terminate()
+        shared = (config, micrograph, exposure, from_zero)
+        with HalfWorkers(_refine_share, config.device, groups, shared) as workers:
+            priors, results = _priors(config, workers.gather(), job.dir)
+            workers.send(priors, priors)
+            refined = workers.gather()
+            workers.send(refined[1], refined[0])
+            halves = workers.gather()
         source = open_refinable(config.particle_path)
         out = job.dir / f"particles{source.suffix}"
         for rows, ctf, shift, *_ in halves:

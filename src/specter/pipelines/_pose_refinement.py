@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import time
 import traceback
 import warnings
@@ -15,20 +14,23 @@ from specter.config import PoseRefinementConfig, validate_config
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
-from ._ctf_refinement import _receive, half_devices, open_refinable
+from ._ctf_refinement import half_rows, open_refinable
+from ._halves import HALVES, HalfWorkers
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
 
 
-def _refine_half(
-    config: PoseRefinementConfig,
+def _refine_share(
     half: Literal["A", "B"],
+    label: str,
     device: str,
+    places: np.ndarray,
     pipe: Connection,
+    config: PoseRefinementConfig,
 ) -> None:
     """
-    One half's refinement, in a process of its own.
+    The refinement of one half's particles, or a share of them, in one process.
 
     Sends ``("done", rows, quaternions, translations, rotation, shift, sigma,
     seconds)`` when finished, the corrections in degrees and Angstrom and
@@ -43,7 +45,6 @@ def _refine_half(
         import specter
         from specter.ghostbuster import Ghostbuster
         from specter.ghostbuster._pose_refinement import PoseRefiner
-        from specter.io import extract_particle_parameters
         from specter.settings import Propagation
 
         specter.set_verbosity(logging.INFO)
@@ -55,6 +56,7 @@ def _refine_half(
             address_by_blob_idx=config.address_by_blob_idx,
             halfset=half,
             n_particles=config.n_particles,
+            subset=places,
             init_volume=config.map_A if half == "A" else config.map_B,
             propagation=Propagation(
                 scattering_model=config.scattering_model,
@@ -73,9 +75,7 @@ def _refine_half(
             batchsize=config.batchsize,
             jacobian=config.jacobian,
         )
-        rows = extract_particle_parameters(
-            config.particle_path, halfset=half, n_particles=config.n_particles
-        )[8].numpy()
+        rows = half_rows(config, half)[places]
         start = time.time()
         result = refiner.refine(config.start_resolution)
         sigma = result.covariance.diagonal(dim1=1, dim2=2).clamp(min=0).sqrt()
@@ -158,34 +158,15 @@ def run_pose_refinement(config: PoseRefinementConfig) -> Path:
         f"  {Path(config.particle_path).name}  |  20-{config.max_resolution:g} Å"
         f"  |  {config.scattering_model}"
     )
-    devices = half_devices(config.device)
+    # Every particle is a group of its own.
+    groups = [half_rows(config, half) for half in HALVES]
     root = resolve_output_dir(config, "pose_refinements", create=True, tracked=True)
     with jobs.Job(
         "pose_refinements", config.project, job_id=config.job_id, base_dir=root
     ) as job:
         job.log(vars(config))
-        context = multiprocessing.get_context("spawn")
-        pipes, processes = [], []
-        for i, half in enumerate("AB"):
-            here, there = context.Pipe()
-            process = context.Process(
-                target=_refine_half,
-                args=(config, half, devices[i], there),
-            )
-            process.start()
-            there.close()  # so that a dead worker reads as end-of-file here
-            pipes.append(here)
-            processes.append(process)
-        try:
-            halves = [
-                _receive(pipe, process, half)
-                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
-            ]
-        finally:
-            for process in processes:
-                process.join(timeout=30 if process.exitcode is None else 0)
-                if process.is_alive():
-                    process.terminate()
+        with HalfWorkers(_refine_share, config.device, groups, (config,)) as workers:
+            halves = workers.gather()
         import torch
 
         for rows, quaternions, translations, *_ in halves:

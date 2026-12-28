@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import time
 import traceback
 import warnings
@@ -12,10 +11,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from specter.config import CTFRefinementConfig, validate_config
-from specter.devices import parse_device, resolve_available_device
 from specter.progress import console, format_elapsed, section
 
 from ._common import resolve_output_dir
+from ._halves import HALVES, HalfWorkers
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -24,18 +23,6 @@ if TYPE_CHECKING:
 
 #: Steps without a prior, whose half-to-half covariance gives its width.
 _FREE_ITERATIONS = 2
-
-
-def half_devices(device: str) -> list[str]:
-    """The device of each half, A then B; one device serves both."""
-    devices = list(parse_device(resolve_available_device(device)).devices)
-    if len(devices) > 2:
-        warnings.warn(
-            f"a refinement runs one process per half, so only {devices[0]} and "
-            f"{devices[1]} of the {len(devices)} devices given are used.",
-            stacklevel=3,
-        )
-    return [devices[0], devices[1 % len(devices)]]
 
 
 def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
@@ -68,14 +55,16 @@ def astigmatism_groups(config: CTFRefinementConfig) -> np.ndarray:
         ) from exc
 
 
-def _refine_half(
-    config: CTFRefinementConfig,
+def _refine_share(
     half: Literal["A", "B"],
+    label: str,
     device: str,
+    places: np.ndarray,
     pipe: Connection,
+    config: CTFRefinementConfig,
 ) -> None:
     """
-    One half's refinement, in a process of its own.
+    The refinement of one half's particles, or a share of them, in one process.
 
     Sends ``("free", groups, corrections)`` after the steps without a prior,
     waits for the prior's width, and sends ``("done", groups, corrections,
@@ -87,7 +76,7 @@ def _refine_half(
 
         from specter.ghostbuster import Ghostbuster
         from specter.ghostbuster._ctf_refinement import AstigmatismRefiner
-        from specter.io import extract_particle_parameters, particle_ctf_groups
+        from specter.io import particle_ctf_groups
         from specter.settings import Propagation
 
         ghostbuster = Ghostbuster(
@@ -98,6 +87,7 @@ def _refine_half(
             address_by_blob_idx=config.address_by_blob_idx,
             halfset=half,
             n_particles=config.n_particles,
+            subset=places,
             init_volume=config.map_A if half == "A" else config.map_B,
             ctf_groups=config.ctf_groups,
             propagation=Propagation(
@@ -112,9 +102,7 @@ def _refine_half(
         refiner = AstigmatismRefiner(
             model.to(torch.device(device)), images, config.max_resolution
         )
-        rows = extract_particle_parameters(
-            config.particle_path, halfset=half, n_particles=config.n_particles
-        )[8].numpy()
+        rows = half_rows(config, half)[places]
         groups = np.unique(
             particle_ctf_groups(config.particle_path, config.ctf_groups)[rows]
         )
@@ -128,12 +116,12 @@ def _refine_half(
             def report(done: float) -> None:
                 if done - shown[0] >= 0.25 and done < 1.0:
                     shown[0] = done
-                    console.print(f"  half {half}  {name}: {done:.0%}")
+                    console.print(f"  {label}  {name}: {done:.0%}")
 
             result = refiner.refine(report=report, **options)
             seconds = time.time() - start
             console.print(
-                f"  half {half}  {name}: {result.iterations:.1f} steps per group, "
+                f"  {label}  {name}: {result.iterations:.1f} steps per group, "
                 f"last RMS step {result.rms_step:.2f} Å  |  {format_elapsed(seconds)}"
             )
             return {"stage": name, **vars(result), "seconds": seconds}
@@ -151,20 +139,14 @@ def _refine_half(
         pipe.send(("error", traceback.format_exc()))
 
 
-def _receive(pipe: Connection, process: Any, half: str) -> tuple[Any, ...]:
-    """The half's next message; raises when it failed or died."""
-    while not pipe.poll(5.0):
-        if not process.is_alive() and not pipe.poll(0):
-            raise RuntimeError(
-                f"half {half} exited with code {process.exitcode} before finishing."
-            )
-    try:
-        message = pipe.recv()
-    except EOFError as exc:
-        raise RuntimeError(f"half {half} exited before finishing.") from exc
-    if message[0] == "error":
-        raise RuntimeError(f"half {half} failed:\n{message[1]}")
-    return tuple(message[1:])
+def half_rows(config: Any, half: Literal["A", "B"]) -> np.ndarray:
+    """The rows of the particle file that are a half's particles, in its order."""
+    from specter.io import extract_particle_parameters
+
+    found = extract_particle_parameters(
+        config.particle_path, halfset=half, n_particles=config.n_particles
+    )
+    return found.indices.numpy()
 
 
 def exposure_groups(config: CTFRefinementConfig) -> np.ndarray | None:
@@ -289,29 +271,16 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
         from ._joint_ctf_refinement import run_joint_ctf_refinement
 
         return run_joint_ctf_refinement(config, start)
-    devices = half_devices(config.device)
+    by_row = astigmatism_groups(config)
+    groups = [by_row[half_rows(config, half)] for half in HALVES]
     root = resolve_output_dir(config, "ctf_refinements", create=True, tracked=True)
     with jobs.Job(
         "ctf_refinements", config.project, job_id=config.job_id, base_dir=root
     ) as job:
         job.log(vars(config))
-        context = multiprocessing.get_context("spawn")
-        pipes, processes = [], []
-        for i, half in enumerate("AB"):
-            here, there = context.Pipe()
-            process = context.Process(
-                target=_refine_half,
-                args=(config, half, devices[i], there),
-            )
-            process.start()
-            there.close()  # so that a dead worker reads as end-of-file here
-            pipes.append(here)
-            processes.append(process)
-        try:
-            free = [
-                _receive(pipe, process, half)
-                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
-            ]
+        workers = HalfWorkers(_refine_share, config.device, groups, (config,))
+        with workers:
+            free = workers.gather()
             _, ia, ib = np.intersect1d(free[0][0], free[1][0], return_indices=True)
             if len(ia) < 3:
                 raise ValueError(
@@ -330,18 +299,10 @@ def run_ctf_refinement(config: CTFRefinementConfig) -> Path:
                     "fitted is noise; the prior keeps the applied corrections small.",
                     stacklevel=2,
                 )
-            for pipe in pipes:
-                # A vanishing width would divide by zero; this one allows nothing.
-                pipe.send((max(tau[0], 1e-3), max(tau[1], 1e-3)))
-            halves = [
-                _receive(pipe, process, half)
-                for pipe, process, half in zip(pipes, processes, "AB", strict=True)
-            ]
-        finally:
-            for process in processes:
-                process.join(timeout=30 if process.exitcode is None else 0)
-                if process.is_alive():
-                    process.terminate()
+            # A vanishing width would divide by zero; this one allows nothing.
+            width = (max(tau[0], 1e-3), max(tau[1], 1e-3))
+            workers.send(width, width)
+            halves = workers.gather()
         out = job.dir / f"particles{source.suffix}"
         for _, _, dfu, dfv, dfang, rows, _ in halves:
             source.write_defocus(rows, dfu, dfv, dfang)

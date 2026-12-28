@@ -37,7 +37,7 @@ from specter.ghostbuster import fit
 from specter.ghostbuster._training import run_on_ranks
 from specter.ghostbuster._converge import solve_on_devices
 from specter.ghostbuster._run_helpers import torch_devices
-from specter.pipelines._reconstruct import _half_devices
+from specter.pipelines._halves import half_devices
 
 MODELS = ["rytov", "firstborn", "multislice"]
 CPU3 = [torch.device("cpu")] * 3
@@ -137,7 +137,7 @@ def test_a_solve_on_three_ranks_matches_one_device(scattering_model: str) -> Non
 def test_gold_halves_split_the_device_pool(
     pool: list[str], a: list[str], b: list[str]
 ) -> None:
-    assert _half_devices(pool) == (a, b)
+    assert half_devices(pool) == (a, b)
 
 
 def test_torch_devices() -> None:

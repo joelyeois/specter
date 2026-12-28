@@ -25,7 +25,7 @@ tetrafoil = false
 # from_zero = false   # ignore the recorded values of the exposure-group terms
 
 [compute]
-device = "cuda"   # "0,1" puts each half on its own GPU
+device = "cuda"   # "0,1" puts each half on its own GPU; "0,1,2,3" two on each
 
 [output]
 # output_dir = "."

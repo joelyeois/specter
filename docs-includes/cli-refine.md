@@ -63,7 +63,7 @@ specter refine ctf [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| two GPU indices (0,1), one per half. On one device the halves share it. |
+| `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| a comma-separated list of GPU indices (0,1,2,3), one process each. Half A takes every other device from the first, B the rest. On one device the halves share it. |
 
 **Output & job tracking**{ #specter-refine-ctf-output-job-tracking }
 
@@ -120,7 +120,7 @@ specter refine poses [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| two GPU indices (0,1), one per half. On one device the halves share it. |
+| `--device` | `TEXT` | `cuda` | cpu \| cuda \| cuda:N \| a bare GPU index \| a comma-separated list of GPU indices (0,1,2,3), one process each. Half A takes every other device from the first, B the rest. On one device the halves share it. |
 | `--batchsize` | `INTEGER` | _none_ | Particles per forward pass, each posed four times. Unset: 32 at a box of 432, scaled by the image area (about 6 GiB); under multislice, what fits in about 8 GiB, and at least one. |
 
 **Output & job tracking**{ #specter-refine-poses-output-job-tracking }

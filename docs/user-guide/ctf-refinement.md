@@ -33,8 +33,10 @@ learning rate or number of iterations to choose.
 `--star_path particles.star` replaces `--cs_path` for a RELION file, and the output is
 then `particles.star`.
 
-`--device 0,1` places each half on its own GPU. On one device the two halves
-share it.
+`--device 0,1` places each half on its own GPU, and any number may be listed: with
+`--device 0,1,2,3`, half A is spread over GPUs 0 and 2 and half B over 1 and 3. On
+one device the two halves share it. A group is refined on one GPU, so a half with
+fewer groups than GPUs leaves some unused, with a warning.
 
 ## Choosing the terms
 

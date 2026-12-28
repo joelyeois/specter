@@ -123,8 +123,9 @@ class CTFRefinementConfig(ParticleFileConfig):
     device: str = setting(
         "cuda",
         help=(
-            "cpu | cuda | cuda:N | a bare GPU index | two GPU indices (0,1), one "
-            "per half. On one device the halves share it."
+            "cpu | cuda | cuda:N | a bare GPU index | a comma-separated list of GPU "
+            "indices (0,1,2,3), one process each. Half A takes every other device "
+            "from the first, B the rest. On one device the halves share it."
         ),
     )
 

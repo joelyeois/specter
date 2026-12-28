@@ -62,6 +62,7 @@ from specter.config import (
 from ..devices import parse_device, resolve_available_device
 from ..settings import Propagation, bundle_from_config
 from specter.progress import console, format_elapsed, section
+from ._halves import half_devices
 from ._common import (
     _draw_seed,
     resolve_output_dir,
@@ -342,30 +343,6 @@ def _collect_halfset_result(
                 return None
 
 
-def _half_devices(devices: Sequence[str]) -> tuple[list[str], list[str]]:
-    """
-    The devices halfsets A and B run on: alternate entries of the pool.
-
-    A takes ``devices[0::2]`` and B ``devices[1::2]``, so two devices give
-    one each and eight give four each; an odd pool gives A the extra one.
-    One device is shared, the halves then running one after the other.
-
-    Parameters
-    ----------
-    devices : sequence of str
-        The pool, as `specter.devices.DeviceSpec.devices` spells it.
-
-    Returns
-    -------
-    tuple of list of str
-        A's devices and B's.
-    """
-    devices = list(devices)
-    if len(devices) < 2:
-        return devices, devices
-    return devices[0::2], devices[1::2]
-
-
 def _run_both_halfsets(
     config: ReconstructionConfig,
     run_dir: Path,
@@ -376,7 +353,7 @@ def _run_both_halfsets(
     Reconstruct halfsets A and B as separate worker processes.
 
     Runs them in parallel when at least two devices are given, the pool
-    split between them by `_half_devices`; a half given several devices
+    split between them by `half_devices`; a half given several devices
     runs data-parallel across them, in a process group of its own, which
     the half's worker opens (`specter.ghostbuster._training.run_on_ranks`),
     so the two halves' groups never meet. With only one device, runs the
@@ -430,7 +407,7 @@ def _run_both_halfsets(
             halfset=cast(Literal["A", "B"], halfset),
             device=",".join(pool),
         )
-        for halfset, pool in zip(halfsets, _half_devices(devices), strict=True)
+        for halfset, pool in zip(halfsets, half_devices(devices), strict=True)
     ]
 
     results: dict[str, dict[str, Any]] = {}

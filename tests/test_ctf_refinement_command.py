@@ -311,13 +311,3 @@ def test_a_failing_half_is_reported(tmp_path: Path):
     config.max_resolution = 25.0  # coarser than the 20 A the band starts at
     with pytest.raises(RuntimeError, match="max_resolution"):
         run_ctf_refinement(config)
-
-
-def test_each_half_gets_a_device_and_spare_ones_are_named(monkeypatch):
-    from specter.pipelines import _ctf_refinement as pipeline
-
-    monkeypatch.setattr(pipeline, "resolve_available_device", lambda device: device)
-    assert pipeline.half_devices("cuda:1") == ["cuda:1", "cuda:1"]
-    assert pipeline.half_devices("2,3") == ["cuda:2", "cuda:3"]
-    with pytest.warns(UserWarning, match="only cuda:0 and cuda:1 of the 4"):
-        assert pipeline.half_devices("0,1,2,3") == ["cuda:0", "cuda:1"]

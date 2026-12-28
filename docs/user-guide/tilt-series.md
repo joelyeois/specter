@@ -131,7 +131,9 @@ documents every field, including the phase plate.
 
 The command writes `{filename}.mrcs`, the `(n_tilts, H, W)` tilt stack, and
 `{filename}.star`, with one row per tilt: voltage, pixel size, CTF
-parameters, dose, coincidence radius and tilt angle. `save_exitwaves` also
+parameters, dose, coincidence radius and tilt angle. The geometry is also
+written in the formats of AreTomo3 and IMOD (see
+[Geometry files](#geometry-files)). `save_exitwaves` also
 writes the complex exit wave as `{filename}_exitwave_magnitude.mrcs` and
 `{filename}_exitwave_phase.mrcs` (`clean_exitwave_*` when
 `ice_model = "none"`). `normalize_tilt_series` normalizes each tilt image to
@@ -139,6 +141,49 @@ zero mean and unit standard deviation before saving.
 
 A bent series also writes its ground truth; see
 [Bending the specimen](#bending-the-specimen).
+
+### Geometry files
+
+Five files give the true geometry of the series, one row per image in the
+order of the stack, so that it can be reconstructed without being aligned:
+
+| File | Read by | Holds |
+| --- | --- | --- |
+| `{filename}.aln` | AreTomo3, `specter reconstruct tomogram` | Tilt angle (`TILT`), tilt-axis angle (`ROT`) and image shift in pixels (`TX`, `TY`). |
+| `{filename}_CTF.txt` | AreTomo3, `specter reconstruct tomogram` | Defocus (Å), astigmatism, phase shift and defocus hand. |
+| `{filename}_TLT.txt` | AreTomo3 | Tilt angle and acquisition number. |
+| `{filename}.xf` | IMOD | The rotation that brings the tilt axis onto y, and the image shift in pixels. |
+| `{filename}.tlt` | IMOD | Tilt angle. |
+
+The shifts are zero, since the simulated images are aligned. AreTomo3
+reconstructs from these files with `-Cmd 2`, given the stack under the same
+name with an `.mrc` extension; its `-FlipVol 1` reverses the z axis of the
+volume. IMOD takes `.xf` in `newstack -xform` and `.tlt` in
+`tilt -TILTFILE`.
+
+A geometry error is introduced by editing a copy of these files before the
+reconstruction, which leaves the images correct and the recorded geometry
+wrong, as an imperfect alignment does. One simulated series therefore serves
+any number of error levels:
+
+```python
+import numpy as np
+
+rng = np.random.default_rng(0)
+lines = open("tiltseries/tilt_series.aln").read().splitlines()
+with open("tiltseries/perturbed.aln", "w") as f:
+    for line in lines:
+        if not line.startswith("#"):
+            row = line.split()
+            row[3] = f"{float(row[3]) + rng.normal(0, 1.0):.3f}"  # TX, pixels
+            row[4] = f"{float(row[4]) + rng.normal(0, 1.0):.3f}"  # TY, pixels
+            row[9] = f"{float(row[9]) + rng.normal(0, 0.1):.4f}"  # TILT, degrees
+            line = "  ".join(row)
+        f.write(line + "\n")
+```
+
+An error in the defocus is introduced in the same way in `_CTF.txt`. The
+standard deviations above illustrate the edit and are not measured values.
 
 ## Chaining with `specter build tomogram`
 

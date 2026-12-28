@@ -25,6 +25,7 @@ References
 
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 import numpy as np
@@ -338,6 +339,99 @@ def read_aretomo3_xf(
         "shift_pixels": shift_pixels,
         "rotation_matrices": rotation_matrices,
     }
+
+
+def write_tilt_geometry(
+    stem: str,
+    tilt_angles_deg: torch.Tensor | Sequence[float],
+    rot_deg: float,
+    image_size: int,
+    ctf_params: dict[str, torch.Tensor],
+    defocus_hand: EwaldSphereSign,
+) -> list[str]:
+    """
+    Write the geometry of an unshifted tilt series in AreTomo3's and IMOD's formats.
+
+    ``{stem}.aln``, ``{stem}_CTF.txt`` and ``{stem}_TLT.txt`` are AreTomo3's
+    alignment, CTF and acquisition-order files, and ``{stem}.xf`` and
+    ``{stem}.tlt`` IMOD's transforms and tilt angles. Each has one row per
+    image, in the order of the stack, which is the order of acquisition.
+
+    Parameters
+    ----------
+    stem : str
+        Output path without an extension.
+    tilt_angles_deg : sequence of float or torch.Tensor, shape (N,)
+        Tilt angles in degrees, in the order of the stack.
+    rot_deg : float
+        Tilt-axis angle in degrees, counter-clockwise from the image y axis
+        (:func:`tilt_to_quaternions`).
+    image_size : int
+        Width of the square images in pixels.
+    ctf_params : dict of torch.Tensor
+        ``dfu`` (Å) and optionally ``dfv`` (Å), ``dfang`` (degrees) and
+        ``phaseshift`` (radians), each of shape ``(N,)``.
+    defocus_hand : {"negative", "positive"}
+        The Ewald-sphere sign the images were formed with, written as
+        ``dfHand`` (:func:`aretomo3_defocus_hand`).
+
+    Returns
+    -------
+    list of str
+        The paths written.
+    """
+    angles = [float(a) for a in tilt_angles_deg]
+    n = len(angles)
+    dfu = ctf_params["dfu"]
+    dfv = ctf_params.get("dfv", dfu)
+    zeros = torch.zeros(n)
+    dfang = ctf_params.get("dfang", zeros)
+    phase = ctf_params.get("phaseshift", zeros)
+    df_hand = -1 if defocus_hand == "positive" else 1
+
+    aln = (
+        "# AreTomo Alignment / Priims bprmMn\n"
+        f"# RawSize = {image_size} {image_size} {n}\n"
+        "# NumPatches = 0\n"
+        "# AlphaOffset =     0.00\n"
+        "# BetaOffset =     0.00\n"
+        "# SEC     ROT         GMAG       TX          TY      "
+        "SMEAN     SFIT    SCALE     BASE     TILT\n"
+    ) + "".join(
+        f"{i:5d} {rot_deg:10.4f}  1.00000 {0.0:10.3f} {0.0:10.3f}  "
+        f"1.00  1.00  1.00  0.00 {a:10.4f}\n"
+        for i, a in enumerate(angles)
+    )
+    ctf = (
+        "# Columns: #1 micrograph number; #2 - defocus 1 [A]; #3 - defocus 2; "
+        "#4 - azimuth of astigmatism; #5 - additional phase shift [radian]; "
+        "#6 - cross correlation; #7 - spacing (in Angstroms) up to which CTF "
+        "rings were fit successfully; #8 - dfHand\n"
+    ) + "".join(
+        f"{i + 1:4d} {float(dfu[i]):10.2f} {float(dfv[i]):10.2f} "
+        f"{float(dfang[i]):8.2f} {float(phase[i]):10.4f} {1.0:9.4f} "
+        f"{10.0:9.4f} {df_hand:4d}\n"
+        for i in range(n)
+    )
+    # R(-ROT): IMOD turns each image to bring the tilt axis onto y.
+    c, s = math.cos(math.radians(rot_deg)), math.sin(math.radians(rot_deg))
+    xf = f"{c:12.7f}{s:12.7f}{0.0 - s:12.7f}{c:12.7f}{0.0:12.3f}{0.0:12.3f}\n" * n
+    tlt = "".join(f"{a:10.4f}\n" for a in angles)
+
+    order = "".join(f"{a:10.4f} {i + 1:4d}\n" for i, a in enumerate(angles))
+
+    paths = []
+    for suffix, text in (
+        (".aln", aln),
+        ("_CTF.txt", ctf),
+        (".xf", xf),
+        (".tlt", tlt),
+        ("_TLT.txt", order),
+    ):
+        with open(stem + suffix, "w") as fh:
+            fh.write(text)
+        paths.append(stem + suffix)
+    return paths
 
 
 def aretomo3_defocus_hand(df_hand: int) -> EwaldSphereSign:

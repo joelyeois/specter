@@ -730,6 +730,55 @@ def test_run_tilt_series_images_listed_angles_in_acquisition_order(
     assert swapped[1].std() < images[0].std()
 
 
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_run_tilt_series_geometry_files_read_back_as_the_poses_imaged(
+    tmp_path: Path, axis: str
+) -> None:
+    """The AreTomo3 and IMOD files describe the geometry the series was made at."""
+    from specter.imaging import Poses
+    from specter.tilt import read_aretomo3_aln, read_aretomo3_ctf, read_aretomo3_xf
+
+    volume_path = tmp_path / "volume.pt"
+    torch.save(torch.rand(8, 24, 24) * 0.01, volume_path)
+    angles = [0.0, 12.25, -12.25, 30.0]
+    run_tilt_series(
+        TiltSeriesConfig(
+            volume_path=str(volume_path),
+            voxel_size=4.0,
+            tilt_angles=list(angles),
+            tilt_axis=axis,
+            defocus=15000.0,
+            phase_shift_rad=0.5,
+            ice_model="none",
+            noise_model="none",
+            scattering_model="ctf",
+            device="cpu",
+            output_dir=str(tmp_path / "out"),
+            filename="ts",
+        )
+    )
+    stem = str(tmp_path / "out" / "ts")
+    quaternions, translations = read_aretomo3_aln(stem + ".aln", pixel_size=4.0)
+    imaged = Poses.tilt_series(angles, axis=axis)
+    torch.testing.assert_close(quaternions, imaged.quaternions, atol=1e-6, rtol=0)
+    assert not translations.any()
+    assert "# RawSize = 24 24 4" in Path(stem + ".aln").read_text()
+
+    ctf, hand = read_aretomo3_ctf(stem + "_CTF.txt")
+    assert ctf["dfu"].tolist() == ctf["dfv"].tolist() == [15000.0] * 4
+    assert ctf["phaseshift"].tolist() == [0.5] * 4
+    assert hand == "negative"  # Propagation's default, which the images were made with
+
+    # IMOD's transform takes the tilt axis onto y.
+    turn = read_aretomo3_xf(stem + ".xf", pixel_size=4.0)["rotation_matrices"][0]
+    along = torch.tensor([1.0, 0.0] if axis == "x" else [0.0, 1.0])
+    assert (turn @ along).abs().tolist() == pytest.approx([0.0, 1.0], abs=1e-6)
+    assert np.loadtxt(stem + ".tlt").tolist() == angles
+    assert np.loadtxt(stem + "_TLT.txt").tolist() == [
+        [a, i + 1] for i, a in enumerate(angles)
+    ]
+
+
 @pytest.mark.parametrize(
     ("ice_model", "suffix"), [("random", "exitwave"), ("none", "clean_exitwave")]
 )

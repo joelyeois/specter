@@ -280,8 +280,13 @@ def test_cli_tiltseries_smoke(tmp_path: Path) -> None:
     with mrcfile.open(tmp_path / "tiltseries.mrcs") as mrc:
         assert mrc.data.shape == (3, 48, 48)
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "tiltseries.aln",
         "tiltseries.mrcs",
         "tiltseries.star",
+        "tiltseries.tlt",
+        "tiltseries.xf",
+        "tiltseries_CTF.txt",
+        "tiltseries_TLT.txt",
         "volume.pt",
     ]
     assert list(starfile.read(tmp_path / "tiltseries.star").columns) == [

@@ -10,7 +10,8 @@ Split across:
                      Z-extent used for multislice depth + defocus-shift
                      correction.
     _aretomo3.py   - AreTomo3 .aln/.xf/global-shifts CSV parsing into
-                      quaternions/translations.
+                      quaternions/translations, and writing a simulated
+                      series' geometry in AreTomo3's and IMOD's formats.
 """
 
 from ._aretomo3 import (
@@ -20,6 +21,7 @@ from ._aretomo3 import (
     read_aretomo3_global_shifts,
     read_aretomo3_xf,
     tilt_to_quaternions,
+    write_tilt_geometry,
 )
 from ._geometry import (
     apply_volume_cosine_taper,
@@ -53,4 +55,5 @@ __all__ = [
     "tilt_to_quaternions",
     "turn_to_tilt_axis",
     "volume_shape_for_tilt",
+    "write_tilt_geometry",
 ]

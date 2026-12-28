@@ -43,6 +43,7 @@ from specter.settings import (
     bundle_from_config,
 )
 from specter.progress import console, section
+from specter.tilt import write_tilt_geometry
 from ._common import (
     _Microscope,
     _distinct_gpus,
@@ -362,6 +363,16 @@ def run_tilt_series(
             coincidence_radius=config.coincidence_radius,
             tilt_angles=angles,
         )
+        for path in write_tilt_geometry(
+            os.path.join(output_dir, config.filename),
+            angles,
+            # Counter-clockwise from y, so the x axis is at -90.
+            0.0 if tilt.tilt_axis == "y" else -90.0,
+            int(images.shape[-1]),
+            ctf_params_broadcast,
+            series.propagation.ews_curvature_sign,
+        ):
+            console.print(f"  [green]✓[/green] {path}")
 
         if series.deflection is not None:
             _save_deformation_truth(

@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import rich_click as click
 
-from specter.config import MATCH_HELP, MatchConfig
+from specter.config import (
+    MATCH_HELP,
+    TILT_SERIES_MATCH_HELP,
+    MatchConfig,
+    TiltSeriesMatchConfig,
+)
 
 from ._click_options import CONTEXT_SETTINGS, build_config_command, load_cli_config
 
@@ -32,6 +37,40 @@ _MATCH_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
     ("Output & job tracking", ["output_dir", "project", "job_id"]),
     ("Advanced", ["pdb_cache_dir", "monomer_library_path", "n_frames"]),
 ]
+
+
+# What was recorded, what no file says about it, what to simulate, then output.
+_MATCH_TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
+    ("Inputs", ["stack_path", "mdoc_path", "tilt_path", "tomogram_path"]),
+    (
+        "Acquisition",
+        [
+            "detector_model",
+            "defocus",
+            "phase_shift_rad",
+            "voltage",
+            "pixel_size",
+            "counts_per_electron",
+        ],
+    ),
+    (
+        "Specimen",
+        ["targets", "target_copies", "thickness", "tomogram_voxel_size"],
+    ),
+    ("Simulation", ["voxel_size", "field_size"]),
+    ("Compute", ["device"]),
+    ("Output & job tracking", ["output_dir", "project", "job_id"]),
+]
+
+
+def _tiltseries_callback(config: str | None, **_overrides_raw: object) -> None:
+    """Handle `specter match tiltseries`."""
+    from specter.pipelines import run_match_tiltseries
+
+    try:
+        run_match_tiltseries(load_cli_config(TiltSeriesMatchConfig, config))
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
 
 def _particles_callback(config: str | None, **_overrides_raw: object) -> None:
@@ -71,6 +110,23 @@ def build_match_group() -> click.RichGroup:
             "Writes a matched.toml for `specter simulate particles`, together "
             "with a report of how close the match is and what, if anything, no "
             "parameter can close.",
+        )
+    )
+    group.add_command(
+        build_config_command(
+            "tiltseries",
+            TiltSeriesMatchConfig,
+            TILT_SERIES_MATCH_HELP,
+            _MATCH_TILT_SERIES_GROUPS,
+            _tiltseries_callback,
+            summary="Derive tomogram and tilt-series configs that match a real series.",
+            help="Measures a recorded tilt series: the dose each image detected, "
+            "from its counts and its noise, the acquisition order and tilt range, "
+            "and the specimen's thickness from a reconstruction. Uses no particle "
+            "positions and runs no simulation.\n\n"
+            "Writes a matched_tomogram.toml for `specter build tomogram` and a "
+            "matched_tiltseries.toml for `specter simulate tiltseries`, with a "
+            "report of where each value came from and what was not measured.",
         )
     )
     return group

@@ -53,6 +53,7 @@ specter build tomogram [OPTIONS]
 | `--filler_from_cryoetsim` | `True` \| `False` | `False` | Additive to filler: also pull filler species (location='cytosol') from the bundled CRYOETSIM_PARTICLE_TABLE (CryoETSim dataset reference, Stojanovska et al. 2025). |
 | `--filler_table_max_mw_kda` | `FLOAT` | _none_ | Only used with filler_from_pei2016/filler_from_cryoetsim: exclude species above this mass, kDa. |
 | `--filler_table_min_mw_kda` | `FLOAT` | _none_ | Only used with filler_from_pei2016/filler_from_cryoetsim: exclude species below this mass, kDa. |
+| `--filler_table_exclude` | `TEXT` | _none_ | Only used with filler_from_pei2016/filler_from_cryoetsim: PDB codes to leave out of the table(s), separated by commas (a list in a TOML config). Leave out every species that is also a target under another code: the CryoETSim table holds 15 ribosomes and ribosomal subunits, which beside a ribosome target are unlabelled copies of it. |
 
 **Membrane**{ #specter-build-tomogram-membrane }
 

@@ -14,7 +14,7 @@ import pytest
 
 from specter.cli._click_options import build_config_options
 from specter.cli.build import _ICE_GROUPS, _POTENTIAL_GROUPS, _TOMOGRAM_GROUPS
-from specter.cli.match import _MATCH_PARTICLE_GROUPS
+from specter.cli.match import _MATCH_PARTICLE_GROUPS, _MATCH_TILT_SERIES_GROUPS
 from specter.cli.reconstruct import (
     _RECONSTRUCT_PARTICLE_GROUPS,
     _RECONSTRUCT_TOMOGRAM_GROUPS,
@@ -35,6 +35,7 @@ from specter.config import (
     PotentialConfig,
     ReconstructionConfig,
     TiltSeriesConfig,
+    TiltSeriesMatchConfig,
     TomogramConfig,
     TomogramReconstructionConfig,
 )
@@ -52,6 +53,7 @@ GROUPED_CONFIGS = [
     (ReconstructionConfig, _RECONSTRUCT_PARTICLE_GROUPS),
     (TomogramReconstructionConfig, _RECONSTRUCT_TOMOGRAM_GROUPS),
     (MatchConfig, _MATCH_PARTICLE_GROUPS),
+    (TiltSeriesMatchConfig, _MATCH_TILT_SERIES_GROUPS),
     (CTFRefinementConfig, _REFINE_CTF_GROUPS),
     (PoseRefinementConfig, _REFINE_POSES_GROUPS),
 ]

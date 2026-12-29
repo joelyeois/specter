@@ -147,6 +147,16 @@ class TomogramConfig:
         ),
         check="non_negative",
     )
+    filler_table_exclude: str | list[str] | None = setting(
+        None,
+        help=(
+            "Only used with filler_from_pei2016/filler_from_cryoetsim: PDB codes to "
+            "leave out of the table(s), separated by commas (a list in a TOML "
+            "config). Leave out every species that is also a target under another "
+            "code: the CryoETSim table holds 15 ribosomes and ribosomal subunits, "
+            "which beside a ribosome target are unlabelled copies of it."
+        ),
+    )
     target_shape: list[int] = setting(
         factory=lambda: [300, 1200, 1200],
         help="Output specimen volume shape in voxels (Z, Y, X).",

@@ -346,6 +346,15 @@ class TiltSeriesConfig:
         ),
     )
     detector_model: DetectorModel = detector_model_setting()
+    detector_pixel_size: float | None = setting(
+        None,
+        help=(
+            "Pixel size in Angstrom at which the frames were recorded, when the "
+            "volume's voxel is not that pixel (a binned simulation). The detector MTF "
+            "is evaluated on this physical pixel. Unset: the voxel is the pixel."
+        ),
+        check="positive",
+    )  # Å
 
     # --- Post-processing ---
     normalize_tilt_series: bool = setting(

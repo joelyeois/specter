@@ -46,6 +46,9 @@ filler_from_pei2016 = true
 # Raising the mass floor lifts achieved occupancy: tiny species consume the
 # placement slots RSA jams on while adding little volume.
 # filler_table_min_mw_kda = 20.0
+# Leave out species that are also targets under another code. The CryoETSim
+# table holds 15 ribosomes and subunits.
+# filler_table_exclude = ["4UJD", "4V5C", "4V5D"]
 
 
 # Membranes. One [[membrane]] table per organelle population: a `kind`

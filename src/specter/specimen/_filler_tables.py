@@ -52,6 +52,26 @@ References
 
 from __future__ import annotations
 
+#: Ribosomes, their subunits and complexes of either in `CRYOETSIM_PARTICLE_TABLE`.
+#: As filler beside a ribosome target they are unlabelled copies of the target.
+CRYOETSIM_RIBOSOME_CODES: tuple[str, ...] = (
+    "1I94",
+    "4UJD",
+    "4V4R",
+    "4V5C",
+    "4V5D",
+    "4V5F",
+    "4V5G",
+    "5MRC",
+    "5OOL",
+    "6AWB",
+    "6X9Q",
+    "6ZTN",
+    "7OOC",
+    "7P6Z",
+    "7PAT",
+)
+
 PEI2016_CROWDING_TABLE: list[dict] = [
     {
         "code": "1A1S",

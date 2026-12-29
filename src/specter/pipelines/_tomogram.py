@@ -389,6 +389,13 @@ def _membrane_max_radius(config: TomogramConfig) -> float:
     return 0.5 * _MEMBRANE_AUTO_SIZE_BOX_FRACTION * limiting
 
 
+def _excluded_codes(config: TomogramConfig) -> list[str] | None:
+    """``filler_table_exclude`` as upper-case codes, or None when it names none."""
+    value = config.filler_table_exclude
+    codes = value.split(",") if isinstance(value, str) else list(value or [])
+    return [c.strip().upper() for c in codes if c.strip()] or None
+
+
 def build_tomogram_generator(config: TomogramConfig) -> TomogramSpecimenGenerator:
     """
     Build a `TomogramSpecimenGenerator` from a `TomogramConfig`, without
@@ -424,6 +431,7 @@ def build_tomogram_generator(config: TomogramConfig) -> TomogramSpecimenGenerato
     protein_specs = _protein_specs_from_dicts(
         config.targets, count_scale=count_scale
     ) + _protein_specs_from_dicts(config.filler, count_scale=count_scale)
+    excluded = _excluded_codes(config)
     if config.filler_from_pei2016:
         # Ratio 1 per species unless abundance weighting is on. The ratios
         # are relative within the cytosol's ratio-mode pool, which also holds
@@ -440,6 +448,7 @@ def build_tomogram_generator(config: TomogramConfig) -> TomogramSpecimenGenerato
                 PEI2016_CROWDING_TABLE,
                 max_mw_kda=config.filler_table_max_mw_kda,
                 min_mw_kda=config.filler_table_min_mw_kda,
+                exclude_codes=excluded,
                 abundance_weighted=config.filler_pei2016_abundance_weighting,
             )
         ]
@@ -450,6 +459,7 @@ def build_tomogram_generator(config: TomogramConfig) -> TomogramSpecimenGenerato
                 CRYOETSIM_PARTICLE_TABLE,
                 max_mw_kda=config.filler_table_max_mw_kda,
                 min_mw_kda=config.filler_table_min_mw_kda,
+                exclude_codes=excluded,
                 categories=config.filler_table_categories,
             )
         ]

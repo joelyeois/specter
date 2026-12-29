@@ -534,6 +534,7 @@ specter simulate tiltseries [OPTIONS]
 | `--dose_envelope_target` | `transfer_function` \| `specimen` | `transfer_function` | Where the dose envelope acts. 'transfer_function' filters the whole image, solvent included. 'specimen' damages the specimen's own potential before the ice is added, with occupancy read from the undamaged specimen, so the water keeps its 3.7 A ring (raw movies show it does not fade with dose); required for ice_motion_variance. Each tilt is damaged by its own dose after the pre-exposure of the tilts before it. |
 | `--bfactor` | `FLOAT` | _none_ | Isotropic B-factor envelope in Angstrom^2. |
 | `--coincidence_radius` | `FLOAT` | `0.0` | Effective coincidence exclusion radius in pixels (exclusion area = pi*r^2) for direct-detector modelling. |
+| `--detector_pixel_size` | `FLOAT` | _none_ | Pixel size in Angstrom at which the frames were recorded, when the volume's voxel is not that pixel (a binned simulation). The detector MTF is evaluated on this physical pixel. Unset: the voxel is the pixel. |
 
 **Advanced: ice**{ #specter-simulate-tiltseries-advanced-ice }
 

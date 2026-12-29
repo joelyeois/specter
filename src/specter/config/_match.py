@@ -1,4 +1,4 @@
-"""MatchConfig: parameters for `specter match particles`."""
+"""Parameters for `specter match particles` and `specter match tiltseries`."""
 
 from __future__ import annotations
 
@@ -295,3 +295,171 @@ class MatchConfig:
 
 
 MATCH_HELP: dict[str, str] = help_of(MatchConfig)
+
+
+@dataclass
+class TiltSeriesMatchConfig:
+    """Parameters for deriving a tomogram and tilt-series simulation from real data.
+
+    ``specter match tiltseries`` measures the dose, the losses, the tilt
+    scheme and the specimen's thickness of a recorded tilt series, and writes
+    a ``matched_tomogram.toml`` for ``specter build tomogram`` and a
+    ``matched_tiltseries.toml`` for ``specter simulate tiltseries``. It uses
+    no particle positions and runs no simulation.
+    """
+
+    # --- Inputs ---
+    stack_path: str = setting(
+        help=(
+            "The recorded tilt series (.st, .mrc, .mrcs): sums of counted frames, "
+            "one image per tilt, at the recorded pixel. Neither binned, filtered, "
+            "dose-weighted nor aligned, because the dose is read from its noise."
+        ),
+        check="existing_file",
+    )
+    mdoc_path: str | None = setting(
+        None,
+        help=(
+            "The series' SerialEM .mdoc. Supplies the acquisition order, tilt "
+            "angles, pixel size, voltage, recorded dose, counts per electron and "
+            "target defocus."
+        ),
+        check="existing_file",
+    )
+    tilt_path: str | None = setting(
+        None,
+        help=(
+            "Text file with one tilt angle per image of the stack (.rawtlt, .tlt). "
+            "Needed when the stack is not in the .mdoc's order or lacks tilts it "
+            "lists. Unset: the stack is in the .mdoc's order."
+        ),
+        check="existing_file",
+    )
+    tomogram_path: str | None = setting(
+        None,
+        help=(
+            "A reconstruction of the series, with empty space above and below the "
+            "specimen, for its thickness. Unset, with no --thickness: the "
+            "thickness is read from how the counts fall with tilt, which also "
+            "counts ice and coating and so reads high."
+        ),
+        check="existing_file",
+    )
+
+    # --- Acquisition ---
+    detector_model: Literal[
+        "unknown",
+        "perfect",
+        "k3_300kv",
+        "k3_200kv",
+        "k2_300kv",
+        "falcon4i_300kv",
+        "falcon4i_200kv",
+        "falcon3ec_300kv",
+    ] = setting(
+        "unknown",
+        help=(
+            "Detector the data were recorded on. Supplies the MTF and DQE(0). "
+            "'unknown' applies neither, and the matched dose is then the dose "
+            "detected rather than the dose incident."
+        ),
+    )
+    defocus: float | None = setting(
+        None,
+        help=(
+            "Defocus in Angstrom (positive = underfocus), from a CTF fit of the "
+            "series. Unset takes the .mdoc's target, which the microscope can miss "
+            "by half a micrometre or more."
+        ),
+        check="positive",
+    )  # Å
+    phase_shift_rad: float = setting(
+        0.0,
+        help="Phase shift of a phase plate, in radians. 0 = no plate.",
+        check="non_negative",
+    )  # radians
+    voltage: float | None = setting(
+        None,
+        help="Accelerating voltage in kV. Unset takes the .mdoc's, else 300.",
+        check="positive",
+    )  # kV
+    pixel_size: float | None = setting(
+        None,
+        help=(
+            "Pixel size of the stack in Angstrom. Unset takes the .mdoc's, else the "
+            "stack's header."
+        ),
+        check="positive",
+    )  # Å
+    counts_per_electron: float | None = setting(
+        None,
+        help=(
+            "Image units per detected electron. Unset takes the .mdoc's; with "
+            "neither, the dose comes from the image noise alone."
+        ),
+        check="positive",
+    )
+
+    # --- Specimen ---
+    thickness: float | None = setting(
+        None,
+        help=(
+            "Specimen thickness in Angstrom, when it is known. Replaces the "
+            "measurement."
+        ),
+        check="positive",
+    )  # Å
+    tomogram_voxel_size: float | None = setting(
+        None,
+        help=(
+            "Voxel size of --tomogram_path in Angstrom. Unset takes its header's, "
+            "which must then be a plausible one."
+        ),
+        check="positive",
+    )  # Å
+    targets: str | list[str] | None = setting(
+        None,
+        help=(
+            "Particles to pick, as PDB codes or local model files separated by "
+            "commas (a list in a TOML config). They are placed first and written "
+            "to the pick files. Unset: the crowded background alone."
+        ),
+    )
+    target_copies: int = setting(
+        100,
+        help=(
+            "Copies of each target in the field of view. Not measured: the number "
+            "in the data is what picking is meant to find."
+        ),
+        check="positive",
+    )
+
+    # --- Simulation ---
+    voxel_size: float | None = setting(
+        None,
+        help=(
+            "Voxel size of the matched simulation in Angstrom. Unset: twice the "
+            "recorded pixel. Bin the simulated series to the voxel the real "
+            "tomogram is analysed at."
+        ),
+        check="positive",
+    )  # Å
+    field_size: int = setting(
+        512, help="Side of the simulated field of view, in voxels.", check="positive"
+    )  # voxels
+
+    # --- Compute ---
+    device: str = setting(
+        "cuda",
+        help="Device the tomogram is filtered on: cpu | cuda | cuda:0.",
+    )
+
+    # --- Output & job tracking ---
+    output_dir: str | None = output_dir_setting(
+        "write the matched configs and the report", "match_tiltseries"
+    )
+    project: str | None = project_setting("match_tiltseries")
+    job_id: str | None = job_id_setting()
+
+
+TILT_SERIES_MATCH_HELP: dict[str, str] = help_of(TiltSeriesMatchConfig)

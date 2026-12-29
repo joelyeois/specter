@@ -11,6 +11,7 @@ specter match [OPTIONS] COMMAND [ARGS]...
 | Command | Description |
 | --- | --- |
 | [`particles`](#specter-match-particles) | Derive a simulation config that matches a real particle set. |
+| [`tiltseries`](#specter-match-tiltseries) | Derive tomogram and tilt-series configs that match a real series. |
 
 ## `specter match particles` { #specter-match-particles }
 
@@ -94,3 +95,73 @@ specter match particles [OPTIONS]
 | `--pdb_cache_dir` | `TEXT` | `$SPECTER_PDB_CACHE, else ~/.cache/specter/pdb` | Where downloaded PDB/mmCIF structures are cached. |
 | `--monomer_library_path` | `TEXT` | _none_ | Path to a Monomer Library, so Shtyrov species resolve for a hydrogen-free deposition. Unset falls back to $CLIBD_MON. |
 | `--n_frames` | `INTEGER` | `40` | Frames the simulation splits the dose into. Plain shot noise does not depend on it (summing n Poisson(dose/n) is Poisson(dose)), but two things do: the coincidence radius, which is derived at the detector's hardware frame rate and converted to this count, and the exposure filter, which is applied frame by frame and so must have exactly this many frames. |
+
+## `specter match tiltseries` { #specter-match-tiltseries }
+
+Derive tomogram and tilt-series configs that match a real series.
+
+Measures a recorded tilt series: the dose each image detected, from its counts and its noise, the acquisition order and tilt range, and the specimen's thickness from a reconstruction. Uses no particle positions and runs no simulation.
+
+Writes a matched_tomogram.toml for `specter build tomogram` and a matched_tiltseries.toml for `specter simulate tiltseries`, with a report of where each value came from and what was not measured.
+
+Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
+
+```text
+specter match tiltseries [OPTIONS]
+```
+
+**Config**{ #specter-match-tiltseries-config }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--config` | `TEXT` | _none_ | TOML config file, loaded before any flag below is applied. Optional: without it every setting takes its built-in default, so only settings that have none must be passed as flags. Worked examples: https://github.com/joelyeois/specter/tree/main/configs |
+
+**Inputs**{ #specter-match-tiltseries-inputs }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--stack_path` | `TEXT` | _required_ | The recorded tilt series (.st, .mrc, .mrcs): sums of counted frames, one image per tilt, at the recorded pixel. Neither binned, filtered, dose-weighted nor aligned, because the dose is read from its noise. |
+| `--mdoc_path` | `TEXT` | _none_ | The series' SerialEM .mdoc. Supplies the acquisition order, tilt angles, pixel size, voltage, recorded dose, counts per electron and target defocus. |
+| `--tilt_path` | `TEXT` | _none_ | Text file with one tilt angle per image of the stack (.rawtlt, .tlt). Needed when the stack is not in the .mdoc's order or lacks tilts it lists. Unset: the stack is in the .mdoc's order. |
+| `--tomogram_path` | `TEXT` | _none_ | A reconstruction of the series, with empty space above and below the specimen, for its thickness. Unset, with no --thickness: the thickness is read from how the counts fall with tilt, which also counts ice and coating and so reads high. |
+
+**Acquisition**{ #specter-match-tiltseries-acquisition }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--detector_model` | `unknown` \| `perfect` \| `k3_300kv` \| `k3_200kv` \| `k2_300kv` \| `falcon4i_300kv` \| `falcon4i_200kv` \| `falcon3ec_300kv` | `unknown` | Detector the data were recorded on. Supplies the MTF and DQE(0). 'unknown' applies neither, and the matched dose is then the dose detected rather than the dose incident. |
+| `--defocus` | `FLOAT` | _none_ | Defocus in Angstrom (positive = underfocus), from a CTF fit of the series. Unset takes the .mdoc's target, which the microscope can miss by half a micrometre or more. |
+| `--phase_shift_rad` | `FLOAT` | `0.0` | Phase shift of a phase plate, in radians. 0 = no plate. |
+| `--voltage` | `FLOAT` | _none_ | Accelerating voltage in kV. Unset takes the .mdoc's, else 300. |
+| `--pixel_size` | `FLOAT` | _none_ | Pixel size of the stack in Angstrom. Unset takes the .mdoc's, else the stack's header. |
+| `--counts_per_electron` | `FLOAT` | _none_ | Image units per detected electron. Unset takes the .mdoc's; with neither, the dose comes from the image noise alone. |
+
+**Specimen**{ #specter-match-tiltseries-specimen }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--targets` | `TEXT` | _none_ | Particles to pick, as PDB codes or local model files separated by commas (a list in a TOML config). They are placed first and written to the pick files. Unset: the crowded background alone. |
+| `--target_copies` | `INTEGER` | `100` | Copies of each target in the field of view. Not measured: the number in the data is what picking is meant to find. |
+| `--thickness` | `FLOAT` | _none_ | Specimen thickness in Angstrom, when it is known. Replaces the measurement. |
+| `--tomogram_voxel_size` | `FLOAT` | _none_ | Voxel size of --tomogram_path in Angstrom. Unset takes its header's, which must then be a plausible one. |
+
+**Simulation**{ #specter-match-tiltseries-simulation }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--voxel_size` | `FLOAT` | _none_ | Voxel size of the matched simulation in Angstrom. Unset: twice the recorded pixel. Bin the simulated series to the voxel the real tomogram is analysed at. |
+| `--field_size` | `INTEGER` | `512` | Side of the simulated field of view, in voxels. |
+
+**Compute**{ #specter-match-tiltseries-compute }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--device` | `TEXT` | `cuda` | Device the tomogram is filtered on: cpu \| cuda \| cuda:0. |
+
+**Output & job tracking**{ #specter-match-tiltseries-output-job-tracking }
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--output_dir` | `TEXT` | _none_ | Directory to write the matched configs and the report when untracked. Setting --project or --job_id instead makes this the root of the numbered job tree, so tracking organises output within the folder you chose rather than moving it elsewhere. Unset defaults to match_tiltseries/ untracked, and to $SPECTER_JOBS_DIR when tracked, or without it to the project root found by walking up from cwd for an existing .specter marker. |
+| `--project` | `TEXT` | _none_ | Optional: number and track this run through specter.jobs. Not required for tracking, since job_id alone also triggers it. The run lands in &lt;output_dir&gt;/[&lt;project&gt;/]match_tiltseries/J00N/ with a job.json recording every parameter, the git commit and the run's status. |
+| `--job_id` | `TEXT` | _none_ | Pin the job directory (e.g. J001) rather than auto-assigning the next one: resumes into it if it exists, creates it otherwise. |

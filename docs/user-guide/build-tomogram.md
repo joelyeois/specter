@@ -251,7 +251,10 @@ species from bundled reference tables (the generic crowding set of Pei et al.
 Both are additive and combine with each other and with hand-written filler
 entries. `filler_table_min_mw_kda` and `filler_table_max_mw_kda` restrict the
 tables by molecular mass, and `filler_pei2016_abundance_weighting` weights
-the Pei et al. species by their published abundance.
+the Pei et al. species by their published abundance. `filler_table_exclude`
+leaves out species by PDB code. The CryoETSim table holds 15 ribosomes and
+ribosomal subunits, which beside a ribosome target are unlabelled copies of
+it and should be excluded.
 
 A `"lumen"` entry is packed inside the membranes: a vesicle's lumen, a
 mitochondrion's matrix and intermembrane space, the inside of a tubule or a

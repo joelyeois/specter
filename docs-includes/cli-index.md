@@ -18,6 +18,7 @@
 | [`specter refine poses`](refine.md#specter-refine-poses) | Refine each particle's rotation and shift against the half maps. |
 | [`specter match`](match.md#specter-match) | Derive simulation settings that match an experimental dataset. |
 | [`specter match particles`](match.md#specter-match-particles) | Derive a simulation config that matches a real particle set. |
+| [`specter match tiltseries`](match.md#specter-match-tiltseries) | Derive tomogram and tilt-series configs that match a real series. |
 | [`specter align`](align.md#specter-align) | Align a map to its symmetry axes, or to another map. |
 | [`specter align symmetry`](align.md#specter-align-symmetry) | Align a map to the axes of its point-group symmetry. |
 | [`specter align volumes`](align.md#specter-align-volumes) | Align one map to another by a rotation and a shift. |

@@ -116,6 +116,7 @@ dose_envelope = false
 # dose_envelope_target = "specimen"  # damage each tilt's specimen, not the ice
 # bfactor = 50.0               # Å², uncomment to enable a B-factor envelope
 coincidence_radius = 0.0           # pixels; 0 = plain Poisson, no coincidence loss
+# detector_pixel_size = 3.37       # Å, the recorded pixel, when voxel_size is a binned one
 
 # --- Advanced: ice ---
 ice_model = "gd"                   # gd | random | none

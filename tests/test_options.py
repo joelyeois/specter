@@ -20,6 +20,7 @@ from specter.config import (
     ParticleStackConfig,
     ReconstructionConfig,
     TiltSeriesConfig,
+    TiltSeriesMatchConfig,
     TomogramConfig,
 )
 
@@ -50,12 +51,16 @@ _CONFIGS = [
     CTFRefinementConfig,
     PoseRefinementConfig,
     MatchConfig,
+    TiltSeriesMatchConfig,
 ]
 
 # MatchConfig.detector_model takes "unknown" for a dataset whose camera is
 # not on the acquisition card; `run_match` resolves it before any generator
 # sees a detector_model.
-_EXEMPT = {(MatchConfig, "detector_model")}
+_EXEMPT = {
+    (MatchConfig, "detector_model"),
+    (TiltSeriesMatchConfig, "detector_model"),
+}
 
 
 def _literal_values(hint: object) -> set[str] | None:
@@ -81,5 +86,5 @@ def test_config_literal_fields_are_subsets_of_the_option_vocabulary(config_cls):
             "which the implementing class does not"
         )
         checked += 1
-    # MatchConfig's only enumerated field is the exempt one.
-    assert checked > 0 or config_cls is MatchConfig
+    # The match configs' only enumerated field is the exempt one.
+    assert checked > 0 or config_cls in {MatchConfig, TiltSeriesMatchConfig}

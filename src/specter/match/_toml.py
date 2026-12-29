@@ -1,8 +1,8 @@
 """A minimal TOML writer for the flat, scalar-valued configs specter reads back.
 
 The standard library reads TOML (`tomllib`) but does not write it, and the
-values a config holds are all scalars, ``None``, or lists of scalars, so a
-few lines cover it. Tables group fields the way `configs/*.toml` does;
+values a config holds are scalars, ``None``, lists and the inline tables of
+``[targets]``, so a few lines cover it. Tables group fields the way `configs/*.toml` does;
 ``None`` fields are written as commented-out keys so the file documents
 them without setting them (TOML has no null).
 """
@@ -22,6 +22,8 @@ def _fmt(value: Any) -> str:
         return f'"{escaped}"'
     if isinstance(value, (list, tuple)):
         return "[" + ", ".join(_fmt(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{k} = {_fmt(v)}" for k, v in value.items()) + " }"
     raise TypeError(f"cannot write {type(value).__name__} to TOML: {value!r}")
 
 

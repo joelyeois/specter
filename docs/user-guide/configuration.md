@@ -55,9 +55,10 @@ rejected by name.
 | `specter refine ctf` | `CTFRefinementConfig` | `configs/refine_ctf.toml` |
 | `specter refine poses` | `PoseRefinementConfig` | `configs/refine_poses.toml` |
 | `specter match particles` | `MatchConfig` | none |
+| `specter match tiltseries` | `TiltSeriesMatchConfig` | none |
 
-Each of the eleven commands has its own config dataclass, and all but
-`specter match particles` ship an example TOML. Every field a command
+Each of the twelve commands has its own config dataclass, and all but the
+two `specter match` commands ship an example TOML. Every field a command
 accepts appears, with its default and a one-line description, in the
 command's `--help` output, in the [command reference](../api/cli/index.md)
 and in the comments of its example TOML. A field left out of a config takes

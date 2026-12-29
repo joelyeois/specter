@@ -75,7 +75,7 @@ _BUNDLED_FIELDS = {
     ("MicrographConfig", "Ice", "ice_"): ['cache_dir', 'model', 'motion_variance', 'profile', 'thickness'],
     ("MicrographConfig", "Packing", "packing_"): ['backend', 'gap', 'max_retries', 'seed', 'stall_patience'],
     ("MicrographConfig", "Propagation", ""): ['absorption_model', 'alpha', 'inelastic_mfp_solvent', 'inelastic_mfp_specimen', 'klim', 'oversample', 'pad_fft', 'scattering_model'],
-    ("TiltSeriesConfig", "Camera", ""): ['detector_model', 'n_frames', 'noise_model'],
+    ("TiltSeriesConfig", "Camera", ""): ['detector_model', 'detector_pixel_size', 'n_frames', 'noise_model'],
     ("TiltSeriesConfig", "Envelopes", ""): ['cc', 'convergence_angle', 'deltaI_I', 'deltaV_V', 'dose_envelope', 'dose_envelope_target', 'energy_spread', 'temporal_coherence'],
     ("TiltSeriesConfig", "Deformation", "deformation_"): ['burst_dose', 'correlation_length', 'height', 'hole_offset', 'hole_radius', 'model'],
     ("TiltSeriesConfig", "Ice", "ice_"): ['cache_dir', 'model', 'motion_variance', 'relax_steps'],

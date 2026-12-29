@@ -12,7 +12,12 @@ from ._loader import (
     apply_overrides,
     load_config,
 )
-from ._match import MATCH_HELP, MatchConfig
+from ._match import (
+    MATCH_HELP,
+    TILT_SERIES_MATCH_HELP,
+    MatchConfig,
+    TiltSeriesMatchConfig,
+)
 from ._micrograph import MICROGRAPH_HELP, MicrographConfig
 from ._particle import (
     PARTICLE_STACK_HELP,
@@ -65,6 +70,7 @@ __all__ = [
     "REPO_ROOT",
     "PROJECT_MARKER",
     "TILT_SERIES_HELP",
+    "TILT_SERIES_MATCH_HELP",
     "tilt_series_angles",
     "TOMOGRAM_HELP",
     "TOMOGRAM_RECONSTRUCTION_HELP",
@@ -76,6 +82,7 @@ __all__ = [
     "ReconstructionConfig",
     "ScalarOrRange",
     "TiltSeriesConfig",
+    "TiltSeriesMatchConfig",
     "TomogramConfig",
     "TomogramReconstructionConfig",
     "apply_overrides",

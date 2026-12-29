@@ -110,6 +110,7 @@ nav:
               - Generate a micrograph: user-guide/micrograph.md
               - Generate a tilt series: user-guide/tilt-series.md
               - Match an experimental dataset: user-guide/dataset-twin.md
+              - Match a recorded tilt series: user-guide/match-tilt-series.md
           - Build:
               - Build a tomogram specimen: user-guide/build-tomogram.md
               - Build an ice library: user-guide/ice-cache.md

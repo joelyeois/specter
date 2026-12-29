@@ -277,6 +277,7 @@ _TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
             "dose_envelope_target",
             "bfactor",
             "coincidence_radius",
+            "detector_pixel_size",
         ],
     ),
     (

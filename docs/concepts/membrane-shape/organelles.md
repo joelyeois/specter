@@ -16,7 +16,7 @@ length, a lumen width.
 
 ![The four organelle kinds at their default settings.](../../assets/images/membrane-shape-kinds.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
-The four organelle kinds at their default settings (seed 3): the outermost mid-surface above, a central section of the potential at 10 Å per voxel below. The cisterna is cut along z, the others in the xy plane.
+The four organelle kinds at their default settings (seed 3): the outermost mid-surface above, a central section of the potential at 10 Å per voxel below. The cisterna is drawn at `inclination` 0 and cut along z, the others in the xy plane.
 ///
 
 ## Settings
@@ -71,9 +71,12 @@ A flattened sac: a bent sheet with an irregular outline.
 | `diameter` | Mean lateral diameter, Å | [800, 1120] | 300 |
 | `lumen_width` | Distance between the two faces' mid-surfaces, Å | [100, 160] | 70 |
 | `fenestrations` | Number of holes through the sac | [0, 1] | 0 |
+| `inclination` | Angle of the sheet to the xy plane, degrees | [0, 90] | 0 |
 
-The sheet's normal is tilted slightly off z and its mid-plane is bowed
-by a random quadratic and a sinusoid. Each fenestration is a hole of
+The sheet is inclined about a random axis in the xy plane. A tomogram has
+no views along the plane of the specimen, so a sheet lying in that plane
+(`inclination` 0) is almost invisible in it. The mid-plane is bowed by a
+random quadratic and a sinusoid. Each fenestration is a hole of
 130 to 180 Å radius.
 
 ### `mitochondrion`
@@ -92,8 +95,9 @@ The outer membrane is a bowed tube with rounded ends and a relief of
 surface moved in by `membrane_gap`, from which the cristae are
 subtracted: at every `crista_spacing` along the axis, a lamellar sheet of
 72 Å half-thickness across the matrix and a tube of 78 Å radius joining
-it to the boundary, the crista junction. The two membranes are separate
-surfaces and their potentials add.
+it to the boundary, the crista junction. Where neighbouring cristae meet at
+an angle the bilayer cannot take, one of them is left out. The two
+membranes are separate surfaces and their potentials add.
 
 ## Where the randomness enters
 
@@ -101,7 +105,7 @@ A seed determines an organelle in two stages.
 
 **Sizes are drawn at plan time.** Constructing a `MembraneGenerator`
 calls `plan_organelle`, which draws one value per setting, the vesicle's
-orientation and the mitochondrion's azimuth. The plan reports the extent
+orientation, the cisterna's azimuth and the mitochondrion's. The plan reports the extent
 the organelle can reach before any geometry exists, which is what sizes
 its local grid (`target_shape` when omitted) and what a tomogram uses to
 place it. The drawn values are available as `MembraneGenerator.params`

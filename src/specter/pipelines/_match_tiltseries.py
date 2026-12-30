@@ -528,8 +528,11 @@ def _write_report(report: TiltSeriesMatchReport, out_dir: str) -> None:
         "",
         "- Which molecules surround the targets, and how many targets there are. "
         "The filler is a generic cytosol, and the copies are a setting.",
-        "- Membranes and organelles. Add `[[membrane]]` tables to the tomogram "
-        "config if the field has them.",
+        "- What else the field holds: membranes, organelles, filaments, "
+        "microtubules, gold beads and carbon film. None is added. The tomogram "
+        "config takes a table for each.",
+        "- Bending of the specimen under the beam, and errors of the tilt "
+        "alignment. Neither is simulated.",
         "- The reconstruction. Reconstruct the simulated series with the software, "
         "filter and voxel size of the real one.",
         "",

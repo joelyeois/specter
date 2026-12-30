@@ -17,7 +17,9 @@ from specter.specimen.membrane._organelles import (
 _SMALLEST: dict[str, dict[str, Any]] = {
     "vesicle": dict(radius=100.0, elongation=1.2, undulation=5.0),
     "tubules": dict(radius=60.0, length=300.0, branches=1),
-    "cisterna": dict(diameter=300.0, lumen_width=70.0, fenestrations=0),
+    "cisterna": dict(
+        diameter=300.0, lumen_width=70.0, fenestrations=0, inclination=0.0
+    ),
     "mitochondrion": dict(
         radius=300.0, length=300.0, crista_spacing=180.0, membrane_gap=90.0
     ),
@@ -232,3 +234,50 @@ def test_max_radius_stops_at_the_minimum_size() -> None:
     plan = plan_organelle("vesicle", np.random.default_rng(0), max_radius=30.0)
     assert plan.params["radius"] == 60.0
     assert plan.bounding_radius > 30.0
+
+
+@pytest.mark.parametrize("inclination", [0.0, 60.0, 90.0])
+def test_a_cisterna_stands_at_its_inclination(inclination: float) -> None:
+    """The normal of the sheet is its thinnest principal axis."""
+    fields = {**_SMALLEST["cisterna"], "diameter": 500.0, "inclination": inclination}
+    plan = plan_organelle("cisterna", np.random.default_rng(4), **fields)
+    grid, surfaces = _build(plan)
+    solid = (surfaces[0] < 0).nonzero().double()
+    spread = torch.cov(solid.T)
+    normal = torch.linalg.eigh(spread).eigenvectors[:, 0]
+    angle = np.degrees(np.arccos(abs(float(normal[2]))))
+    assert angle == pytest.approx(inclination, abs=8.0)
+    # The box the plan promises holds the sheet, whichever way it stands.
+    faces = [
+        surfaces[0][0],
+        surfaces[0][-1],
+        surfaces[0][:, :, 0],
+        surfaces[0][:, :, -1],
+    ]
+    assert all(bool((face > 0).all()) for face in faces)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="built on the GPU")
+def test_colliding_cristae_do_not_reject_the_mitochondrion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A kink takes away the crista beside it, and only that."""
+    from specter.specimen.membrane import _organelles as module
+
+    fields = dict(radius=400.0, length=900.0, crista_spacing=230.0)
+    plan = plan_organelle("mitochondrion", np.random.default_rng(0), **fields)
+    lumen = [int((s < 0).sum()) for s in _build(plan)[1]]
+
+    regularise, calls = module.regularise, []
+
+    def kink_once(phi: torch.Tensor, grid: Grid, *a: Any, **k: Any) -> torch.Tensor:
+        calls.append(phi)
+        if len(calls) == 2:
+            raise module.ReachError("kink", points=torch.zeros(3, 3, device="cuda"))
+        return regularise(phi, grid, *a, **k)
+
+    monkeypatch.setattr(module, "regularise", kink_once)
+    fewer = [int((s < 0).sum()) for s in _build(plan)[1]]
+    assert len(calls) == 3
+    assert fewer[0] == lumen[0]  # the outer membrane is untouched
+    assert lumen[1] < fewer[1] < 1.6 * lumen[1]  # one crista's room, given back

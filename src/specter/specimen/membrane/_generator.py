@@ -71,6 +71,10 @@ _COARSE_SPACING = 10.0
 # 0.4 GiB per million nodes while it is regularised; past this the grid is
 # coarsened, which rounds the tightest features more.
 _MAX_COARSE_NODES = 24_000_000
+# The same on a GPU, about 11 GB of it. A mitochondrion of 170 nm radius and
+# 350 nm length then builds at 14 A rather than 20 A, where its cristae
+# collide and most are lost.
+_MAX_COARSE_NODES_GPU = 64_000_000
 # How far the bilayer's potential reaches from the mid-surface, A; the
 # margin an auto-sized output box leaves around the organelle.
 _BILAYER_MARGIN = 45.0
@@ -434,15 +438,15 @@ class MembraneGenerator:
         """Radius of a sphere about the centre holding the membranes, Å."""
         return self._plan.bounding_radius + _BILAYER_MARGIN
 
-    def _coarse_grid(self) -> Grid:
+    def _coarse_grid(self, max_nodes: int) -> Grid:
         """The grid the geometry is built on, covering the output box."""
         nz, ny, nx = self.target_shape
         box = (nx * self.voxel_size, ny * self.voxel_size, nz * self.voxel_size)
         assert self._origin_xyz is not None
         lo = tuple(float(v) for v in self._origin_xyz)
         grid = Grid(box, h=_COARSE_SPACING, lo=lo, device=self.device)
-        if grid.n_nodes > _MAX_COARSE_NODES:
-            h = _COARSE_SPACING * (grid.n_nodes / _MAX_COARSE_NODES) ** (1 / 3)
+        if grid.n_nodes > max_nodes:
+            h = _COARSE_SPACING * (grid.n_nodes / max_nodes) ** (1 / 3)
             warnings.warn(
                 f"MembraneGenerator: a {box[0]:.0f} x {box[1]:.0f} x "
                 f"{box[2]:.0f} A membrane box needs {grid.n_nodes:,} geometry "
@@ -452,6 +456,25 @@ class MembraneGenerator:
             )
             grid = Grid(box, h=h, lo=lo, device=self.device)
         return grid
+
+    def _build_surfaces(self) -> tuple[Grid, list[torch.Tensor]]:
+        """The working grid and the membranes on it, redrawn until none kinks."""
+        on_gpu = self.device.type == "cuda"
+        grid = self._coarse_grid(_MAX_COARSE_NODES_GPU if on_gpu else _MAX_COARSE_NODES)
+        attempt = 0
+        while True:
+            rng = np.random.default_rng(derive_seed(self._base_seed, 1 + attempt))
+            try:
+                return grid, self._plan.build(grid, rng)
+            except ReachError:
+                attempt += 1
+                if attempt == _BUILD_ATTEMPTS:
+                    raise
+            except torch.cuda.OutOfMemoryError:
+                if grid.n_nodes <= _MAX_COARSE_NODES:
+                    raise
+                torch.cuda.empty_cache()
+                grid = self._coarse_grid(_MAX_COARSE_NODES)
 
     def generate(self) -> torch.Tensor:
         """
@@ -486,18 +509,7 @@ class MembraneGenerator:
         # which is where `clip_insert_bounds` puts a local grid's insertion
         # point.
         self._origin_xyz = _centred_origin_xyz(self.target_shape, self.voxel_size)
-        grid = self._coarse_grid()
-
-        surfaces: list[torch.Tensor] | None = None
-        for attempt in range(_BUILD_ATTEMPTS):
-            rng = np.random.default_rng(derive_seed(self._base_seed, 1 + attempt))
-            try:
-                surfaces = self._plan.build(grid, rng)
-                break
-            except ReachError:
-                if attempt == _BUILD_ATTEMPTS - 1:
-                    raise
-        assert surfaces is not None
+        grid, surfaces = self._build_surfaces()
 
         outer = surfaces[0]
         self.field = MembraneField(

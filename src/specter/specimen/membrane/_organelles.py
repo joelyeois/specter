@@ -28,7 +28,7 @@ from scipy.spatial.transform import Rotation
 
 from ..._scalar_range import parse_scalar_or_range
 from ...options import MembraneKind
-from ._geometry import Grid, regularise
+from ._geometry import Grid, ReachError, regularise
 from ._primitives import (
     ellipsoid,
     nested,
@@ -62,6 +62,7 @@ ORGANELLE_DEFAULTS: dict[str, dict[str, Any]] = {
         "diameter": [800.0, 1120.0],
         "lumen_width": [100.0, 160.0],
         "fenestrations": [0, 1],
+        "inclination": [0.0, 90.0],
     },
     "mitochondrion": {
         "radius": [470.0, 560.0],
@@ -84,6 +85,7 @@ _MINIMUM: dict[str, float] = {
     "diameter": 300.0,
     "lumen_width": 70.0,
     "fenestrations": 0,
+    "inclination": 0.0,
     "crista_spacing": 180.0,
     "membrane_gap": 90.0,
 }
@@ -210,6 +212,12 @@ def _plan_cisterna(p: dict[str, float], rng: np.random.Generator) -> OrganellePl
     r, half = p["diameter"] / 2, p["lumen_width"] / 2
     n_holes = int(p["fenestrations"])
     sag = 0.3 * r
+    # Angle of the sheet to the xy plane, about a random axis in that plane.
+    # A sheet lying in it is all but invisible in a tomogram, which has no
+    # views along its plane.
+    turn = Rotation.from_euler(
+        "xz", [math.radians(p["inclination"]), rng.uniform(0, 2 * math.pi)]
+    ).as_matrix()
 
     def build(grid: Grid, rng: np.random.Generator) -> list[torch.Tensor]:
         k = np.clip(rng.normal(size=3), -1.5, 1.5)
@@ -222,15 +230,18 @@ def _plan_cisterna(p: dict[str, float], rng: np.random.Generator) -> OrganellePl
             (*rng.uniform(-0.45 * r, 0.45 * r, 2), float(rng.uniform(130, 180)))
             for _ in range(n_holes)
         ]
-        rot = rot_to([rng.normal() * 0.2, rng.normal() * 0.2, 1])
         outline = wobbly(r, rng, amp=0.22)
-        phi = sheet(grid, (0, 0, 0), rot, outline, half, bend, holes)
+        phi = sheet(grid, (0, 0, 0), turn, outline, half, bend, holes)
         return [regularise(phi, grid)]
 
     lateral = 1.3 * r + half + 20
-    half_extent = np.array([lateral, lateral, 0.2 * lateral + 0.6 * sag + half + 30])
+    flat = np.array([lateral, lateral, 0.6 * sag + half + 30])
     return OrganellePlan(
-        "cisterna", p, half_extent, build, float(np.hypot(lateral, half_extent[2]))
+        "cisterna",
+        p,
+        np.abs(turn) @ flat,
+        build,
+        float(np.hypot(lateral, flat[2])),
     )
 
 
@@ -249,21 +260,40 @@ def _plan_mitochondrion(p: dict[str, float], rng: np.random.Generator) -> Organe
         )
         body = tube(grid, ctrl @ frame.T, radius)
         outer = regularise(undulate(body, grid, rng, 20.0, 600.0), grid)
-        parts = []
+        cristae, centres = [], []
         for x in np.arange(-half_length + 60, half_length, spacing):
             tilt = rot_to([1, rng.normal() * 0.2, rng.normal() * 0.2])
             ang = rng.uniform(0, 2 * np.pi)
             e = np.array([math.cos(ang), math.sin(ang), 0])
             ctr = np.array([x, 0, 0]) + tilt @ (e * rng.uniform(60, 160))
             lamella = wobbly(max(crista_radius - rng.uniform(0, 70), 90), rng, amp=0.15)
-            parts.append(sheet(grid, frame @ ctr, frame @ tilt, lamella, 72.0))
+            plate = sheet(grid, frame @ ctr, frame @ tilt, lamella, 72.0)
             # The crista junction: a tube from the lamella to the boundary.
             junction = [ctr + tilt @ (e * f * radius) for f in (0.25, 0.75, 1.3)]
-            parts.append(tube(grid, np.array(junction) @ frame.T, 78.0))
-        boundary = outer + gap
-        if parts:
-            boundary = subtract(boundary, union(*parts))
-        return [outer, regularise(boundary, grid)]
+            cristae.append(union(plate, tube(grid, np.array(junction) @ frame.T, 78.0)))
+            centres.append(frame @ ctr)
+        # Neighbouring cristae can meet at an angle no bilayer can take. Those
+        # nearest the kinks go, but not two neighbours in one pass, since
+        # taking away either parts them. A long mitochondrion has some twenty
+        # cristae, so redrawing them all until none meets would hardly end.
+        while True:
+            boundary = outer + gap
+            if cristae:
+                boundary = subtract(boundary, union(*cristae))
+            try:
+                return [outer, regularise(boundary, grid)]
+            except ReachError as error:
+                if not cristae or error.points is None:
+                    raise
+                kinks = error.points.double().cpu().numpy()
+                away = np.linalg.norm(kinks[:, None] - np.array(centres), axis=2)
+                count = np.bincount(away.argmin(1), minlength=len(centres))
+                drop: set[int] = set()
+                for k in np.argsort(-count, kind="stable"):
+                    if count[k] and not {int(k) - 1, int(k) + 1} & drop:
+                        drop.add(int(k))
+                cristae = [c for k, c in enumerate(cristae) if k not in drop]
+                centres = [c for k, c in enumerate(centres) if k not in drop]
 
     # A capsule: the body's radius, its bow and its undulation about the axis.
     across = radius + 135 + 60

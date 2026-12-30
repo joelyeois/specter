@@ -58,7 +58,8 @@ filler_from_pei2016 = true
 #   vesicle        radius, elongation (long over short axis), undulation
 #                  (surface relief), layers (nested bilayers)
 #   tubules        radius, length (of each branch), branches
-#   cisterna       diameter, lumen_width, fenestrations (holes through it)
+#   cisterna       diameter, lumen_width, fenestrations (holes through it),
+#                  inclination (degrees from the xy plane)
 #   mitochondrion  radius, length (of the straight part), crista_spacing,
 #                  membrane_gap (outer to inner membrane)
 # Omit every table for a membrane-free volume; the whole box is then one

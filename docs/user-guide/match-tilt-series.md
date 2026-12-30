@@ -1,7 +1,8 @@
 # Match a recorded tilt series
 
 `specter match tiltseries` derives a tomogram and a tilt-series simulation
-from a recorded tilt series. It measures the dose each image detected, the
+from a recorded tilt series. It matches how the series was recorded and how
+thick the specimen is, not what the specimen contains. It measures the dose each image detected, the
 acquisition order and the thickness of the specimen, and writes the two
 configs that `specter build tomogram` and `specter simulate tiltseries` run.
 It uses no particle positions and runs no simulation.
@@ -100,8 +101,12 @@ image 0.77. At 50° they hold 0.59 and 0.48.
   the lamella absorb as well. The matched dose accounts for them near zero
   tilt only, so the simulated images at high tilt are too bright. The report
   gives the thickness of everything that absorbs beside the measured one.
-- **Composition.** Neither the molecules around the targets nor the number of
-  targets is measured. Membranes and organelles are not added.
+- **Contents.** Neither the molecules around the targets nor the number of
+  targets is measured. Membranes, organelles, filaments, microtubules, gold
+  beads and carbon film are not detected and not added. The tomogram config
+  takes a table for each.
+- **Deformation.** Bending of the specimen under the beam and errors of the tilt
+  alignment are not measured and not simulated.
 - **Defocus.** The defocus is not measured. Without `--defocus` the
   acquisition target is used, with a warning.
 - **Phase plate.** The phase shift is a setting, and its change over a series

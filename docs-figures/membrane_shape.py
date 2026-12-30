@@ -59,15 +59,19 @@ def figure_kinds() -> None:
     """The four organelle kinds at their default settings: the outermost
     membrane's mid-surface above, a central slice of the rendered potential
     below."""
-    # The plane each kind is cut in: the cisterna is a sheet lying in xy,
-    # so only a section along z shows its two faces.
+    # The plane each kind is cut in: the cisterna is drawn lying in xy, so
+    # only a section along z shows its two faces.
     cut_axis = {"vesicle": 0, "tubules": 0, "cisterna": 1, "mitochondrion": 0}
     fig = plt.figure(figsize=(13.0, 6.6))
     for col, kind in enumerate(ORGANELLE_DEFAULTS):
         _sync()
         start = time.perf_counter()
         gen = MembraneGenerator(
-            voxel_size=VOXEL_SIZE, kind=kind, device=DEVICE, seed=SEED
+            voxel_size=VOXEL_SIZE,
+            kind=kind,
+            device=DEVICE,
+            seed=SEED,
+            **({"inclination": 0.0} if kind == "cisterna" else {}),
         )
         volume = gen.generate()
         _sync()

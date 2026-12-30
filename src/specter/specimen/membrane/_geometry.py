@@ -548,7 +548,16 @@ def _roll(phi: torch.Tensor, grid: Grid, r: float, smooth: float) -> torch.Tenso
 
 
 class ReachError(ValueError):
-    """A membrane's reach stayed below the accepted minimum after repair."""
+    """
+    A membrane's reach stayed below the accepted minimum after repair.
+
+    `points` holds the positions ``(N, 3)`` in Å where it did, so that a
+    caller can take away what crowds them.
+    """
+
+    def __init__(self, message: str, points: torch.Tensor | None = None) -> None:
+        super().__init__(message)
+        self.points = points
 
 
 def regularise(
@@ -609,13 +618,15 @@ def regularise(
         k = 2 * int(math.ceil(r / grid.h)) + 1
         shift = F.max_pool3d(shift, k, 1, k // 2) - F.max_pool3d(-shift, k, 1, k // 2)
         e = _roll(e + 1.5 * r * blur(shift[0, 0], 1.5), grid, r, smooth)
-    _, _, out, inn = reach(e, grid)
+    p, _, out, inn = reach(e, grid)
     if out.numel():
-        worst = float(torch.minimum(out, inn).min())
+        smallest = torch.minimum(out, inn)
+        worst = float(smallest.min())
         if worst < min_reach:
             raise ReachError(
                 f"membrane reach {worst:.1f} A is below {min_reach} A "
-                f"after {rounds} repairs"
+                f"after {rounds} repairs",
+                points=p[smallest < min_reach],
             )
     return e
 

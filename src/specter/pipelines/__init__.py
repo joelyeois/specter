@@ -1,7 +1,12 @@
 from ._ctf_refinement import run_ctf_refinement
 from ._ice import run_build_ice_cache
 from ._match import run_match
-from ._match_tiltseries import TiltSeriesMatchReport, run_match_tiltseries
+from ._match_tiltseries import (
+    TiltDatasetMatchReport,
+    TiltSeriesMatchReport,
+    run_match_tilt_dataset,
+    run_match_tiltseries,
+)
 from ._micrograph import run_micrograph
 from ._particles import run_particle_stack
 from ._pose_refinement import run_pose_refinement
@@ -16,11 +21,13 @@ from ._tomogram import (
 )
 
 __all__ = [
+    "TiltDatasetMatchReport",
     "TiltSeriesMatchReport",
     "run_build_ice_cache",
     "run_build_potential",
     "run_ctf_refinement",
     "run_match",
+    "run_match_tilt_dataset",
     "run_match_tiltseries",
     "run_micrograph",
     "run_particle_stack",

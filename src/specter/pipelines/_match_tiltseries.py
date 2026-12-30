@@ -8,9 +8,11 @@ report where each value came from.
 from __future__ import annotations
 
 import dataclasses
+import glob
 import logging
 import math
 import os
+import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,11 +35,13 @@ from specter.match import (
     dumps_toml,
     fit_loss_law,
     mean_counts,
+    read_defocus,
     read_mdoc,
     slab_thickness,
 )
 from specter.potential import INELASTIC_MFP_PROTEIN_A, ice_inelastic_mfp
 from specter.progress import console, section
+from specter.random_seed import derive_seed
 from specter.specimen._filler_tables import CRYOETSIM_RIBOSOME_CODES
 
 from ._common import _tracked_output_dir
@@ -51,8 +55,19 @@ _FILLER_OCCUPANCY = 1.0
 _DOSE_TOLERANCE = 0.25
 #: Range of `detected_dose_from_noise`'s flatness that shot noise falls in.
 _FLAT = (0.85, 1.15)
+#: The settings that name a file of one series, `{name}` standing for it.
+_INPUTS = ("stack_path", "mdoc_path", "tilt_path", "tomogram_path", "defocus_path")
 #: Phosphorus atoms above which a structure is taken for a ribosome.
 _RIBOSOME_PHOSPHORUS = 1000
+
+
+#: What the report says no measurement covers.
+_NOT_MEASURED = (
+    "Which molecules surround the targets, and how many targets there are. The filler is a generic cytosol, and the copies are a setting.",
+    "What else the field holds: membranes, organelles, filaments, microtubules, gold beads and carbon film. None is added. The tomogram config takes a table for each.",
+    "Bending of the specimen under the beam, and errors of the tilt alignment. Neither is simulated.",
+    "The reconstruction. Reconstruct the simulated series with the software, filter and voxel size of the real one.",
+)
 
 
 @dataclass
@@ -76,6 +91,9 @@ class TiltSeriesMatchReport:
     attenuation_length: float
     defocus: float
     pixel_size: float
+    voltage: float
+    protein_mfp: float
+    frames: float | None = None
     excluded_filler: list[str] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -105,68 +123,81 @@ def run_match_tiltseries(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport
         If the images cannot be given tilt angles or a pixel size, or if
         neither the dose, the thickness nor the defocus can be found.
     """
-    import mrcfile
-
     validate_config(config)
     specter.set_verbosity(logging.INFO)
     with _tracked_output_dir(config, "match_tiltseries") as out_dir:
         os.makedirs(out_dir, exist_ok=True)
-        warnings: list[str] = []
-        sources: dict[str, str] = {}
-        mdoc = read_mdoc(config.mdoc_path) if config.mdoc_path else Mdoc()
-        with mrcfile.mmap(config.stack_path, mode="r", permissive=True) as mrc:
-            stack = mrc.data if mrc.data.ndim == 3 else mrc.data[None]
-            pixel_size = _pixel_size(config, mdoc, float(mrc.voxel_size.x), sources)
-            order, angles = _acquisition_order(config, mdoc, len(stack), warnings)
-            section("Measuring the tilt images")
-            detected, noise = _detected_doses(
-                config, mdoc, stack, order, angles, pixel_size, sources, warnings
-            )
-        for a, d in zip(angles, detected, strict=True):
-            if not d > 0:
-                raise ValueError(f"the image at {a:g} degrees has no counts")
-
-        voltage = config.voltage or mdoc.value("Voltage") or 300.0
-        ice = ice_inelastic_mfp(voltage)
-        protein = ice * INELASTIC_MFP_PROTEIN_A / ice_inelastic_mfp(300.0)
-        length = 1.0 / ((1 - _PACKED_FRACTION) / ice + _PACKED_FRACTION / protein)
-        law = None
-        if len(angles) >= 7 and np.ptp(angles) >= 30.0:
-            law = fit_loss_law(np.array(angles), np.array(detected))
-        section("Measuring the specimen")
-        thickness, slab = _thickness(config, law, length, sources, warnings)
-        dose = _incident_dose(config, angles, detected, thickness, length, sources)
-        recorded = mdoc.value("ExposureDose")
-        if recorded and abs(recorded / dose - 1.0) > _DOSE_TOLERANCE:
-            warnings.append(
-                f"The .mdoc records {recorded:.2f} e-/A^2 per tilt, "
-                f"{recorded / dose:.1f} times what the images show ({dose:.2f}). "
-                "The matched config uses the images'."
-            )
-        defocus = _defocus(config, mdoc, sources, warnings)
-        excluded = _excluded_filler(config, warnings)
-
-        report = TiltSeriesMatchReport(
-            angles=angles,
-            detected=detected,
-            noise_dose=noise,
-            dose=dose,
-            recorded_dose=recorded,
-            thickness=thickness,
-            slab=slab,
-            law=law,
-            attenuation_length=length,
-            defocus=defocus,
-            pixel_size=pixel_size,
-            excluded_filler=excluded,
-            sources=sources,
-            warnings=warnings,
-        )
-        frames = mdoc.value("NumSubFrames")
-        _write_configs(config, report, voltage, protein, frames, out_dir)
+        report = _measure(config)
+        report.excluded_filler = _excluded_filler(config, report.warnings)
+        _write_configs(config, report, out_dir)
         _write_report(report, out_dir)
         _print_summary(report)
     return report
+
+
+def _measure(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport:
+    """Everything one recorded series says about itself."""
+    import mrcfile
+
+    _require_files(config)
+    warnings: list[str] = []
+    sources: dict[str, str] = {}
+    mdoc = read_mdoc(config.mdoc_path) if config.mdoc_path else Mdoc()
+    with mrcfile.mmap(config.stack_path, mode="r", permissive=True) as mrc:
+        stack = mrc.data if mrc.data.ndim == 3 else mrc.data[None]
+        pixel_size = _pixel_size(config, mdoc, float(mrc.voxel_size.x), sources)
+        order, angles = _acquisition_order(config, mdoc, len(stack), warnings)
+        section("Measuring the tilt images")
+        detected, noise = _detected_doses(
+            config, mdoc, stack, order, angles, pixel_size, sources, warnings
+        )
+    for a, d in zip(angles, detected, strict=True):
+        if not d > 0:
+            raise ValueError(f"the image at {a:g} degrees has no counts")
+
+    voltage = config.voltage or mdoc.value("Voltage") or 300.0
+    ice = ice_inelastic_mfp(voltage)
+    protein = ice * INELASTIC_MFP_PROTEIN_A / ice_inelastic_mfp(300.0)
+    length = 1.0 / ((1 - _PACKED_FRACTION) / ice + _PACKED_FRACTION / protein)
+    law = None
+    if len(angles) >= 7 and np.ptp(angles) >= 30.0:
+        law = fit_loss_law(np.array(angles), np.array(detected))
+    section("Measuring the specimen")
+    thickness, slab = _thickness(config, law, length, sources, warnings)
+    dose = _incident_dose(config, angles, detected, thickness, length, sources)
+    recorded = mdoc.value("ExposureDose")
+    if recorded and abs(recorded / dose - 1.0) > _DOSE_TOLERANCE:
+        warnings.append(
+            f"The .mdoc records {recorded:.2f} e-/A^2 per tilt, "
+            f"{recorded / dose:.1f} times what the images show ({dose:.2f}). "
+            "The matched config uses the images'."
+        )
+    return TiltSeriesMatchReport(
+        angles=angles,
+        detected=detected,
+        noise_dose=noise,
+        dose=dose,
+        recorded_dose=recorded,
+        thickness=thickness,
+        slab=slab,
+        law=law,
+        attenuation_length=length,
+        defocus=_defocus(config, mdoc, sources, warnings),
+        pixel_size=pixel_size,
+        voltage=voltage,
+        protein_mfp=protein,
+        frames=mdoc.value("NumSubFrames"),
+        sources=sources,
+        warnings=warnings,
+    )
+
+
+def _require_files(config: TiltSeriesMatchConfig) -> None:
+    """Name the first input that does not exist, before any is read."""
+    for name in _INPUTS:
+        value = getattr(config, name)
+        if value is not None and not os.path.isfile(value):
+            raise ValueError(f"{name}={value!r} does not exist")
 
 
 def _pixel_size(
@@ -350,28 +381,41 @@ def _defocus(
     if config.defocus:
         sources["defocus"] = "--defocus"
         return float(config.defocus)
+    if config.defocus_path:
+        sources["defocus"] = "CTF fit, median over the tilts"
+        return float(np.median(read_defocus(config.defocus_path)))
     target = mdoc.value("TargetDefocus")
     if not target:
         raise ValueError("no defocus: pass --defocus from a CTF fit of the series")
     sources["defocus"] = ".mdoc target"
     warnings.append(
         f"The defocus is the .mdoc's target ({abs(target):g} um), not a "
-        "measurement. Pass --defocus from a CTF fit."
+        "measurement. Pass --defocus or --defocus_path from a CTF fit."
     )
     return abs(target) * 1e4
 
 
-def _targets(config: TiltSeriesMatchConfig) -> list[str]:
+def _targets(config: TiltSeriesMatchConfig) -> list[tuple[str, int]]:
+    """Each target and its copies: ``code``, or ``code:copies``."""
     value = config.targets
     names = value.split(",") if isinstance(value, str) else list(value or [])
-    return [n.strip() for n in names if n.strip()]
+    targets = []
+    for name in (n.strip() for n in names if n.strip()):
+        source, colon, copies = name.rpartition(":")
+        if colon and copies.isdigit():
+            if int(copies) == 0:
+                raise ValueError(f"targets: {name!r} asks for no copies")
+            targets.append((source, int(copies)))
+        else:
+            targets.append((name, config.target_copies))
+    return targets
 
 
 def _excluded_filler(config: TiltSeriesMatchConfig, warnings: list[str]) -> list[str]:
     """Filler species that would be unlabelled copies of a target."""
     from specter.pdb import PDB
 
-    targets = _targets(config)
+    targets = [source for source, _ in _targets(config)]
     excluded = {t.upper() for t in targets if len(t) == 4}
     for target in targets:
         pdb = PDB(target, compute_atom_species=False)
@@ -389,10 +433,9 @@ def _excluded_filler(config: TiltSeriesMatchConfig, warnings: list[str]) -> list
 def _write_configs(
     config: TiltSeriesMatchConfig,
     report: TiltSeriesMatchReport,
-    voltage: float,
-    protein_mfp: float,
-    frames: float | None,
     out_dir: str,
+    copies_scale: float = 1.0,
+    build_dir: str | None = None,
 ) -> None:
     """Write both TOML files and record their paths in `report`."""
     voxel = config.voxel_size or 2.0 * report.pixel_size
@@ -413,22 +456,25 @@ def _write_configs(
         },
         "targets": {
             "targets": [
-                {"pdb_source": t, "n_copies": config.target_copies}
-                for t in _targets(config)
+                {"pdb_source": t, "n_copies": max(1, round(n * copies_scale))}
+                for t, n in _targets(config)
             ]
         },
         "filler": {
             "filler_from_cryoetsim": True,
             "filler_table_exclude": report.excluded_filler or None,
         },
+        "output": {"output_dir": build_dir},
     }
     known = config.detector_model != "unknown"
     series: dict[str, dict[str, Any]] = {
         "specimen": {"voxel_size": voxel},
         "microscope": {
-            "voltage": voltage,
+            "voltage": report.voltage,
             "dose_per_tilt": round(report.dose, 3),
-            "n_frames": int(frames) if frames and frames >= 1 else None,
+            "n_frames": int(report.frames)
+            if report.frames and report.frames >= 1
+            else None,
             "dose_envelope": True,
             "dose_envelope_target": "specimen",
         },
@@ -437,7 +483,7 @@ def _write_configs(
         "tilt_geometry": {"tilt_angles": report.angles, "tilt_axis": "y"},
         "absorption": {
             "absorption_model": "inelastic_mfp",
-            "inelastic_mfp_specimen": round(protein_mfp, 1),
+            "inelastic_mfp_specimen": round(report.protein_mfp, 1),
         },
         "detector": {
             "detector_model": config.detector_model if known else "none",
@@ -522,19 +568,8 @@ def _write_report(report: TiltSeriesMatchReport, out_dir: str) -> None:
     lines += [f"| {q} | {v} | {s} |" for q, v, s in _summary_rows(report)]
     if report.warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in report.warnings]
+    lines += ["", "## Not measured", ""] + [f"- {item}" for item in _NOT_MEASURED]
     lines += [
-        "",
-        "## Not measured",
-        "",
-        "- Which molecules surround the targets, and how many targets there are. "
-        "The filler is a generic cytosol, and the copies are a setting.",
-        "- What else the field holds: membranes, organelles, filaments, "
-        "microtubules, gold beads and carbon film. None is added. The tomogram "
-        "config takes a table for each.",
-        "- Bending of the specimen under the beam, and errors of the tilt "
-        "alignment. Neither is simulated.",
-        "- The reconstruction. Reconstruct the simulated series with the software, "
-        "filter and voxel size of the real one.",
         "",
         "Matching these settings does not guarantee that a particle picker which "
         "does well on the simulation does as well on the data.",
@@ -569,3 +604,205 @@ def _print_summary(report: TiltSeriesMatchReport) -> None:
         console.print(f"  [yellow]![/yellow] {warning}")
     console.print(f"  [green]✓[/green] {report.tomogram_config}")
     console.print(f"  [green]✓[/green] {report.tiltseries_config}")
+
+
+@dataclass
+class TiltDatasetMatchReport:
+    """
+    What `run_match_tilt_dataset` measured, and what it wrote.
+
+    ``series`` maps each series' name to its own report, ``failed`` the ones
+    that could not be measured to the reason, and ``draws`` lists the written
+    pairs of configs as ``(directory, series the tilts and dose came from,
+    thickness in Å, defocus in Å)``.
+    """
+
+    series: dict[str, TiltSeriesMatchReport]
+    failed: dict[str, str]
+    draws: list[tuple[str, str, float, float]]
+    script: str = ""
+
+
+def _series_configs(
+    config: TiltSeriesMatchConfig,
+) -> dict[str, TiltSeriesMatchConfig]:
+    """One single-series config per name found where `stack_path` has ``{name}``."""
+    if config.stack_path.count("{name}") != 1:
+        raise ValueError("--stack_path needs {name} exactly once")
+    for path_name in _INPUTS[1:]:
+        value = getattr(config, path_name)
+        if value is not None and "{name}" not in value:
+            raise ValueError(f"--{path_name} needs {{name}} too: one file per series")
+    before, after = config.stack_path.split("{name}")
+    found = {}
+    for path in sorted(glob.glob(glob.escape(before) + "*" + glob.escape(after))):
+        name = path[len(before) : len(path) - len(after)]
+        if name:
+            files = {k: getattr(config, k) for k in _INPUTS}
+            found[name] = dataclasses.replace(
+                config,
+                **{k: v and v.replace("{name}", name) for k, v in files.items()},
+            )
+    if not found:
+        raise ValueError(f"no file matches --stack_path {config.stack_path!r}")
+    return found
+
+
+def run_match_tilt_dataset(config: TiltSeriesMatchConfig) -> TiltDatasetMatchReport:
+    """
+    Derive simulations that span a dataset of recorded tilt series.
+
+    Every series is measured as `run_match_tiltseries` measures one. Each
+    pair of configs then takes its tilts and dose from one series, all of them
+    in turn, and draws its thickness and defocus uniformly between the
+    smallest and largest measured: a set of tomograms the recorded ones lie
+    within, not copies of them.
+
+    Parameters
+    ----------
+    config : TiltSeriesMatchConfig
+        Run configuration, with ``{name}`` in ``stack_path`` and in every
+        other path given.
+
+    Returns
+    -------
+    TiltDatasetMatchReport
+        Also written to the run directory: a pair of configs per tomogram
+        under ``configs/``, ``simulate.sh`` to run them all,
+        ``dataset_report.md`` and each series' own report under ``series/``.
+
+    Raises
+    ------
+    ValueError
+        If the paths name no series, or none could be measured.
+    """
+    validate_config(config)
+    specter.set_verbosity(logging.INFO)
+    singles = _series_configs(config)
+    with _tracked_output_dir(config, "match_tiltseries") as out_dir:
+        out_dir = os.path.abspath(out_dir)
+        series: dict[str, TiltSeriesMatchReport] = {}
+        failed: dict[str, str] = {}
+        shared: list[str] = []
+        excluded = _excluded_filler(config, shared)
+        for name, single in singles.items():
+            section(name)
+            try:
+                report = _measure(single)
+            except ValueError as error:
+                failed[name] = str(error)
+                console.print(f"  [yellow]![/yellow] left out: {error}")
+                continue
+            series[name] = report
+            report.excluded_filler = excluded
+            where = os.path.join(out_dir, "series", name)
+            os.makedirs(where, exist_ok=True)
+            _write_configs(single, report, where)
+            _write_report(report, where)
+        if not series:
+            raise ValueError(
+                "no series could be measured: "
+                + "; ".join(f"{n}: {e}" for n, e in failed.items())
+            )
+        result = TiltDatasetMatchReport(series, failed, [])
+        _write_draws(config, result, out_dir)
+        _write_dataset_report(result, shared, out_dir)
+        section("Matched")
+        console.print(f"  {len(series)} series measured, {len(failed)} left out")
+        console.print(f"  [green]✓[/green] {len(result.draws)} pairs of configs")
+        console.print(f"  [green]✓[/green] {result.script}")
+    return result
+
+
+def _write_draws(
+    config: TiltSeriesMatchConfig, result: TiltDatasetMatchReport, out_dir: str
+) -> None:
+    """Draw and write every pair of configs, and the script that runs them."""
+    seed = config.seed or 0
+    rng = np.random.default_rng(seed)
+    names = sorted(result.series)
+    thick = np.array([result.series[n].thickness for n in names])
+    defocus = np.array([result.series[n].defocus for n in names])
+    commands = []
+    turn: list[str] = []
+    for i in range(config.n_tomograms):
+        if not turn:
+            turn = [names[k] for k in rng.permutation(len(names))]
+        source = turn.pop()
+        t = float(rng.uniform(thick.min(), thick.max()))
+        d = float(rng.uniform(defocus.min(), defocus.max()))
+        draw = dataclasses.replace(
+            result.series[source],
+            thickness=t,
+            defocus=d,
+            sources={
+                "tilts and dose": f"measured on {source}",
+                "thickness and defocus": f"drawn from what {len(names)} series span",
+            },
+        )
+        name = f"{i + 1:04d}"
+        where = os.path.join(out_dir, "configs", name)
+        os.makedirs(where, exist_ok=True)
+        target = os.path.join(out_dir, "simulated", name)
+        _write_configs(
+            config, draw, where, t / float(np.median(thick)), build_dir=target
+        )
+        result.draws.append((where, source, t, d))
+        commands.append(
+            f"specter simulate tiltseries --config {shlex.quote(draw.tiltseries_config)}"
+            f" --tomogram_config {shlex.quote(draw.tomogram_config)}"
+            f" --output_dir {shlex.quote(target)}"
+            f" --seed {derive_seed(seed, i) % 2**31}"
+        )
+    result.script = os.path.join(out_dir, "simulate.sh")
+    with open(result.script, "w") as fh:
+        fh.write(
+            "#!/bin/bash\n# One line per tomogram: split them over devices freely.\n"
+        )
+        fh.write("set -e\n" + "\n".join(commands) + "\n")
+    os.chmod(result.script, 0o755)
+
+
+def _write_dataset_report(
+    result: TiltDatasetMatchReport, shared: list[str], out_dir: str
+) -> None:
+    """Write ``dataset_report.md``: the series, what they span, what is missing."""
+    reports = result.series
+    lines = [
+        "# Tilt series dataset match",
+        "",
+        "| Series | Thickness (nm) | Dose per tilt (e-/A^2) | Recorded dose | "
+        "Defocus (um) | Tilts |",
+        "|---|---|---|---|---|---|",
+    ]
+    for name, r in sorted(reports.items()):
+        recorded = f"{r.recorded_dose:.2f}" if r.recorded_dose else "-"
+        lines.append(
+            f"| {name} | {r.thickness / 10:.0f} | {r.dose:.2f} | {recorded} | "
+            f"{r.defocus / 1e4:.2f} | {len(r.angles)}, {min(r.angles):.0f} to "
+            f"{max(r.angles):.0f} |"
+        )
+    thick = [r.thickness / 10 for r in reports.values()]
+    focus = [r.defocus / 1e4 for r in reports.values()]
+    lines += [
+        "",
+        f"The {len(result.draws)} pairs of configs take their tilts and dose from one "
+        "series each, all in turn. Thickness is drawn uniformly from "
+        f"{min(thick):.0f} to {max(thick):.0f} nm and defocus from {min(focus):.2f} to "
+        f"{max(focus):.2f} um.",
+    ]
+    if len(reports) < 5:
+        shared.append(
+            f"Only {len(reports)} series were measured. The simulations span no more "
+            "than they do."
+        )
+    notes = dict.fromkeys(shared)
+    for name, r in sorted(reports.items()):
+        for w in r.warnings:
+            notes[f"{name}: {w}"] = None
+    notes.update({f"{n} was left out: {why}": None for n, why in result.failed.items()})
+    if notes:
+        lines += ["", "## Warnings", ""] + [f"- {n}" for n in notes]
+    lines += ["", "## Not measured", ""] + [f"- {item}" for item in _NOT_MEASURED]
+    with open(os.path.join(out_dir, "dataset_report.md"), "w") as fh:
+        fh.write("\n".join(lines) + "\n")

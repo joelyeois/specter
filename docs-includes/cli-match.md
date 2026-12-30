@@ -104,6 +104,8 @@ Measures a recorded tilt series: the dose each image detected, from its counts a
 
 Writes a matched_tomogram.toml for `specter build tomogram` and a matched_tiltseries.toml for `specter simulate tiltseries`, with a report of where each value came from and what was not measured.
 
+With {name} in --stack_path it measures every series of a dataset and writes --n_tomograms pairs of configs that span them.
+
 Every setting is a flag below and a key of the same name in a TOML file (--config). A flag overrides the file, and a setting given in neither takes the default shown; one marked [required] has none.
 
 ```text
@@ -120,17 +122,18 @@ specter match tiltseries [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--stack_path` | `TEXT` | _required_ | The recorded tilt series (.st, .mrc, .mrcs): sums of counted frames, one image per tilt, at the recorded pixel. Neither binned, filtered, dose-weighted nor aligned, because the dose is read from its noise. |
+| `--stack_path` | `TEXT` | _required_ | The recorded tilt series (.st, .mrc, .mrcs): sums of counted frames, one image per tilt, at the recorded pixel. Neither binned, filtered, dose-weighted nor aligned, because the dose is read from its noise. Write {name} for the part that differs between series, as in 'stacks/{name}.st', to match a whole dataset; the other paths then take the same {name}. |
 | `--mdoc_path` | `TEXT` | _none_ | The series' SerialEM .mdoc. Supplies the acquisition order, tilt angles, pixel size, voltage, recorded dose, counts per electron and target defocus. |
 | `--tilt_path` | `TEXT` | _none_ | Text file with one tilt angle per image of the stack (.rawtlt, .tlt). Needed when the stack is not in the .mdoc's order or lacks tilts it lists. Unset: the stack is in the .mdoc's order. |
 | `--tomogram_path` | `TEXT` | _none_ | A reconstruction of the series, with empty space above and below the specimen, for its thickness. Unset, with no --thickness: the thickness is read from how the counts fall with tilt, which also counts ice and coating and so reads high. |
+| `--defocus_path` | `TEXT` | _none_ | The defocus a CTF fit gave each tilt: an IMOD .defocus, an AreTomo3 _CTF.txt or a CTFFIND .txt. Its median is used. |
 
 **Acquisition**{ #specter-match-tiltseries-acquisition }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--detector_model` | `unknown` \| `perfect` \| `k3_300kv` \| `k3_200kv` \| `k2_300kv` \| `falcon4i_300kv` \| `falcon4i_200kv` \| `falcon3ec_300kv` | `unknown` | Detector the data were recorded on. Supplies the MTF and DQE(0). 'unknown' applies neither, and the matched dose is then the dose detected rather than the dose incident. |
-| `--defocus` | `FLOAT` | _none_ | Defocus in Angstrom (positive = underfocus), from a CTF fit of the series. Unset takes the .mdoc's target, which the microscope can miss by half a micrometre or more. |
+| `--defocus` | `FLOAT` | _none_ | Defocus in Angstrom (positive = underfocus), from a CTF fit of the series. Replaces --defocus_path. With neither, it is the .mdoc's target, which the microscope can miss by half a micrometre or more. |
 | `--phase_shift_rad` | `FLOAT` | `0.0` | Phase shift of a phase plate, in radians. 0 = no plate. |
 | `--voltage` | `FLOAT` | _none_ | Accelerating voltage in kV. Unset takes the .mdoc's, else 300. |
 | `--pixel_size` | `FLOAT` | _none_ | Pixel size of the stack in Angstrom. Unset takes the .mdoc's, else the stack's header. |
@@ -140,8 +143,8 @@ specter match tiltseries [OPTIONS]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| `--targets` | `TEXT` | _none_ | Particles to pick, as PDB codes or local model files separated by commas (a list in a TOML config). They are placed first and written to the pick files. Unset: the crowded background alone. |
-| `--target_copies` | `INTEGER` | `100` | Copies of each target in the field of view. Not measured: the number in the data is what picking is meant to find. |
+| `--targets` | `TEXT` | _none_ | Particles to pick, as PDB codes or local model files separated by commas (a list in a TOML config), each with its own number of copies after a colon if wanted: '4UG0:250,4V59:80'. They are placed first and written to the pick files. Unset: the crowded background alone. |
+| `--target_copies` | `INTEGER` | `100` | Copies in the field of view of each target that names no number. Not measured: the number in the data is what picking is meant to find. In a dataset it holds at the median thickness and scales with thickness. |
 | `--thickness` | `FLOAT` | _none_ | Specimen thickness in Angstrom, when it is known. Replaces the measurement. |
 | `--tomogram_voxel_size` | `FLOAT` | _none_ | Voxel size of --tomogram_path in Angstrom. Unset takes its header's, which must then be a plausible one. |
 
@@ -151,12 +154,14 @@ specter match tiltseries [OPTIONS]
 | --- | --- | --- | --- |
 | `--voxel_size` | `FLOAT` | _none_ | Voxel size of the matched simulation in Angstrom. Unset: twice the recorded pixel. Bin the simulated series to the voxel the real tomogram is analysed at. |
 | `--field_size` | `INTEGER` | `512` | Side of the simulated field of view, in voxels. |
+| `--n_tomograms` | `INTEGER` | `20` | Pairs of configs to write for a dataset (a {name} in --stack_path), each a different draw. |
 
 **Compute**{ #specter-match-tiltseries-compute }
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | `--device` | `TEXT` | `cuda` | Device the tomogram is filtered on: cpu \| cuda \| cuda:0. |
+| `--seed` | `INTEGER` | _none_ | RNG seed for a dataset's draws and its simulations. Unset uses seed 0. |
 
 **Output & job tracking**{ #specter-match-tiltseries-output-job-tracking }
 

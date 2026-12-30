@@ -34,6 +34,41 @@ specter simulate tiltseries --config matched_tiltseries.toml \
     --tomogram_config matched_tomogram.toml
 ```
 
+## A whole dataset
+
+Writing `{name}` for the part of the paths that differs between series makes
+the command measure every series of a dataset:
+
+```bash
+specter match tiltseries \
+    --stack_path 'stacks/{name}.st' \
+    --mdoc_path 'mdocs/{name}.mrc.mdoc' \
+    --tilt_path 'stacks/{name}.rawtlt' \
+    --tomogram_path 'tomograms/{name}.rec' \
+    --defocus_path 'ctf/{name}.defocus' \
+    --detector_model k2_300kv \
+    --targets 4UG0:250,4V59:80 \
+    --n_tomograms 60
+```
+
+The quotes keep the shell from expanding the braces. A series that lacks one
+of the files, or that cannot be measured, is left out and named in the report.
+
+The run writes:
+
+- `configs/0001/`, `configs/0002/` and so on, one pair of configs per tomogram;
+- `simulate.sh`, one command per tomogram, to be run whole or divided between
+  devices;
+- `dataset_report.md`, what each series measured and the ranges they span;
+- `series/<name>/`, the report and configs of each series on its own.
+
+The simulated tomograms span the recorded ones and copy none of them. Each
+takes its tilt angles and its dose from one series, with the series used in
+turn. Its thickness and its defocus are drawn uniformly between the smallest
+and the largest value measured. The number of copies of each target holds at
+the median thickness and scales with the thickness drawn. The same `--seed`
+gives the same configs.
+
 ## Inputs
 
 | Input | Flag | Provides |
@@ -43,8 +78,8 @@ specter simulate tiltseries --config matched_tiltseries.toml \
 | the stack's own angles | `--tilt_path` | which recorded tilts the stack holds, and in what order |
 | reconstruction | `--tomogram_path` | the specimen's thickness |
 | detector | `--detector_model` | MTF and DQE(0) |
-| defocus | `--defocus` | a CTF fit of the series |
-| particles to pick | `--targets` | the structures written to the pick files |
+| defocus | `--defocus` or `--defocus_path` | a CTF fit of the series: a value, or an IMOD `.defocus`, AreTomo3 `_CTF.txt` or CTFFIND `.txt` file |
+| particles to pick | `--targets` | the structures written to the pick files, each with its number of copies after a colon if wanted |
 
 The stack must hold sums of counted frames at the recorded pixel. A stack
 that was binned, filtered, dose-weighted or aligned has lost the noise the
@@ -107,8 +142,8 @@ image 0.77. At 50° they hold 0.59 and 0.48.
   takes a table for each.
 - **Deformation.** Bending of the specimen under the beam and errors of the tilt
   alignment are not measured and not simulated.
-- **Defocus.** The defocus is not measured. Without `--defocus` the
-  acquisition target is used, with a warning.
+- **Defocus.** The defocus is not measured. Without `--defocus` or
+  `--defocus_path` the acquisition target is used, with a warning.
 - **Phase plate.** The phase shift is a setting, and its change over a series
   is not modelled.
 - **Reconstruction.** The simulated series must be reconstructed with the

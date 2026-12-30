@@ -306,6 +306,10 @@ class TiltSeriesMatchConfig:
     a ``matched_tomogram.toml`` for ``specter build tomogram`` and a
     ``matched_tiltseries.toml`` for ``specter simulate tiltseries``. It uses
     no particle positions and runs no simulation.
+
+    A ``{name}`` in ``stack_path`` stands for the name of a series, and the
+    command then measures every series it finds and writes ``n_tomograms``
+    pairs of configs drawn from what they span.
     """
 
     # --- Inputs ---
@@ -313,9 +317,11 @@ class TiltSeriesMatchConfig:
         help=(
             "The recorded tilt series (.st, .mrc, .mrcs): sums of counted frames, "
             "one image per tilt, at the recorded pixel. Neither binned, filtered, "
-            "dose-weighted nor aligned, because the dose is read from its noise."
-        ),
-        check="existing_file",
+            "dose-weighted nor aligned, because the dose is read from its noise. "
+            "Write {name} for the part that differs between series, as in "
+            "'stacks/{name}.st', to match a whole dataset; the other paths then "
+            "take the same {name}."
+        )
     )
     mdoc_path: str | None = setting(
         None,
@@ -324,7 +330,6 @@ class TiltSeriesMatchConfig:
             "angles, pixel size, voltage, recorded dose, counts per electron and "
             "target defocus."
         ),
-        check="existing_file",
     )
     tilt_path: str | None = setting(
         None,
@@ -333,7 +338,6 @@ class TiltSeriesMatchConfig:
             "Needed when the stack is not in the .mdoc's order or lacks tilts it "
             "lists. Unset: the stack is in the .mdoc's order."
         ),
-        check="existing_file",
     )
     tomogram_path: str | None = setting(
         None,
@@ -343,7 +347,13 @@ class TiltSeriesMatchConfig:
             "thickness is read from how the counts fall with tilt, which also "
             "counts ice and coating and so reads high."
         ),
-        check="existing_file",
+    )
+    defocus_path: str | None = setting(
+        None,
+        help=(
+            "The defocus a CTF fit gave each tilt: an IMOD .defocus, an AreTomo3 "
+            "_CTF.txt or a CTFFIND .txt. Its median is used."
+        ),
     )
 
     # --- Acquisition ---
@@ -368,8 +378,8 @@ class TiltSeriesMatchConfig:
         None,
         help=(
             "Defocus in Angstrom (positive = underfocus), from a CTF fit of the "
-            "series. Unset takes the .mdoc's target, which the microscope can miss "
-            "by half a micrometre or more."
+            "series. Replaces --defocus_path. With neither, it is the .mdoc's "
+            "target, which the microscope can miss by half a micrometre or more."
         ),
         check="positive",
     )  # Å
@@ -421,15 +431,17 @@ class TiltSeriesMatchConfig:
         None,
         help=(
             "Particles to pick, as PDB codes or local model files separated by "
-            "commas (a list in a TOML config). They are placed first and written "
-            "to the pick files. Unset: the crowded background alone."
+            "commas (a list in a TOML config), each with its own number of copies "
+            "after a colon if wanted: '4UG0:250,4V59:80'. They are placed first and "
+            "written to the pick files. Unset: the crowded background alone."
         ),
     )
     target_copies: int = setting(
         100,
         help=(
-            "Copies of each target in the field of view. Not measured: the number "
-            "in the data is what picking is meant to find."
+            "Copies in the field of view of each target that names no number. Not "
+            "measured: the number in the data is what picking is meant to find. In a "
+            "dataset it holds at the median thickness and scales with thickness."
         ),
         check="positive",
     )
@@ -447,11 +459,22 @@ class TiltSeriesMatchConfig:
     field_size: int = setting(
         512, help="Side of the simulated field of view, in voxels.", check="positive"
     )  # voxels
+    n_tomograms: int = setting(
+        20,
+        help=(
+            "Pairs of configs to write for a dataset (a {name} in --stack_path), "
+            "each a different draw."
+        ),
+        check="positive",
+    )
 
     # --- Compute ---
     device: str = setting(
         "cuda",
         help="Device the tomogram is filtered on: cpu | cuda | cuda:0.",
+    )
+    seed: int | None = seed_setting(
+        "a dataset's draws and its simulations", "Unset uses seed 0."
     )
 
     # --- Output & job tracking ---

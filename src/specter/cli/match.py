@@ -41,7 +41,10 @@ _MATCH_PARTICLE_GROUPS: list[tuple[str, list[str]]] = [
 
 # What was recorded, what no file says about it, what to simulate, then output.
 _MATCH_TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
-    ("Inputs", ["stack_path", "mdoc_path", "tilt_path", "tomogram_path"]),
+    (
+        "Inputs",
+        ["stack_path", "mdoc_path", "tilt_path", "tomogram_path", "defocus_path"],
+    ),
     (
         "Acquisition",
         [
@@ -57,18 +60,22 @@ _MATCH_TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
         "Specimen",
         ["targets", "target_copies", "thickness", "tomogram_voxel_size"],
     ),
-    ("Simulation", ["voxel_size", "field_size"]),
-    ("Compute", ["device"]),
+    ("Simulation", ["voxel_size", "field_size", "n_tomograms"]),
+    ("Compute", ["device", "seed"]),
     ("Output & job tracking", ["output_dir", "project", "job_id"]),
 ]
 
 
 def _tiltseries_callback(config: str | None, **_overrides_raw: object) -> None:
     """Handle `specter match tiltseries`."""
-    from specter.pipelines import run_match_tiltseries
+    from specter.pipelines import run_match_tilt_dataset, run_match_tiltseries
 
+    cfg = load_cli_config(TiltSeriesMatchConfig, config)
     try:
-        run_match_tiltseries(load_cli_config(TiltSeriesMatchConfig, config))
+        if "{name}" in cfg.stack_path:
+            run_match_tilt_dataset(cfg)
+        else:
+            run_match_tiltseries(cfg)
     except ValueError as e:
         raise click.ClickException(str(e)) from e
 
@@ -126,7 +133,9 @@ def build_match_group() -> click.RichGroup:
             "positions and runs no simulation.\n\n"
             "Writes a matched_tomogram.toml for `specter build tomogram` and a "
             "matched_tiltseries.toml for `specter simulate tiltseries`, with a "
-            "report of where each value came from and what was not measured.",
+            "report of where each value came from and what was not measured.\n\n"
+            "With {name} in --stack_path it measures every series of a dataset and "
+            "writes --n_tomograms pairs of configs that span them.",
         )
     )
     return group

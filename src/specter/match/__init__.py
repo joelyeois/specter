@@ -37,6 +37,7 @@ from ._tilt_images import (
     detected_dose_from_noise,
     fit_loss_law,
     mean_counts,
+    read_defocus,
     read_mdoc,
     slab_thickness,
 )
@@ -64,6 +65,7 @@ __all__ = [
     "matched_index_correlation",
     "matched_pose_snr",
     "mean_counts",
+    "read_defocus",
     "read_mdoc",
     "slab_thickness",
     "choose_probe",

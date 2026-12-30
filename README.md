@@ -185,7 +185,7 @@ Python examples, from short recipes to full workflows.
 | `specter refine ctf` | Refine each micrograph's astigmatism, each exposure group's beam tilt, trefoil and tetrafoil, or both, against the two half maps, and write the corrected `.cs` file. |
 | `specter refine poses` | Refine each particle's rotation and shift against the two half maps, and write the corrected `.cs` file. |
 | `specter match particles` | Derive a `matched.toml` for `specter simulate particles` from a real particle set, with a report of how close the match is. |
-| `specter match tiltseries` | Measure a real tilt series and derive the configs for `specter build tomogram` and `specter simulate tiltseries`. |
+| `specter match tiltseries` | Measure a real tilt series, or a whole dataset of them, and derive the configs for `specter build tomogram` and `specter simulate tiltseries`. |
 | `specter align symmetry/volumes` | Align a map to the axes of its point-group symmetry, or to another map, by one rotation and one shift. |
 | `specter convert cs2star` | Convert a CryoSPARC particle `.cs` file to a RELION `.star` file, pointing at the same image stacks, with symmetric poses in RELION's asymmetric unit. |
 | `specter jobs list/show/diff` | Inspect and compare parameters and provenance across past runs. |

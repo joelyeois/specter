@@ -19,6 +19,7 @@ __all__ = [
     "detected_dose_from_noise",
     "fit_loss_law",
     "mean_counts",
+    "read_defocus",
     "read_mdoc",
     "slab_thickness",
 ]
@@ -80,6 +81,45 @@ def read_mdoc(path: str) -> Mdoc:
                 key, value = line.split("=", 1)
                 section[key.strip()] = value.strip()
     return mdoc
+
+
+def read_defocus(path: str) -> np.ndarray:
+    """
+    Read the defocus a CTF fit gave each tilt.
+
+    Parameters
+    ----------
+    path : str
+        An AreTomo3 ``_CTF.txt`` or CTFFIND ``.txt`` (two defoci in Å), or an
+        IMOD ``.defocus`` (one or two in nm).
+
+    Returns
+    -------
+    np.ndarray
+        Mean defocus of each tilt, Å, positive underfocus.
+
+    Raises
+    ------
+    ValueError
+        If the file holds no row of defoci.
+    """
+    with open(path) as fh:
+        rows = [line.split() for line in fh if line.strip() and line[0] != "#"]
+    values = []
+    if path.endswith(".defocus"):
+        for row in rows:
+            # Version 3 files open with a flag row whose defocus is absent or 0,
+            # and end the first data row with the version number.
+            if len(row) < 5 or float(row[4]) == 0.0:
+                continue
+            two = len(row) >= 7
+            pair = [float(row[4]), float(row[5])] if two else [float(row[4])]
+            values.append(10.0 * float(np.mean(pair)))
+    else:
+        values = [(float(r[1]) + float(r[2])) / 2.0 for r in rows if len(r) >= 3]
+    if not values:
+        raise ValueError(f"{path} holds no defocus values")
+    return np.abs(np.array(values))
 
 
 def mean_counts(image: np.ndarray, border: float = 0.1) -> float:

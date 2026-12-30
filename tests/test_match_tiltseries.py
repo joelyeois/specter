@@ -19,10 +19,11 @@ from specter.config import (
 from specter.match import (
     detected_dose_from_noise,
     fit_loss_law,
+    read_defocus,
     read_mdoc,
     slab_thickness,
 )
-from specter.pipelines import run_match_tiltseries
+from specter.pipelines import run_match_tilt_dataset, run_match_tiltseries
 
 PIXEL = 3.0
 GAIN = 17.0  # image units per electron
@@ -43,13 +44,19 @@ def _write(path: Path, data: np.ndarray, voxel: float) -> str:
 @pytest.fixture
 def series(tmp_path: Path) -> dict[str, str]:
     """A counted series of a 150 nm slab whose .mdoc overstates the dose."""
+    return _series(tmp_path, "s", THICKNESS, TILTS)
+
+
+def _series(
+    tmp_path: Path, name: str, thickness: float, tilts: list[float]
+) -> dict[str, str]:
     rng = np.random.default_rng(0)
     images = []
-    for tilt in sorted(TILTS):
-        passed = np.exp(-THICKNESS / LENGTH / np.cos(np.radians(tilt)))
+    for tilt in sorted(tilts):
+        passed = np.exp(-thickness / LENGTH / np.cos(np.radians(tilt)))
         images.append(GAIN * rng.poisson(INCIDENT * passed * PIXEL**2, (512, 512)))
     mdoc = [f"PixelSpacing = {PIXEL}", "Voltage = 300", ""]
-    for i, tilt in enumerate(TILTS):
+    for i, tilt in enumerate(tilts):
         mdoc += [
             f"[ZValue = {i}]",
             f"TiltAngle = {tilt + 0.004}",
@@ -58,12 +65,12 @@ def series(tmp_path: Path) -> dict[str, str]:
             "TargetDefocus = -3",
             "NumSubFrames = 8",
         ]
-    (tmp_path / "s.mdoc").write_text("\n".join(mdoc))
-    np.savetxt(tmp_path / "s.rawtlt", sorted(TILTS))
+    (tmp_path / f"{name}.mdoc").write_text("\n".join(mdoc))
+    np.savetxt(tmp_path / f"{name}.rawtlt", sorted(tilts))
     return {
-        "stack_path": _write(tmp_path / "s.st", np.stack(images), PIXEL),
-        "mdoc_path": str(tmp_path / "s.mdoc"),
-        "tilt_path": str(tmp_path / "s.rawtlt"),
+        "stack_path": _write(tmp_path / f"{name}.st", np.stack(images), PIXEL),
+        "mdoc_path": str(tmp_path / f"{name}.mdoc"),
+        "tilt_path": str(tmp_path / f"{name}.rawtlt"),
         "output_dir": str(tmp_path / "out"),
     }
 
@@ -198,3 +205,75 @@ def test_inline_tables_survive_the_toml_writer() -> None:
     targets = [{"pdb_source": "4UG0", "n_copies": 3}]
     text = dumps_toml({"targets": {"targets": targets}})
     assert tomllib.loads(text)["targets"]["targets"] == targets
+
+
+def test_defocus_files(tmp_path: Path) -> None:
+    imod = tmp_path / "a.defocus"
+    imod.write_text("1\t1\t-2.0\t-2.0\t3200\t2\n2\t2\t0.0\t0.0\t3100\n")
+    assert read_defocus(str(imod)) == pytest.approx([32000.0, 31000.0])
+    aretomo = tmp_path / "a_CTF.txt"
+    aretomo.write_text("# Columns: ...\n1 30000.0 29000.0 10.0 0.0 0.1 9.0 1\n")
+    assert read_defocus(str(aretomo)) == pytest.approx([29500.0])
+    (tmp_path / "empty.txt").write_text("# nothing\n")
+    with pytest.raises(ValueError, match="no defocus"):
+        read_defocus(str(tmp_path / "empty.txt"))
+
+
+def test_a_dataset_is_spanned_not_copied(tmp_path: Path) -> None:
+    """Each pair of configs keeps one series' tilts, and thickness and defocus
+    stay within what was measured."""
+    recorded = {"thin": (900.0, TILTS[:7]), "thick": (2200.0, TILTS)}
+    for name, (thickness, tilts) in recorded.items():
+        _series(tmp_path, name, thickness, tilts)
+        focus = 2000 if name == "thin" else 3500
+        (tmp_path / f"{name}.defocus").write_text(f"1 1 0.0 0.0 {focus} 2\n")
+    _series(tmp_path, "broken", 900.0, TILTS)  # has no defocus file
+    config = TiltSeriesMatchConfig(
+        stack_path=str(tmp_path / "{name}.st"),
+        mdoc_path=str(tmp_path / "{name}.mdoc"),
+        tilt_path=str(tmp_path / "{name}.rawtlt"),
+        defocus_path=str(tmp_path / "{name}.defocus"),
+        output_dir=str(tmp_path / "out"),
+        n_tomograms=6,
+        seed=3,
+    )
+    result = run_match_tilt_dataset(config)
+    assert set(result.series) == {"thin", "thick"}
+    assert "defocus_path" in result.failed["broken"]
+
+    measured = [r.thickness for r in result.series.values()]
+    used, thicknesses = [], []
+    for where, source, thickness, defocus in result.draws:
+        tilts = load_config(f"{where}/matched_tiltseries.toml", TiltSeriesConfig)
+        tomogram = load_config(f"{where}/matched_tomogram.toml", TomogramConfig)
+        assert tilts.tilt_angles == pytest.approx(recorded[source][1], abs=0.01)
+        assert min(measured) <= thickness <= max(measured)
+        assert 20000.0 <= tilts.defocus == round(defocus, 1) <= 35000.0
+        assert tomogram.target_shape[0] * tomogram.voxel_size == pytest.approx(
+            thickness, abs=2 * tomogram.voxel_size
+        )
+        used.append(source)
+        thicknesses.append(thickness)
+    assert used.count("thin") == used.count("thick") == 3  # all in turn
+    assert len(set(thicknesses)) == 6
+    script = Path(result.script).read_text()
+    assert script.count("specter simulate tiltseries") == 6
+    again = run_match_tilt_dataset(config)
+    assert again.draws == result.draws
+
+
+def test_target_copies_follow_each_target(tmp_path: Path) -> None:
+    from specter.pipelines._match_tiltseries import _targets
+
+    config = TiltSeriesMatchConfig(
+        stack_path="x", targets="4UG0:250, 4V59,/data/a.cif:7", target_copies=40
+    )
+    assert _targets(config) == [("4UG0", 250), ("4V59", 40), ("/data/a.cif", 7)]
+
+
+def test_every_path_of_a_dataset_needs_the_name(tmp_path: Path) -> None:
+    config = TiltSeriesMatchConfig(
+        stack_path=str(tmp_path / "{name}.st"), mdoc_path=str(tmp_path / "one.mdoc")
+    )
+    with pytest.raises(ValueError, match="mdoc_path needs {name} too"):
+        run_match_tilt_dataset(config)

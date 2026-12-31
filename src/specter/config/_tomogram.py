@@ -164,12 +164,12 @@ class TomogramConfig:
     voxel_size: float = setting(
         5.0, help="Voxel size in Angstrom.", check="positive"
     )  # Å/voxel
-    # Target packing density for `ratio`-mode filler species, as a bare-
-    # sphere fraction of EACH REGION's own volume it's placed in (the whole
+    # Target packing density for `ratio`-mode filler species, as a footprint
+    # fraction of EACH REGION's own volume it's placed in (the whole
     # box when `membrane` is empty, since then "cytosol" IS the whole box --
     # see TomogramSpecimenGenerator's own occupancy_fraction docstring).
-    # Deliberately high by default -- RSA self-limits at its own physical
-    # jamming ceiling rather than erroring, so filler simply packs until it
+    # Deliberately high by default -- the packer stops when nothing
+    # more fits rather than erroring, so filler simply packs until it
     # jams rather than needing this hand-tuned. Lower it for a deliberately
     # sparser filler layer, or if a small region (e.g. a tight vesicle
     # lumen) makes the candidate pool this implies impractically large.
@@ -177,24 +177,26 @@ class TomogramConfig:
         0.5,
         help=(
             "Target packing density for filler "
-            "species, as a bare-sphere fraction of the volume of each region it "
-            "is placed in. When [[membrane]] is empty, 'cytosol' is the whole "
-            "box. The default is deliberately high: RSA self-limits at its own "
-            "physical jamming ceiling rather than erroring, so filler "
+            "species, as the fraction of the volume of each region it is placed in "
+            "that its molecules fill. When [[membrane]] is empty, 'cytosol' is the whole "
+            "box. The default is deliberately high: the packer stops when no "
+            "further molecule fits, near 0.4, so filler "
             "packs until it jams rather than needing this hand-tuned. Lower "
             "it for a sparser filler layer, or if a small region (e.g. a tight "
             "vesicle lumen) makes the implied candidate pool impractically large."
         ),
         range=(0.0, 1.0),
     )
-    packing_max_retries: int = setting(
-        1500,
+    packing_gap: float = setting(
+        0.0,
         help=(
-            "Trial positions per instance. Sets a packing "
-            "stage's attempt ceiling; "
-            "pairs with the packer's own stall_patience, which cuts that budget "
-            "short once a species saturates."
+            "Clearance kept around every target and filler protein, Angstrom, "
+            "from its neighbours and from membranes, filaments and beads. 0 lets "
+            "them touch and packs densest; larger values pack less densely, with "
+            "the proteins evenly spaced. Acts in steps of voxel_size, and below "
+            "one voxel it has no effect."
         ),
+        check="non_negative",
     )
     # None = auto (coarsen only when the packing grid gets too large).
     packing_voxel_size: float | None = setting(

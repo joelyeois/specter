@@ -1112,7 +1112,7 @@ def _bare_generator() -> TomogramSpecimenGenerator:
     gen = object.__new__(TomogramSpecimenGenerator)
     gen._mask_cache = {}
     gen.gap = 0.0
-    gen.packing_max_retries = 20
+    gen.packing_gap = 0.0
     gen.n_orientations = 8
     gen.seed = 0
     gen.device = "cpu"

@@ -20,8 +20,10 @@ from specter.rotations._volume import build_affine_matrix, rotate_volume
 from specter.specimen.packing import (
     build_species_mask,
     coarsen_mask,
+    pack_saturated_3d,
     pack_shapes_3d,
 )
+from specter.specimen.packing._shape import cube_mask
 from conftest import blob
 
 
@@ -96,7 +98,7 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
 
     hits = torch.zeros(canvas_shape, dtype=torch.int16)
     for i in range(len(coords)):
-        mask = masks[int(species[i])].to(torch.float32)
+        mask = cube_mask(masks[int(species[i])]).to(torch.float32)
         theta = build_affine_matrix(rots[i].unsqueeze(0))
         theta, whole = fold_subvoxel_offsets(
             theta, coords[i : i + 1], voxel, mask.shape
@@ -109,6 +111,7 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
     return hits
 
 
+@pytest.mark.parametrize("packer", [pack_shapes_3d, pack_saturated_3d])
 @pytest.mark.parametrize(
     "canvas_shape,factor",
     [
@@ -119,7 +122,9 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
         ((33, 39, 41), 2),  # coarse grid overhanging the canvas
     ],
 )
-def test_rendered_copies_reproduce_the_packers_occupancy_grid(canvas_shape, factor):
+def test_rendered_copies_reproduce_the_packers_occupancy_grid(
+    canvas_shape, factor, packer
+):
     """
     Render every placement through the renderer's own functions, at the
     returned position and rotation, and require the result to be EXACTLY
@@ -137,7 +142,7 @@ def test_rendered_copies_reproduce_the_packers_occupancy_grid(canvas_shape, fact
     grid = tuple(-(-n // factor) for n in canvas_shape)
     mask = build_species_mask(_lopsided(), voxel, gap=0.0)
     torch.manual_seed(0)  # the rotation cache draws from the global stream
-    coords, rots, accepted, occ = pack_shapes_3d(
+    coords, rots, accepted, occ = packer(
         [mask],
         torch.zeros(30, dtype=torch.long),
         grid,
@@ -146,7 +151,6 @@ def test_rendered_copies_reproduce_the_packers_occupancy_grid(canvas_shape, fact
         canvas_shape=canvas_shape,
         seed=1,
         n_orientations=16,
-        max_retries=60,
     )
     assert accepted.numel() >= 3, "too few placements for the test to bite"
     # every position is a whole render voxel of the canvas
@@ -336,7 +340,7 @@ def test_generator_renders_a_copy_on_the_footprint_it_tested(
         pytest.skip("bundled PDB fixture missing")
 
     marked: list[torch.Tensor] = []
-    real_pack = generator_module.pack_shapes_3d
+    real_pack = generator_module.pack_saturated_3d
 
     def recording_pack(*args, **kwargs):
         before = kwargs["occupancy"].clone()
@@ -344,7 +348,7 @@ def test_generator_renders_a_copy_on_the_footprint_it_tested(
         marked.append(out[3] & ~before)
         return out
 
-    monkeypatch.setattr(generator_module, "pack_shapes_3d", recording_pack)
+    monkeypatch.setattr(generator_module, "pack_saturated_3d", recording_pack)
 
     voxel = 4.0
     gen = TomogramSpecimenGenerator(
@@ -455,7 +459,8 @@ def test_rotation_cache_pools_after_rotating():
     from specter.specimen.packing._shape import _rotation_cache
 
     factor, n_or = 4, 24
-    fine = build_species_mask(blob(n_atoms=3000, radius=14.0), 1.0, gap=0.0)
+    # In the cube the packer turns it in, so both tile from the same corner.
+    fine = cube_mask(build_species_mask(blob(n_atoms=3000, radius=14.0), 1.0))
     cache, _, _, _, _, _, R = _rotation_cache(fine, n_or, "cpu", 0, pool_factor=factor)
 
     def pool(x):
@@ -494,3 +499,15 @@ def test_rotation_cache_pools_after_rotating():
         "the two orders produced identical footprints for every orientation, "
         "so this test cannot tell them apart and the invariant is untested"
     )
+
+
+def test_rotated_footprints_keep_the_ends_of_a_long_molecule():
+    """A rod turned inside its own tight box used to lose its ends, which were
+    then drawn over its neighbours untested (up to 1% of the occupied voxels of
+    a mixed pack)."""
+    from specter.specimen.packing._shape import _rotation_cache
+
+    mask = build_species_mask(_rod(4000), 4.0)
+    footprints = _rotation_cache(mask, 32, "cpu", 0)[0]
+    kept = [f.sum() / int(mask.sum()) for f in footprints]
+    assert min(kept) > 0.8

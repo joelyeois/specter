@@ -194,8 +194,8 @@ image 0.77. At 50° they hold 0.59 and 0.48.
   that cross most of the field raise it. Programs weight the tilts of a
   reconstruction differently, which changes the contrast: AreTomo3 gives high
   tilts less weight than IMOD does, and the filler read from its tomograms is
-  about 25% too high. A filler above 0.3 packs little denser and shows the same
-  contrast, so 0.3 is the largest value the measurement gives.
+  about 25% too high. The trials stop at a filler of 0.3, which is therefore the
+  largest value the measurement gives, although the packer reaches about 0.4.
 - **Contents.** Neither the molecules around the targets nor the number of
   targets is measured. Membranes, organelles, filaments, microtubules, gold
   beads and carbon film are not detected and not added. The tomogram config

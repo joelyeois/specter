@@ -16,8 +16,8 @@ outside one, and are placed either at an exact count
 first within each region) or ratio-weighted up to `occupancy_fraction` of
 the region (`TomogramProteinSpec.ratio`, "filler" semantics).
 
-Protein placement is `specimen.packing.pack_shapes_3d`: each instance is
-tested at its rotated voxel footprint (van der Waals shell plus `gap`)
+Protein placement is `specimen.packing.pack_saturated_3d`: each instance is
+tested at its rotated voxel footprint (van der Waals shell plus `packing_gap`)
 against a running occupancy grid that already holds the region's
 complement and everything placed before it, so proteins collide with each
 other, filaments, beads, the membrane shell and the carbon film at voxel
@@ -97,7 +97,7 @@ from ..packing import (
     draw_species_pool,
     estimate_protein_box_size,
     pack_hard_spheres_3d,
-    pack_shapes_3d,
+    pack_saturated_3d,
 )
 from ._helpers import (
     _MAX_PACKING_GRID_VOXELS,
@@ -148,7 +148,7 @@ class TomogramSpecimenGenerator(
     Places any number of distinct species (see `protein_specs` below),
     purely for DENSITY -- each region (cytosol/lumen) is packed as densely
     as `occupancy_fraction` allows by exact-footprint shape packing
-    (`..packing.pack_shapes_3d`), uniformly throughout it, with no distributional shaping of any one species' own
+    (`..packing.pack_saturated_3d`), uniformly throughout it, with no distributional shaping of any one species' own
     spatial statistics. Contrast `specter.specimen.
     MicrographSpecimenGenerator` (the single-particle-micrograph backend):
     single-species only (many duplicate copies of ONE template), but its
@@ -219,14 +219,12 @@ class TomogramSpecimenGenerator(
         for `"lumen"` species targets 20% of the LUMEN's own volume, not
         20% of the whole tomogram. Default 0.2.
     n_orientations : int, optional
-        Size of the per-species rotation cache used by protein packing.
-        Rotating per attempt instead of indexing a cache is what dominates
-        a naive implementation's cost (profiled at 6.8 A: 3.27 ms to rotate
-        vs 0.08 ms to collision-test). Default 256.
-    packing_max_retries : int, optional
-        Trial positions per instance. The dominant density/speed knob,
-        paired with that function's `stall_patience` -- see
-        `..packing.pack_shapes_3d`'s own table. Default 1500.
+        Orientations drawn per species by protein packing. Default 256.
+    packing_gap : float, optional
+        Clearance kept around every packed protein, A, from its neighbours
+        and from everything placed before it. Larger values pack less
+        densely. It acts in steps of `voxel_size`, and below one voxel it has
+        no effect. Default 0 (proteins may touch).
     packing_voxel_size : float, optional
         Run protein collision on a COARSER grid than
         the render, an integer multiple of `voxel_size`.
@@ -244,7 +242,7 @@ class TomogramSpecimenGenerator(
         `voxel_size` expensive: a 1 A occupancy grid for a
         1000x6000x6000 A box is 36 GB and the rotation cache is 20 GB for a
         243 A species, against 0.29 GB and 0.18 GB at 5 A. Rendering stays
-        at `voxel_size` either way, since `..packing.pack_shapes_3d` returns
+        at `voxel_size` either way, since `..packing.pack_saturated_3d` returns
         positions in Angstrom rather than grid indices.
 
         Footprints are built at `voxel_size`, and each ROTATED orientation
@@ -256,7 +254,7 @@ class TomogramSpecimenGenerator(
         density is an artifact. Pooling before rotating rather than after
         loses containment, since rotation interpolates, leaving the
         collision guarantee approximate at render resolution -- see
-        `..packing._shape._rotation_cache`. Measured at 2 A against a
+        `..packing._saturate._orient`. Measured at 2 A against a
         native 1 A pack: volume fraction 0.264 vs 0.269, zero overlapping
         voxels, 8.8x faster; the same comparison with direct coarse masks
         reads a denser 0.348, with instances interpenetrating.
@@ -264,7 +262,7 @@ class TomogramSpecimenGenerator(
         (z, y, x), matching `target_shape`'s axis order -- passed
         straight through to every packer call here (`pack_hard_spheres_3d`
         for auto-placed membrane instances and gold beads,
-        `pack_shapes_3d` for cytosol/lumen protein packing). True
+        `pack_saturated_3d` for cytosol/lumen protein packing). True
         on an axis lets a placed instance's center stay in-bounds while its
         body pokes past that wall (truncated at render time) instead of
         being rejected outright -- e.g. for a tomogram whose xy field of
@@ -278,8 +276,7 @@ class TomogramSpecimenGenerator(
         already-placed filaments by a `sampling_mask`. Default 300, higher
         than `pack_hard_spheres_3d`'s own default 200, since a crowded
         volume can need more attempts before a valid spot turns up.
-        Cytosol/lumen protein packing does not read it; its attempt budget
-        is `packing_max_retries`.
+        Cytosol/lumen protein packing does not read it.
     min_transmembrane_spacing : float, optional
         Passed to `MembraneGenerator.place_transmembrane`. Default 40.0.
     pdb_cache_dir : str, optional
@@ -307,7 +304,7 @@ class TomogramSpecimenGenerator(
     seed : int, optional
         Random seed.
     device : str or torch.device, optional
-        Device for cytosol/lumen protein packing (`pack_shapes_3d`) AND,
+        Device for cytosol/lumen protein packing (`pack_saturated_3d`) AND,
         by default, for `_render_species_pool`'s own `PotentialBuilder`
         step -- override the latter alone via `render_devices` below. The
         bounding-sphere placement of membrane instances and beads always
@@ -442,7 +439,7 @@ class TomogramSpecimenGenerator(
         bead_roughness: ScalarOrRange = 0.12,
         occupancy_fraction: float = 0.2,
         n_orientations: int = 256,
-        packing_max_retries: int = 1500,
+        packing_gap: float = 0.0,
         packing_voxel_size: float | None = None,
         clip_axes: tuple[bool, bool, bool] = (False, False, False),
         region_density_threshold: float | None = None,
@@ -502,18 +499,13 @@ class TomogramSpecimenGenerator(
         self.bead_specs = bead_specs or []
         self.bead_roughness = bead_roughness
         self.occupancy_fraction = occupancy_fraction
-        # Not a constructor argument: there is no physical basis for a
-        # minimum clearance between macromolecules in crowded cytoplasm --
-        # they contact each other, and CryoTomoSim uses none either. Under
-        # protein packing a nonzero value is also quantized to whole
-        # voxels, so a nominal 5 A became a full voxel shell in every
-        # direction and cost ~30% of the achievable density (volume fraction
-        # 0.197 -> 0.138 on a 121-species filler set at 6.8 A). Gold beads
-        # and membrane instances share this value and are content with 0:
-        # their bounding spheres merely become tangent.
+        # Between the bounding spheres of gold beads and membrane instances,
+        # which are content to be tangent. Proteins have `packing_gap`.
         self.gap = 0.0
         self.n_orientations = n_orientations
-        self.packing_max_retries = packing_max_retries
+        if packing_gap < 0:
+            raise ValueError(f"packing_gap={packing_gap} must not be negative")
+        self.packing_gap = packing_gap
         self.packing_voxel_size = packing_voxel_size
         self.clip_axes = clip_axes
         self.region_density_threshold = region_density_threshold
@@ -569,7 +561,7 @@ class TomogramSpecimenGenerator(
         self.placements: list[TomogramPlacement] = []
         self.instance_labels: torch.Tensor | None = None
         # Rasterized footprints for protein packing, keyed by the structure's
-        # file and the flags that shape its parse, plus (voxel_size, gap) -- a
+        # file and the flags that shape its parse, plus voxel_size -- a
         # species reappearing across regions, or across generate() calls,
         # rasterizes once. Not keyed on id(pdb): CPython reuses an id once
         # its object is freed, so a later PDB could hit a stale mask.
@@ -1214,7 +1206,7 @@ class TomogramSpecimenGenerator(
     def _species_mask(self, pdb: PDB, voxel_size: float) -> torch.Tensor:
         """
         This species' footprint mask for protein packing, built
-        once per (structure, voxel size, gap) and reused across regions,
+        once per (structure, voxel size) and reused across regions,
         across the pool-sizing/packing steps and across `generate` calls.
         The structure is identified by its file and the parse flags that
         change its atoms, never by object identity.
@@ -1230,12 +1222,9 @@ class TomogramSpecimenGenerator(
             self.readd_hydrogens,
             self.monomer_library_path,
             voxel_size,
-            self.gap,
         )
         if key not in self._mask_cache:
-            self._mask_cache[key] = build_species_mask(
-                pdb.coordinates, voxel_size, gap=self.gap
-            )
+            self._mask_cache[key] = build_species_mask(pdb.coordinates, voxel_size)
         return self._mask_cache[key]
 
     def _pack_shapes(
@@ -1249,7 +1238,7 @@ class TomogramSpecimenGenerator(
         canvas_shape: tuple[int, int, int] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Pack via `..packing.pack_shapes_3d` (exact rotated footprints against
+        Pack via `..packing.pack_saturated_3d` (exact rotated footprints against
         a running occupancy grid).
 
         Region restriction and obstacle avoidance both arrive already folded
@@ -1296,10 +1285,9 @@ class TomogramSpecimenGenerator(
         # Fine masks, with the factor handed to the packer: it rotates each
         # at this resolution and pools the result onto the packing grid.
         # Pooling here instead loses containment under rotation -- see
-        # `..packing._shape._rotation_cache`.
+        # `..packing._saturate._orient`.
         masks = [self._species_mask(pdb, pack_voxel / factor) for pdb in pdbs]
-        region_mask = ~occupancy
-        if not bool(region_mask.any()):
+        if bool(occupancy.all()):
             # The region passed generate()'s own `region_voxels == 0` check at
             # render resolution and still has no free voxel HERE: coarsening
             # marks a packing voxel occupied if any fine voxel in it is, so a
@@ -1322,17 +1310,16 @@ class TomogramSpecimenGenerator(
                 torch.empty((0,), dtype=torch.long),
                 occupancy,
             )
-        return pack_shapes_3d(
+        return pack_saturated_3d(
             masks,
             species_idx,
             pack_shape,
             pack_voxel,
             occupancy=occupancy,
-            region_mask=region_mask,
             n_orientations=self.n_orientations,
             pool_factor=factor,
             canvas_shape=canvas_shape,
-            max_retries=self.packing_max_retries,
+            gap=self.packing_gap,
             seed=_stage_seed(self.seed, SEED_PROTEIN_PACKING),
             device=self.device,
             clip_axes=self.clip_axes,

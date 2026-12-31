@@ -37,7 +37,7 @@ from specter.specimen.packing import (
     build_species_mask,
     draw_species_pool,
     pack_hard_spheres_3d,
-    pack_shapes_3d,
+    pack_saturated_3d,
 )
 from specter.specimen.tomogram import (
     MembraneInstance,
@@ -270,8 +270,8 @@ def figure_backends() -> None:
             seed=SEED,
             species_volumes=mask_volumes,
         )
-        _, _, accepted2, _ = pack_shapes_3d(
-            masks, pool_s2, grid, voxel, seed=SEED, n_orientations=128
+        _, _, accepted2, _ = pack_saturated_3d(
+            masks, pool_s2, grid, voxel, seed=SEED, device=DEVICE
         )
         shape.append(volume_fraction(pool_s2[accepted2]))
 
@@ -280,10 +280,8 @@ def figure_backends() -> None:
     ax.text(0.035, 0.252, "crowded cytoplasm", fontsize=8, color="0.35")
     ax.axhline(0.240, ls=":", lw=1.2, color="0.45")
     ax.text(0.60, 0.213, "CryoTomoSim (0.240)", fontsize=8, color="0.45")
-    ax.plot(requested, shape, "o-", color=SHELL_COLOR, label='packing_backend="shape"')
-    ax.plot(
-        requested, sphere, "o-", color=CYTOSOL_COLOR, label='packing_backend="sphere"'
-    )
+    ax.plot(requested, shape, "o-", color=SHELL_COLOR, label="footprints")
+    ax.plot(requested, sphere, "o-", color=CYTOSOL_COLOR, label="bounding spheres")
     ax.set_xlabel("occupancy_fraction (requested)")
     ax.set_ylabel("achieved macromolecule volume fraction")
     ax.set_xlim(0, 1.02)
@@ -296,6 +294,47 @@ def figure_backends() -> None:
     )
     plt.tight_layout()
     path = f"{OUT_DIR}/cryoet-packing-backends.png"
+    plt.savefig(path, dpi=180)
+    plt.close(fig)
+    print(f"saved {path}")
+
+
+def figure_gap() -> None:
+    """How far `packing_gap` lowers the density, on the Pei et al. species."""
+    voxel, grid = 5.0, (150, 300, 300)
+    codes = [str(e["code"]) for e in PEI2016_CROWDING_TABLE]
+    pdbs = [PDB(c, pdb_cache_dir=PDB_CACHE, verbose=False) for c in codes]
+    masks = [build_species_mask(p.coordinates, voxel) for p in pdbs]
+    _, pool = draw_species_pool(
+        torch.tensor([float(p.max_diameter) / 2.0 for p in pdbs]),
+        torch.ones(len(pdbs)),
+        1.0,
+        float(np.prod(grid)) * voxel**3,
+        seed=SEED,
+        species_volumes=torch.tensor([float(m.sum()) * voxel**3 for m in masks]),
+    )
+    gaps = [0.0, 5.0, 10.0, 15.0, 20.0, 30.0, 40.0]
+    filled = []
+    for gap in gaps:
+        occupied = pack_saturated_3d(
+            masks,
+            pool,
+            grid,
+            voxel,
+            gap=gap,
+            seed=SEED,
+            device=DEVICE,
+            clip_axes=(True, True, True),
+        )[3]
+        filled.append(float(occupied.float().mean()))
+        print(f"gap {gap:g} A: {filled[-1]:.3f} of the volume filled")
+    fig, ax = plt.subplots(figsize=(5.6, 3.6))
+    ax.plot(gaps, filled, "o-", color=SHELL_COLOR)
+    ax.set_xlabel("packing_gap (Å)")
+    ax.set_ylabel("fraction of the volume filled")
+    ax.set_ylim(0, None)
+    plt.tight_layout()
+    path = f"{OUT_DIR}/cryoet-packing-gap.png"
     plt.savefig(path, dpi=180)
     plt.close(fig)
     print(f"saved {path}")
@@ -351,8 +390,8 @@ def figure_shape_jamming() -> None:
                 seed=SEED,
                 species_volumes=volumes,
             )
-            _, _, accepted, _ = pack_shapes_3d(
-                masks, pool_s, grid, voxel, seed=SEED, n_orientations=128
+            _, _, accepted, _ = pack_saturated_3d(
+                masks, pool_s, grid, voxel, seed=SEED, device=DEVICE
             )
             placed = float(sum(masses[int(i)] for i in pool_s[accepted]))
             achieved.append(placed / box_volume / da_per_a3)
@@ -619,6 +658,7 @@ def figure_filler_tables() -> None:
 if __name__ == "__main__":
     figure_rsa_limit()
     figure_backends()
+    figure_gap()
     figure_shape_jamming()
     figure_occupancy_grid()
     figure_staging()

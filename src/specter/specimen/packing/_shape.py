@@ -171,6 +171,34 @@ def build_species_mask(
     return torch.from_numpy(np.ascontiguousarray(mask))
 
 
+def cube_mask(mask: torch.Tensor, margin: int = 0) -> torch.Tensor:
+    """
+    Pad a footprint to the odd cube that holds it in every orientation.
+
+    `rotate_volume` keeps the box of what it rotates, so a long molecule turned
+    inside its own tight box loses its ends.
+
+    Parameters
+    ----------
+    mask : torch.Tensor
+        Boolean, odd-sized, centred on the molecule origin.
+    margin : int, optional
+        Extra voxels on every side. Default 0.
+
+    Returns
+    -------
+    torch.Tensor
+        Boolean cube, centred on the molecule origin.
+    """
+    centre = torch.tensor([s // 2 for s in mask.shape])
+    idx = torch.nonzero(mask.cpu()) - centre
+    reach = float(idx.double().norm(dim=1).max()) if len(idx) else 0.0
+    half = int(np.ceil(reach)) + 1 + margin
+    out = torch.zeros((2 * half + 1,) * 3, dtype=torch.bool)
+    out[tuple((idx + half).T)] = True
+    return out
+
+
 def coarsen_mask(mask: torch.Tensor, factor: int) -> torch.Tensor:
     """
     Max-pool a footprint mask down by an integer factor.
@@ -322,6 +350,7 @@ def _rotation_cache(
     R : torch.Tensor
         The rotation matrices, shape (n_orientations, 3, 3).
     """
+    mask = cube_mask(mask)
     generator = None if seed is None else torch.Generator().manual_seed(seed)
     if orientations is None:
         R = random_rotation_matrix(n_orientations, generator=generator)

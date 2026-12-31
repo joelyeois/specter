@@ -8,8 +8,8 @@ A region-gated run: density on the left, ground-truth labels on the right, showi
 Protein fill is the last and densest stage of specimen assembly. It has
 two parts. The volume is first classified into cytosol, lumen and shell,
 which determines where each species may be placed. Each region is then
-filled by Random Sequential Addition (RSA; Widom 1966), which collides each
-molecule's rotated footprint against a running occupancy grid that already
+filled by Random Sequential Addition (RSA; Widom 1966) carried to
+saturation, which collides each molecule's rotated footprint against a running occupancy grid that already
 holds the obstacles and the region boundary.
 
 !!! example "In code"
@@ -83,18 +83,70 @@ in the field of view is unchanged.
 
 ## What the packer collides
 
-Placement is Random Sequential Addition, and the body it collides is the
-molecule's own shape. The packer rasterizes each species into a binary
-footprint, rotates it, and tests it against a running occupancy grid,
-rejecting a placement if any voxel of the rotated molecule meets a voxel
-already taken. The collision body is therefore the molecule, resolved to
-the packing voxel size.
+The body the packer collides is the molecule's own shape. It rasterizes each
+species into a binary footprint, rotates it, and accepts a position only if
+no voxel of the rotated molecule meets a voxel already taken. The collision
+body is therefore the molecule, resolved to the packing voxel size. Species
+are placed in order of decreasing footprint size, each in 256 random
+orientations (`n_orientations`). By default no clearance is added between
+instances: molecules in crowded cytoplasm are in contact, so two footprints
+may occupy adjacent voxels.
 
-Each species' footprint is rotated once into a cache of 256 random
-orientations (`n_orientations`), and every placement draws one of them.
-Species are attempted in order of decreasing footprint size, and no
-clearance is added between instances: molecules in crowded cytoplasm are in
-contact, so two footprints may occupy adjacent voxels.
+### Packing to saturation
+
+RSA draws a random position and orientation and keeps the copy if it fits.
+Near its ceiling almost every draw fails, so a packer that stops after a run
+of failures leaves many places unfilled. The packer
+(`pack_saturated_3d`) therefore works in two steps:
+
+1. **Draw.** Positions and orientations are drawn at random and tested
+   together, until a batch of two million draws adds less than 1% to the
+   species' copies.
+2. **Search.** Each of 64 orientations is tested at every voxel of the
+   volume, and copies are placed at random among the positions that are free.
+
+The occupancy is stored as bits, 64 voxels to a word. Shifting it by a
+footprint voxel and combining the shifted copies with OR leaves a zero bit
+wherever none of those voxels is occupied, so one orientation is tested at
+all 432 million voxels of a 300 × 1200 × 1200 volume in about 20 ms. The
+positions that pass are tested on the complete footprint. A volume only fills
+up, so an orientation that fits nowhere never fits again, and one pass over
+the orientations ends with a volume into which no further copy fits in any of
+them. No trial budget is involved.
+
+| 750 × 2000 × 2000 Å, 5 Å voxels | draws, stopping after 5000 failures | to saturation |
+|---|---|---|
+| 20 species of Pei et al. (2016), volume fraction | 0.221 | **0.274** |
+| as concentration | 304 mg/mL | **376 mg/mL** |
+| 161 species of CryoETSim, volume fraction | 0.247 | **0.283** |
+| as concentration | 339 mg/mL | **389 mg/mL** |
+
+Volume fractions are of macromolecule, at 1.21 Å³/Da, in the interior of the
+box. Bacterial cytoplasm carries 300–400 mg/mL of macromolecule (Zimmerman &
+Trach 1991, for *E. coli*), of which 200–320 mg/mL is protein (Elowitz et al.
+1999). Cultured mammalian cytoplasm is far more dilute: HeLa cytoplasm holds
+about 76 mg/mL of protein (Liu et al. 2022). A saturated pack is therefore as
+crowded as bacterial cytoplasm, and other specimens need a sparser one.
+
+### Packing less densely
+
+Two settings lower the density, and they arrange the molecules differently.
+
+- `occupancy_fraction` limits how many copies are placed. The copies stay at
+  random positions, some of them in contact, as in a dilute solution.
+- `packing_gap` keeps a clearance around every copy, from its neighbours and
+  from membranes, filaments and beads. The volume is still filled until no
+  copy fits, which spaces the molecules evenly.
+
+![Fraction of the volume filled against packing_gap, falling from 0.40 at contact to 0.18 at 40 Å.](../../assets/images/cryoet-packing-gap.png){ width="560" style="display:block;margin:1.2em auto;" }
+///caption
+Fraction of the volume filled against packing_gap, for the 20 species of Pei et al. (2016).
+///
+
+The gap acts in steps of the voxel grid. A gap below one render voxel has no
+effect, and the packer warns about it.
+
+### Footprints against bounding spheres
 
 The alternative is to collide one circumscribing sphere per instance, of
 radius `PDB.max_diameter / 2`. Gold fiducials and membrane instances are
@@ -111,49 +163,24 @@ the volume it occupies.
 Achieved macromolecule volume fraction against requested occupancy_fraction, for bounding-sphere and footprint collision, with the physiological crowding band and CryoTomoSim's own density marked.
 ///
 
-| | bounding spheres | footprints |
-|---|---|---|
-| Macromolecule volume fraction | 0.031 | **0.197** |
-| As concentration | 41 mg/mL | **266 mg/mL** |
-| Instances placed (5 Å production box) | 8,128 | 19,426 |
-
-The table measures a 121-species filler set selected from
-`CRYOETSIM_PARTICLE_TABLE` (161 entries in all) at 6.8 Å; the figure sweeps
-six species at 5 Å. Absolute values depend on the species mix and the voxel
-size, so the separation between the curves is the result, not either value
-alone. The two geometries are drawn from candidate pools sized separately:
+The figure sweeps six species at 5 Å. Absolute values depend on the species
+mix and the voxel size, so the separation between the curves is the result.
+The two geometries are drawn from candidate pools sized separately:
 `occupancy_fraction` is a budget in the volume of whatever is collided, and
 a bounding sphere has about 5.6 times the volume of the molecule's
 envelope, so one setting corresponds to different pools under the two.
-
-The table converts volume fraction to concentration at a macromolecular
-density of 1.35 g/cm³, so its figures count all macromolecule, not protein
-alone, and compare with totals. Bacterial cytoplasm carries 300–400 mg/mL
-of macromolecule (Zimmerman & Trach 1991, for *E. coli*), of which
-200–320 mg/mL is protein (Elowitz et al. 1999). Cultured mammalian
-cytoplasm is far more dilute: HeLa cytoplasm holds about 76 mg/mL of
-protein (Liu et al. 2022). Footprint collision reaches 266 mg/mL, just
-below the bacterial range. Bounding spheres cannot reach that range at any
-setting, because RSA saturates long before the real volume fraction gets
-there. For reference,
+Bounding spheres stop far below the density of bacterial cytoplasm at any
+setting. For reference,
 [CryoTomoSim](https://github.com/carsonpurnell/cryotomosim_CTS)'s
 (Purnell et al. 2023) own output weighs 0.240 by the same measure, and it
 also collides real shapes rather than spheres.
-
-On the 5 Å production configuration the packer places 19,249 filler
-instances to 37.7% occupancy in 6 s, and rendering them takes 7 s, of a
-31 s run. The cost is set by the reject path: at this density RSA rejects
-about 99.8% of attempts. The packer therefore tests a sparse sample of
-footprint voxels first. The test is exact, since a sampled voxel is a
-footprint voxel and an occupied one is a clash. Only a candidate that
-passes the sample is compared in full.
 
 ### Packing on a coarser grid than the render
 
 `packing_voxel_size` runs collision on a coarser grid than the render.
 The collision grid, rather than the render, drives the cost of a fine
-`voxel_size`: at 1 Å over a production field of view the occupancy grid alone
-is 36 GB, and the rotation cache adds 20 GB for a single 243 Å species.
+`voxel_size`: at 1 Å over a production field of view the grid has 36 billion
+voxels, each tested in every orientation.
 Left unset, this engages automatically once the grid would exceed roughly
 a billion voxels, so ordinary boxes stay untouched and a fine
 `voxel_size` degrades to coarser collision instead of failing outright.
@@ -253,10 +280,10 @@ way, measured in macromolecule volume fraction on real molecules:
 Achieved macromolecule volume fraction against requested occupancy_fraction, for a single species and a five-species mix.
 ///
 
-A single species saturates near 0.185. A five-species mix is still rising
-at 1.0, into the physiological band, because a footprint leaves gaps that
-smaller species fill. A high budget therefore lets the packing run to
-jamming, and the density follows from the geometry without tuning.
+A single species saturates near 0.23, and a five-species mix near 0.35,
+because a large footprint leaves gaps that smaller species fill. A high
+budget therefore lets the packing run to jamming, and the density follows
+from the geometry without tuning.
 
 Raising the mass floor of a reference table (`filler_table_min_mw_kda`)
 increases the achieved occupancy more than raising the budget does: very
@@ -316,8 +343,7 @@ The tomogram generator passes one for the gold beads, with a pass budget
 of `region_max_passes` (TOML `membrane_region_max_passes`, default 300),
 and for membrane instances when a carbon film is present, with a fixed
 budget of 2000 passes. Protein fill restricts its region through the
-occupancy grid and is budgeted by `packing_max_retries` trial positions
-per instance.
+occupancy grid.
 
 ## Filler reference tables
 
@@ -361,9 +387,9 @@ change.
 | `n_copies` | Exact instance count (target mode) | — |
 | `ratio` | Relative abundance among filler species in the same region | 1.0 |
 | `occupancy_fraction` (TOML `filler_occupancy_fraction`) | Candidate-pool volume budget, per region, in footprint volume | 0.2 (TOML 0.5) |
-| `n_orientations` | Cached orientations per species | 256 |
+| `packing_gap` | Clearance around every protein, Å | 0 |
+| `n_orientations` | Orientations drawn per species | 256 |
 | `packing_voxel_size` | Collide on a coarser grid than the render | auto |
-| `packing_max_retries` | Trial positions per instance | 1500 |
 | `clip_axes` | Per axis (z, y, x): whether an instance's body may extend past that wall | all `False` |
 | `region_max_passes` (TOML `membrane_region_max_passes`) | Placement passes for the gold-bead packer | 300 |
 | `region_density_threshold` (TOML `membrane_region_density_threshold`) | Shell threshold for classification | 5% of peak |

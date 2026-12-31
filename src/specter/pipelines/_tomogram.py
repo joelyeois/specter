@@ -604,7 +604,7 @@ def build_tomogram_generator(config: TomogramConfig) -> TomogramSpecimenGenerato
         bead_specs=bead_specs,
         bead_roughness=config.bead_roughness,
         occupancy_fraction=config.filler_occupancy_fraction,
-        packing_max_retries=config.packing_max_retries,
+        packing_gap=config.packing_gap,
         packing_voxel_size=config.packing_voxel_size,
         clip_axes=tuple(config.clip_axes),  # type: ignore[arg-type]
         region_density_threshold=config.membrane_region_density_threshold,

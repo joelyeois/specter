@@ -52,12 +52,12 @@ from specter.specimen._filler_tables import CRYOETSIM_RIBOSOME_CODES
 from ._common import _tracked_output_dir
 
 #: Volume fraction of macromolecule the CryoETSim filler packs to at the budget
-#: below (277 mg/mL at 1.35 g/cm^3), for the simulated specimen's attenuation.
-_PACKED_FRACTION = 0.205
+#: below (333 mg/mL at 1.35 g/cm^3), for the simulated specimen's attenuation.
+_PACKED_FRACTION = 0.247
 #: The largest filler budget `specter build tomogram` takes.
 _FILLER_OCCUPANCY = 1.0
-#: Filler fractions simulated to calibrate the crowding, from none to one that
-#: packs so densely that the contrast of a larger one is no different.
+#: Filler fractions simulated to calibrate the crowding, from none to the largest
+#: the measurement gives. The packer itself reaches about 0.4.
 _TRIAL_FILLERS = (0.0, 0.03, 0.1, 0.3)
 #: The one simulated for every series, and how many series at most.
 _TRIAL_SHARED = 0.1

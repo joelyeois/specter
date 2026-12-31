@@ -13,7 +13,8 @@ clip_axes = [true, true, true]      # (z, y, x) -- True lets instances poke past
 # mirror image of the volume's edges. Costs build time and memory.
 # max_tilt_angle = 60.0             # degrees
 # tilt_axis = "y"                    # the tilt series' own tilt_axis
-filler_occupancy_fraction = 1.0     # a ceiling, not a target: packing stops when it jams
+filler_occupancy_fraction = 1.0     # a ceiling, not a target: packing stops when it jams, near 0.4
+# packing_gap = 10.0                # A kept clear around every protein: larger packs less densely
 
 # Target species: exact-count, placed first, written to picks as ground truth.
 [targets]
@@ -188,7 +189,6 @@ bulk_scattering_factors = "kirkland"  # the carbon film and gold beads. No ice
                                       # `simulate tiltseries` blends the ice in
 
 # --- Protein packing ---
-# packing_max_retries = 1500     # trial positions per instance, "shape" only
 # packing_voxel_size = 2.0       # collide on a coarser grid than the render
 
 # --- Gold fiducials ---

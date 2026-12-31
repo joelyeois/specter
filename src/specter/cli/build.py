@@ -30,7 +30,13 @@ from ._click_options import (
 _TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
     (
         "Specimen",
-        ["voxel_size", "filler_occupancy_fraction", "max_tilt_angle", "tilt_axis"],
+        [
+            "voxel_size",
+            "filler_occupancy_fraction",
+            "packing_gap",
+            "max_tilt_angle",
+            "tilt_axis",
+        ],
     ),
     (
         "Filler tables",
@@ -83,7 +89,6 @@ _TOMOGRAM_GROUPS: list[tuple[str, list[str]]] = [
             "use_deposited_bfactors",
             "scattering_factors",
             "bulk_scattering_factors",
-            "packing_max_retries",
             "packing_voxel_size",
             "bead_roughness",
         ],

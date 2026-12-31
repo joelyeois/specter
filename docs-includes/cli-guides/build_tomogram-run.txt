@@ -2,43 +2,43 @@
 Volume: (300, 1200, 1200) voxels (Z, Y, X) @ 5.00 A/voxel = 1500 x 6000 x 6000 A
 Device: cuda
 ───────────────────────────────── Carbon film ──────────────────────────────────
-Carbon film: 2s
+Carbon film: 1s
 ────────────────────────────────── Membranes ───────────────────────────────────
 ─────────────────────────────────   Placement ──────────────────────────────────
-  Placement: 7s
+  Placement: 4s
 ──────────────────────────   Generation & compositing ──────────────────────────
-  Generation & compositing: 11s
+  Generation & compositing: 9s
 ───────────────────────────   Region classification ────────────────────────────
   Region classification: 0s
-──────────────────────────────   Shell labelling ───────────────────────────────
-  Shell labelling: 0s
-Membranes (6/6 instance(s) placed): 18s
+Membranes (6/6 instance(s) placed): 14s
 ────────────────────────────────── Filaments ───────────────────────────────────
-Filaments (800 monomer instance(s), 5 microtubule(s)): 1s
+Filaments (763 monomer instance(s), 5 microtubule(s)): 0s
 ──────────────────────────── Loading PDB structures ────────────────────────────
 Loaded 26 PDB structure(s): 0s
 ─────────────────────────────── Cytosol species ────────────────────────────────
-  Target packing (cytosol): 3s
-  Target rendering (cytosol): 0s
-  Filler packing (cytosol): 7s
+  Target packing (cytosol): 0s
+  Target rendering (cytosol): 1s
+  Filler packing (cytosol): 35s
   Filler rendering (cytosol): 3s
-Cytosol species: 14s
+Cytosol species: 41s
 ──────────────────────────────── Lumen species ─────────────────────────────────
-  Filler packing (lumen): 2s
+  Filler packing (lumen): 1s
   Filler rendering (lumen): 0s
-Lumen species: 2s
+Lumen species: 1s
+─────────────────────────── Membrane shell labelling ───────────────────────────
+Membrane shell labelling: 0s
   Membrane instances: 6/6 placed
-  Transmembrane: 192 placed
-  Filaments: 800 monomer instance(s) placed (1 species)
+  Transmembrane: 194 placed
+  Filaments: 763 monomer instance(s) placed (1 species)
   Microtubules: 5 tube(s), 4745 dimer instance(s) placed
   Carbon film: generated
-  Cytosol: 90 target(s), 20118 filler placed
-  Lumen: 0 target(s), 115 filler placed
-  Occupancy: 38.2% of volume
+  Cytosol: 90 target(s), 25401 filler placed
+  Lumen: 0 target(s), 343 filler placed
+  Occupancy: 48.3% of volume
 ──────────────────────────────────── Saving ────────────────────────────────────
   ✓ tomograms/tomogram.mrc
   ✓ tomograms/tomogram_protein_labels.mrc
   ✓ tomograms/tomogram_membrane_labels.mrc
   ✓ tomograms/tomogram_regions.mrc
 
-Total time: 1m 2s
+Total time: 1m 14s

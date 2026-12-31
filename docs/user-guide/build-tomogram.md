@@ -236,11 +236,18 @@ filler_from_pei2016 = true
 2. **Filler** (`[filler]`, with `filler_from_pei2016` and
    `filler_from_cryoetsim`): placed second, packed around the targets until
    it reaches `filler_occupancy_fraction` (a fraction of footprint volume,
-   per region) or the packing jams, whichever comes first. The fraction is a
-   ceiling and rarely needs tuning. Filler is exported to picks by default. A species declared both as a target and as filler, in the same
+   per region) or nothing more fits, whichever comes first. Filler is exported
+   to picks by default. A species declared both as a target and as filler, in the same
    location, writes its filler instances to a separate `-filler`-suffixed
    pick file, so the target file holds only the exact-count instances.
    `write_picks = false` turns off pick export entirely.
+
+Two settings make a specimen less crowded. `filler_occupancy_fraction` places
+fewer molecules at random positions, as in a dilute sample, and takes effect
+below about 0.4, where the packer jams. `packing_gap` keeps every protein at
+least that many ångström from its neighbours and still fills the volume, which
+spaces the molecules evenly. A gap of 10 Å packs about 20% less densely than
+contact, and 20 Å about 35% less.
 
 `location = "cytosol"` (default) or `"lumen"` on a target or filler entry
 has an effect only when a `[[membrane]]` is present; without one the whole

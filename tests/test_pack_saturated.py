@@ -1,7 +1,6 @@
 """Tests for the saturating packer (`specter.specimen.packing._saturate`).
 
-`test_packing_shape.py` holds the round trip through the renderer, which this
-packer and `pack_shapes_3d` share.
+`test_packing_shape.py` holds the round trip through the renderer.
 """
 
 from __future__ import annotations
@@ -12,11 +11,7 @@ from scipy import ndimage
 
 from conftest import blob
 from specter.rotations import build_affine_matrix, rotate_volume
-from specter.specimen.packing import (
-    build_species_mask,
-    pack_saturated_3d,
-    pack_shapes_3d,
-)
+from specter.specimen.packing import build_species_mask, pack_saturated_3d
 from specter.specimen.packing._shape import cube_mask
 
 VOXEL = 4.0
@@ -83,15 +78,6 @@ def test_nothing_more_fits_and_nothing_overlaps(clip):
         z = y = x = pad - h
         hits = hits[0, 0, z : z + GRID[0], y : y + GRID[1], x : x + GRID[2]]
         assert hits.round().min() >= 1
-
-
-def test_packs_denser_than_random_draws_that_give_up():
-    masks = _masks()
-    species = torch.tensor([0] * 400 + [1] * 2000)
-    kwargs = dict(seed=0, clip_axes=(True,) * 3)
-    *_, tight = pack_saturated_3d(masks, species, GRID, VOXEL, **kwargs)
-    *_, loose = pack_shapes_3d(masks, species, GRID, VOXEL, **kwargs)
-    assert tight.float().mean() > 1.05 * loose.float().mean()
 
 
 def test_gap_keeps_copies_apart_and_packs_less_densely():

@@ -375,8 +375,8 @@ class MicrographConfig:
         help=(
             "Crowding placement algorithm: 'poisson_disk' "
             "(default) is bounding-sphere-exclusion Poisson-disk sampling; 'shape' "
-            "collides the real rotated molecular footprint against a running "
-            "occupancy grid (the same packer TomogramSpecimenGenerator uses), "
+            "packs the molecule's own rotated footprint until no further copy "
+            "fits (the packer `specter build tomogram` uses), "
             "reaching substantially higher crowding density. Both backends confine "
             "placement to a non-flat ice_profile's local slab and apply "
             "water_air_interface the same way."
@@ -385,31 +385,13 @@ class MicrographConfig:
     packing_gap: float = setting(
         0.0,
         help=(
-            "Extra clearance baked into the shape backend's footprint "
-            "mask, Angstrom. packing_backend='shape' only."
+            "Clearance kept between copies, Angstrom. Larger values pack less "
+            "densely. packing_backend='shape' only."
         ),
     )  # Å, shape backend only
     n_orientations: int = setting(
         256,
-        help=(
-            "Size of the shape backend's per-instance rotation "
-            "cache. packing_backend='shape' only."
-        ),
-    )  # shape backend only
-    packing_max_retries: int = setting(
-        1500,
-        help=(
-            "Shape backend's attempts-per-instance ceiling, which sets the "
-            "achieved density. packing_backend='shape' only."
-        ),
-    )  # shape backend only -- sets achieved density
-    packing_stall_patience: int = setting(
-        5000,
-        help=(
-            "Shape backend's early-stop threshold "
-            "(consecutive failed attempts before abandoning). packing_backend="
-            "'shape' only."
-        ),
+        help=("Orientations the shape backend draws. packing_backend='shape' only."),
     )  # shape backend only
     packing_seed: int | None = setting(
         None,
@@ -421,10 +403,10 @@ class MicrographConfig:
     n_candidates: int | None = setting(
         None,
         help=(
-            "Shape backend's candidate pool size. Unset: estimated "
-            "from grid and footprint volume. packing_backend='shape' only."
+            "Most copies the shape backend places. Unset: as many as fit. "
+            "packing_backend='shape' only."
         ),
-    )  # shape backend only; None = auto-estimated
+    )  # shape backend only
     # Fraction of Nyquist, not 1/A: Scattering masks k <= klim * k_nyquist.
     # Kirkland recommends 0.66 (2/3) to prevent multislice FFT aliasing, but
     # that costs real spatial resolution, so the default keeps the full range

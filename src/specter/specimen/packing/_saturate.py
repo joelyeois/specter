@@ -30,14 +30,21 @@ from __future__ import annotations
 import math
 import warnings
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+import roma
 import torch
 import torch.nn.functional as F
 
 from ...random_seed import derive_seed
-from ...rotations import build_affine_matrix, random_rotation_matrix, rotate_volume
+from ...rotations import (
+    build_affine_matrix,
+    random_rotation_matrix,
+    resample_viewing_directions,
+    rotate_volume,
+)
 from ._shape import _placement_positions, cube_mask
 
 # Most random draws tested at once. The search takes over once a full batch
@@ -90,6 +97,7 @@ def _orient(
     pool_factor: int,
     device: torch.device,
     seed: int | None,
+    source: torch.Tensor | None,
 ) -> _Orientations:
     """Rotate one species' footprint into `n_orientations` orientations.
 
@@ -109,7 +117,12 @@ def _orient(
     n = min(n_orientations, max(_MIN_ORIENTATIONS, _MAX_TABLE // max(filled, 1)))
 
     generator = None if seed is None else torch.Generator().manual_seed(seed)
-    R = random_rotation_matrix(n, generator=generator).reshape(-1, 3, 3)
+    if source is None:
+        R = random_rotation_matrix(n, generator=generator).reshape(-1, 3, 3)
+    else:
+        R = roma.unitquat_to_rotmat(
+            resample_viewing_directions(source, n, generator=generator)
+        )
     volume = body.to(device, torch.float32)
     grown_volume = None if grown is None else grown.to(device, torch.float32)
 
@@ -318,6 +331,7 @@ def pack_saturated_3d(
     clip_axes: tuple[bool, bool, bool] = (False, False, False),
     pool_factor: int = 1,
     canvas_shape: tuple[int, int, int] | None = None,
+    species_orientations: Sequence[torch.Tensor | None] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Pack molecular footprints until no further copy fits.
@@ -359,6 +373,12 @@ def pack_saturated_3d(
         Render voxels per packing voxel, per axis. Default 1.
     canvas_shape : tuple of int, optional
         (Z, Y, X) of the render grid. Default ``grid_shape * pool_factor``.
+    species_orientations : sequence of torch.Tensor or None, optional
+        Per species, source poses (unit quaternions, shape (m, 4), roma
+        ``xyzw``) whose viewing directions its orientations are drawn from,
+        each with a uniform in-plane angle
+        (`~specter.rotations.resample_viewing_directions`). None for uniform
+        orientations. Default None: every species uniform.
 
     Returns
     -------
@@ -425,6 +445,7 @@ def pack_saturated_3d(
             pool_factor,
             device,
             None if seed is None else derive_seed(seed, s),
+            None if species_orientations is None else species_orientations[s],
         )
         rows = torch.nonzero(species_idx == s)[:, 0]
         n = len(o.rotations)
@@ -508,7 +529,7 @@ def pack_saturated_3d(
                 break
 
         # Then a share of the orientations, each at every voxel.
-        most = max(16, _SEARCH_SHARE * len(rows) // n)
+        most = max(16, _SEARCH_SHARE * placed // n)
         queue = deque(range(min(n, _SEARCH_ORIENTATIONS)))
         while queue and placed < len(rows):
             q = queue.popleft()

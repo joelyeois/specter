@@ -232,8 +232,6 @@ class MicrographSpecimenGenerator(DeviceModule):
                 atom_coordinates=atom_coordinates,
                 gap=packing.gap,
                 n_orientations=packing.n_orientations,
-                packing_max_retries=packing.max_retries,
-                packing_stall_patience=packing.stall_patience,
                 packing_seed=packing.seed,
                 n_candidates=packing.n_candidates,
                 max_distance_z=(

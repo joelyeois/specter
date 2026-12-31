@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ._device_module import DeviceModule
 import roma
+import numpy as np
 import torch
 
 from .arrays import insert_particles_into_micrograph
@@ -364,6 +365,18 @@ def rotation_safe_crop(volume: torch.Tensor) -> torch.Tensor:
     ].contiguous()
 
 
+# The shape backend collides on a grid of about this voxel size, Angstrom, or
+# the render's own where that is coarser. Finer packs no denser that matters.
+_PACKING_VOXEL_A = 3.0
+
+
+def _pool_max(field: torch.Tensor, factor: int) -> torch.Tensor:
+    """Largest value in each `factor` x `factor` block of a 2D field."""
+    return torch.nn.functional.max_pool2d(
+        field[None, None], factor, factor, ceil_mode=True
+    )[0, 0]
+
+
 class CrowdWithDuplicates(DeviceModule):
     """
     Generates multiple duplicates of a 3D volume within a micrograph using
@@ -444,30 +457,16 @@ class CrowdWithDuplicates(DeviceModule):
     packing_backend : {'poisson_disk', 'shape'}, optional
         Placement algorithm. ``'poisson_disk'`` (default) is the original
         Bridson-sampled, bounding-sphere-exclusion placement above.
-        ``'shape'`` instead packs via
-        :func:`~specter.specimen.packing.pack_shapes_3d` -- the same
-        Random-Sequential-Addition packer `TomogramSpecimenGenerator` uses,
-        colliding the real rotated molecular footprint against a running
-        occupancy grid instead of a bounding-sphere distance. Measured on
-        specter's own benchmarks, bounding-sphere exclusion cannot exceed
-        the density a molecule's envelope occupies within its own bounding
-        sphere (~0.178 for a typical protein), while shape-aware RSA
-        reaches physiological crowding densities (~0.2-0.25 volume
-        fraction) on the same box -- see `pack_shapes_3d`'s own docstring
-        for the measured numbers. Requires ``atom_coordinates``.
+        ``'shape'`` instead packs the molecule's own rotated footprint via
+        :func:`~specter.specimen.packing.pack_saturated_3d`, the packer
+        `TomogramSpecimenGenerator` uses, until no further copy fits. It
+        reaches the density of crowded cytoplasm, which spheres around the
+        molecules cannot. Requires ``atom_coordinates``.
 
-        ``ice_profile``-aware: the outside-ice region (per-column, from
-        ``ice_profile.surfaces``) is pre-seeded into `pack_shapes_3d`'s own
-        ``occupancy`` grid -- the same hook obstacles like membranes use --
-        so a candidate that would land outside the local slab is a
-        *rejected attempt* RSA retries within its budget, not an accepted
-        instance thrown away afterward. ``water_air_interface`` then thins
-        the resulting (already-jammed, already-confined) pack toward the
-        local surfaces with the same two-Gaussian keep-probability
-        `filter_by_local_z_density` uses, rather than biasing candidate
-        placement itself: RSA saturates density everywhere it's allowed to
-        land, so restricting *where* it draws from further wins nothing
-        once occupancy already confines it.
+        Everything outside the ice of an ``ice_profile`` counts as occupied,
+        so copies fill the local slab. ``water_air_interface`` then thins the
+        pack toward the local surfaces with the two-Gaussian keep-probability
+        of `filter_by_local_z_density`.
     atom_coordinates : torch.Tensor, optional
         Atomic coordinates of the template molecule, shape (N, 3), in the
         molecule's own frame -- `specter.pdb.PDB.coordinates` is already
@@ -476,42 +475,25 @@ class CrowdWithDuplicates(DeviceModule):
         `~specter.specimen.packing.build_species_mask` rather than
         colliding `V` itself (a rendered potential, not a binary shape).
     gap : float, optional
-        Extra clearance baked into the shape-backend footprint mask, Å --
-        forwarded to `build_species_mask`. Default 0.0. Ignored for
-        ``packing_backend='poisson_disk'``, which uses `min_distance`
-        instead.
+        Clearance the shape backend keeps between copies, Å. Default 0.0.
+        Ignored for ``packing_backend='poisson_disk'``, which uses
+        `min_distance` instead.
     n_orientations : int, optional
-        Size of the shape backend's per-species rotation cache, forwarded
-        to `pack_shapes_3d`. Default 256. Ignored for ``'poisson_disk'``.
-    packing_max_retries : int, optional
-        Shape backend's attempts-per-instance ceiling, forwarded to
-        `pack_shapes_3d` as ``max_retries``. This is the knob that sets
-        achieved density -- see that function's own docstring for the
-        measured density-vs-wall-time table. Default 1500. Ignored for
-        ``'poisson_disk'``.
-    packing_stall_patience : int, optional
-        Shape backend's early-stop threshold, forwarded to `pack_shapes_3d`
-        as ``stall_patience``. Default 5000. Ignored for
+        Orientations the shape backend draws. Default 256. Ignored for
         ``'poisson_disk'``.
     packing_seed : int, optional
-        Shape backend's RNG seed, forwarded to `pack_shapes_3d` as
-        ``seed``. Distinct from ``seed`` above, which controls the
-        poisson-disk backend's *starting point* strategy instead of an RNG
-        seed. Default None. Ignored for ``'poisson_disk'``.
+        Seed of the shape backend's draws. Distinct from ``seed`` above, which
+        controls the poisson-disk backend's *starting point* strategy instead
+        of an RNG seed. Default None. Ignored for ``'poisson_disk'``.
     n_candidates : int, optional
-        Shape backend's candidate pool size (how many placement attempts
-        RSA gets to work with before ``max_retries``/``stall_patience``
-        cut it off). Default None: estimated as ``20 *
-        grid_volume / footprint_volume``, clamped to [500, 200_000] --
-        a rough oversampling factor, not a target count (RSA saturates
-        well before exhausting the pool at realistic density). Ignored for
-        ``'poisson_disk'``, which has its own ``n_points``.
+        Most copies the shape backend places. Default None: as many as fit.
+        Ignored for ``'poisson_disk'``, which has its own ``n_points``.
     orientations : torch.Tensor, optional
         Source poses as unit quaternions, shape (m, 4), roma ``xyzw``. Each
         duplicate takes the viewing direction of one of them and a uniform
         in-plane angle (`rotations.resample_viewing_directions`), which
         reproduces a dataset's preferred orientations. The shape backend
-        draws its rotation cache the same way. Default None: uniform
+        draws its orientations the same way. Default None: uniform
         orientations.
 
     Attributes
@@ -564,8 +546,6 @@ class CrowdWithDuplicates(DeviceModule):
         atom_coordinates: torch.Tensor | None = None,
         gap: float = 0.0,
         n_orientations: int = 256,
-        packing_max_retries: int = 1500,
-        packing_stall_patience: int = 5000,
         packing_seed: int | None = None,
         n_candidates: int | None = None,
         orientations: torch.Tensor | None = None,
@@ -581,8 +561,6 @@ class CrowdWithDuplicates(DeviceModule):
         self.atom_coordinates = atom_coordinates
         self.gap = gap
         self.n_orientations = n_orientations
-        self.packing_max_retries = packing_max_retries
-        self.packing_stall_patience = packing_stall_patience
         self.packing_seed = packing_seed
         self.n_candidates = n_candidates
         self.orientations = orientations
@@ -705,31 +683,18 @@ class CrowdWithDuplicates(DeviceModule):
 
     def _generate_coordinates_shape(self) -> None:
         """
-        Generate coordinates (and orientations) via shape-aware RSA.
+        Generate coordinates (and orientations) by packing the footprint.
 
-        Colliding the real rotated molecular footprint against a running
-        occupancy grid instead of `min_distance`-apart bounding spheres --
-        see `packing_backend`'s own docstring for why this reaches
-        substantially higher density. A single species, duplicated: the
-        candidate pool is one uniform `species_idx` (this class places one
-        template, unlike `TomogramSpecimenGenerator`'s multi-species case).
+        One species, duplicated until no further copy fits (see
+        `packing_backend`). The accepted rotations are stored on
+        `self._shape_rotations` for `generate_affine_matrices` to reuse: they
+        are the orientations the packer tested, so redrawing them would render
+        geometry that does not match what was packed.
 
-        The accepted rotations are stored on `self._shape_rotations` for
-        `generate_affine_matrices` to reuse directly -- they are the
-        orientations the packer actually tested for collisions, so
-        redrawing them at render time would render geometry that does not
-        match what was packed (see that method's own comment).
-
-        Under an `ice_profile`, the outside-ice region is pre-seeded into
-        `pack_shapes_3d`'s own `occupancy` grid (the same hook obstacles
-        like membranes use), rather than filtering accepted coordinates
-        afterward: pre-seeding makes a candidate that lands in vacuum a
-        rejected *attempt*, which RSA retries within its budget, instead of
-        an accepted instance that just gets discarded -- so the attempt
-        budget converges on placements that actually land, rather than
-        being spent partly on ones that don't.
+        Under an `ice_profile`, everything outside the ice is occupied before
+        the packing starts, so that every copy lands inside it.
         """
-        from .specimen.packing import build_species_mask, pack_shapes_3d
+        from .specimen.packing import build_species_mask, pack_saturated_3d
 
         grid_shape = (self.nz_out, self.nxy_out, self.nxy_out)
         if self.atom_coordinates is None:
@@ -737,43 +702,42 @@ class CrowdWithDuplicates(DeviceModule):
                 "packing_backend='shape' needs atom_coordinates (the template's "
                 "real atomic coordinates) to build its collision footprint."
             )
-        mask = build_species_mask(self.atom_coordinates, self.dx, gap=self.gap)
+        mask = build_species_mask(self.atom_coordinates, self.dx)
+        factor = max(1, int(_PACKING_VOXEL_A / self.dx))
+        coarse = tuple(-(-n // factor) for n in grid_shape)
 
         occupancy = None
         if self.ice_profile is not None:
             z_bot_field, z_top_field = self.ice_profile.surfaces(self.nxy_out, self.dx)
-            # Packing voxel k is canvas voxel k, at (k - n // 2) * dx: the
-            # position `pack_shapes_3d` records for it, and the one the
-            # profile's own grid and window use.
+            # Voxel k is at (k - n // 2) * dx, the position the packer records
+            # for it, and the one the profile's own grid and window use.
             z_axis = (
                 torch.arange(self.nz_out, dtype=torch.float32) - self.nz_out // 2
             ) * self.dx
-            interior = (z_axis[:, None, None] >= z_bot_field[None]) & (
-                z_axis[:, None, None] <= z_top_field[None]
-            )
-            occupancy = ~interior
+            # A packing voxel is free where all its render voxels are ice, so
+            # each column is held to the thinnest ice within it.
+            top = -_pool_max(-z_top_field, factor)
+            bottom = _pool_max(z_bot_field, factor)
+            occupancy = torch.ones(coarse, dtype=torch.bool)
+            for k, z in enumerate(z_axis.split(factor)):
+                occupancy[k] = (z[0] < bottom) | (z[-1] > top)
 
-        n_candidates = self.n_candidates
-        if n_candidates is None:
-            grid_volume = self.nz_out * self.nxy_out * self.nxy_out
-            mask_volume = max(int(mask.sum().item()), 1)
-            n_candidates = int(min(max(20 * grid_volume / mask_volume, 500), 200_000))
-        species_idx = torch.zeros(n_candidates, dtype=torch.long)
-
-        coords, rotation_matrices, _accepted_idx, _occupancy = pack_shapes_3d(
+        # No more copies fit than the footprint divides the volume into.
+        most = int(np.prod(grid_shape)) // max(int(mask.sum()), 1) + 1
+        n_candidates = most if self.n_candidates is None else self.n_candidates
+        coords, rotation_matrices, _, _ = pack_saturated_3d(
             [mask],
-            species_idx,
-            grid_shape,
-            self.dx,
+            torch.zeros(n_candidates, dtype=torch.long),
+            coarse,  # type: ignore[arg-type]
+            self.dx * factor,
             occupancy=occupancy,
+            gap=self.gap,
             n_orientations=self.n_orientations,
-            max_retries=self.packing_max_retries,
-            stall_patience=self.packing_stall_patience,
             seed=self.packing_seed,
-            device=str(self.device),
-            species_orientations=(
-                None if self.orientations is None else [self.orientations]
-            ),
+            device=self.device,
+            pool_factor=factor,
+            canvas_shape=grid_shape,
+            species_orientations=[self.orientations],
         )
 
         if self.ice_profile is not None:
@@ -786,15 +750,8 @@ class CrowdWithDuplicates(DeviceModule):
             z_top = self.max_distance_z / 2 * ones
 
         if self.water_air_interface and len(coords) > 0:
-            # Thin the jammed pack toward the local surfaces rather than
-            # biasing where candidates are drawn from: RSA already
-            # saturates density everywhere it's allowed to land, so nothing
-            # is gained by restricting placement itself. Reusing the same
-            # two-Gaussian keep-probability as `filter_by_local_z_density`
-            # here has a much bigger accepted pool to thin than
-            # poisson_disk's own raw candidates -- that's what makes the
-            # bias actually show up (see that function's docstring for why
-            # it can't, on a sparse pool).
+            # Thin the pack toward the local surfaces: it fills everywhere a
+            # copy may be, so there are enough near the surfaces to keep.
             probs = _local_z_density_probs(
                 coords[:, 2],
                 z_bot,

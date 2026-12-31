@@ -285,7 +285,7 @@ def test_build_template_uses_analytic_method_matching_membrane_profile():
     )
     coordinates = align_principal_axis_to_z(pdb.coordinates)
     coordinates = align_transmembrane_depth(coordinates, None)
-    n = estimate_protein_box_size(pdb.max_diameter, gen.voxel_size)
+    n = estimate_protein_box_size(coordinates, gen.voxel_size)
     builder = PotentialBuilder(
         n_xyz=n,
         dx=gen.voxel_size,

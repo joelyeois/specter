@@ -141,12 +141,10 @@ packing_backend = "poisson_disk"  # poisson_disk | shape -- 'shape' collides the
                                  # 8.6x occupied volume fraction, same crowd_min_distance/box).
                                  # Both backends confine placement to a non-flat ice_profile's
                                  # local slab and apply water_air_interface the same way.
-# packing_gap = 0.0               # Å, shape backend only
+# packing_gap = 0.0               # Å kept between copies, shape backend only; larger packs less densely
 # n_orientations = 256            # shape backend only
-# packing_max_retries = 1500      # shape backend only -- sets achieved density
-# packing_stall_patience = 5000   # shape backend only
 # packing_seed = 1                # shape backend only
-# n_candidates = 5000             # shape backend only; unset = auto-estimated
+# n_candidates = 5000             # shape backend only; unset = as many as fit
 
 # --- Advanced: numerics ---
 # klim = 0.66                   # fraction of Nyquist, Kirkland's anti-aliasing bandlimit;

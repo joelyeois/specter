@@ -189,7 +189,7 @@ def render_transmembrane_template(
     )
     coordinates = align_principal_axis_to_z(pdb.coordinates)
     coordinates = align_transmembrane_depth(coordinates, spec.tm_span_mask)
-    n = estimate_protein_box_size(pdb.max_diameter, voxel_size)
+    n = estimate_protein_box_size(coordinates, voxel_size)
     # Imported here: specter.imaging imports this package.
     from ...imaging import Structure
 

@@ -1,9 +1,9 @@
 """
-Tests for the shape-aware packing backend
-(`specter.specimen.packing._shape`).
+Tests that what the protein packer reports is what it tested
+(`specter.specimen.packing`).
 
 The property that matters most here is that a packer's *output* describes
-the geometry it actually tested: `pack_shapes_3d` commits to an orientation
+the geometry it actually tested: `pack_saturated_3d` commits to an orientation
 per instance, and the renderer reuses it, so a coords/rotation round-trip
 that does not reproduce the occupancy grid would silently render overlapping
 particles and mislabel every pick.
@@ -19,9 +19,7 @@ import torch
 from specter.rotations._volume import build_affine_matrix, rotate_volume
 from specter.specimen.packing import (
     build_species_mask,
-    coarsen_mask,
     pack_saturated_3d,
-    pack_shapes_3d,
 )
 from specter.specimen.packing._shape import cube_mask
 from conftest import blob
@@ -90,7 +88,7 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
     is `_insert_rotated_copies`' own sequence, with the mask standing in for
     the potential template, so the result is the footprint the canvas
     actually receives at the recorded position and rotation. Thresholded at
-    0.5 like `_rotation_cache`, one copy at a time so neighbouring copies'
+    0.5 like the packer, one copy at a time so neighbouring copies'
     interpolation tails cannot add up past it. Returns the per-voxel count.
     """
     from specter.arrays import insert_particles_into_micrograph
@@ -111,7 +109,6 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
     return hits
 
 
-@pytest.mark.parametrize("packer", [pack_shapes_3d, pack_saturated_3d])
 @pytest.mark.parametrize(
     "canvas_shape,factor",
     [
@@ -122,9 +119,7 @@ def _render_masks(masks, coords, rots, species, canvas_shape, voxel):
         ((33, 39, 41), 2),  # coarse grid overhanging the canvas
     ],
 )
-def test_rendered_copies_reproduce_the_packers_occupancy_grid(
-    canvas_shape, factor, packer
-):
+def test_rendered_copies_reproduce_the_packers_occupancy_grid(canvas_shape, factor):
     """
     Render every placement through the renderer's own functions, at the
     returned position and rotation, and require the result to be EXACTLY
@@ -142,7 +137,7 @@ def test_rendered_copies_reproduce_the_packers_occupancy_grid(
     grid = tuple(-(-n // factor) for n in canvas_shape)
     mask = build_species_mask(_lopsided(), voxel, gap=0.0)
     torch.manual_seed(0)  # the rotation cache draws from the global stream
-    coords, rots, accepted, occ = packer(
+    coords, rots, accepted, occ = pack_saturated_3d(
         [mask],
         torch.zeros(30, dtype=torch.long),
         grid,
@@ -184,23 +179,21 @@ def test_rendered_copies_reproduce_the_packers_occupancy_grid(
     )
 
 
-def test_pack_shapes_3d_respects_a_seeded_occupancy_grid():
+def test_packing_respects_a_seeded_occupancy_grid():
     voxel = 4.0
     masks = [build_species_mask(blob(), voxel, gap=0.0)]
     grid = (30, 60, 60)
     blocked = torch.zeros(grid, dtype=torch.bool)
     blocked[:, :30, :] = True  # forbid half the box
 
-    coords, _, accepted, occ = pack_shapes_3d(
+    coords, _, accepted, occ = pack_saturated_3d(
         masks,
         torch.zeros(40, dtype=torch.long),
         grid,
         voxel,
         occupancy=blocked,
-        region_mask=~blocked,
         seed=0,
         n_orientations=32,
-        max_retries=40,
     )
     assert accepted.numel() > 0
     # nothing may have been written into the forbidden half
@@ -219,14 +212,13 @@ def test_shape_packing_beats_bounding_sphere_for_an_elongated_species():
     n = 120
 
     masks = [build_species_mask(coords, voxel, gap=0.0)]
-    _, _, accepted_shape, _ = pack_shapes_3d(
+    _, _, accepted_shape, _ = pack_saturated_3d(
         masks,
         torch.zeros(n, dtype=torch.long),
         grid,
         voxel,
         seed=0,
         n_orientations=64,
-        max_retries=60,
     )
 
     from specter.specimen.packing import pack_hard_spheres_3d
@@ -243,28 +235,6 @@ def test_shape_packing_beats_bounding_sphere_for_an_elongated_species():
     )
 
 
-def test_coarsen_mask_contains_the_fine_mask():
-    """
-    The containment property that makes coarse-grid packing safe for a
-    fine render: every fine voxel must fall inside a set coarse voxel.
-    """
-    coords = blob(n_atoms=2000, radius=30.0)
-    fine = build_species_mask(coords, 1.0, gap=0.0)
-    coarse = coarsen_mask(fine, 2)
-
-    assert all(s % 2 == 1 for s in coarse.shape), "origin must stay centered"
-    # Every set fine voxel maps into a set coarse voxel.
-    fine_idx = fine.nonzero()
-    fh = torch.tensor(fine.shape) // 2
-    ch = torch.tensor(coarse.shape) // 2
-    mapped = ((fine_idx - fh).to(torch.float64) / 2).floor().long() + ch
-    inside = ((mapped >= 0) & (mapped < torch.tensor(coarse.shape))).all(dim=1)
-    mapped = mapped[inside]
-    assert bool(coarse[mapped[:, 0], mapped[:, 1], mapped[:, 2]].all()), (
-        "a fine voxel landed outside the coarsened mask"
-    )
-
-
 def test_generator_coarse_packing_survives_both_placement_stages():
     """
     Regression: `packing_voxel_size` coarsens the occupancy grid, and the
@@ -272,7 +242,7 @@ def test_generator_coarse_packing_survives_both_placement_stages():
     filler), threading the grid between them. Coarsening inside each stage
     instead of once per region downsampled the second stage's input a
     second time and blew an internal shape assert -- but only when the
-    factor exceeded 1, which no direct pack_shapes_3d test exercises.
+    factor exceeded 1, which no direct pack_saturated_3d test exercises.
     """
     from specter.specimen.tomogram import (
         TomogramProteinSpec,
@@ -407,11 +377,8 @@ def test_coarse_packing_leaves_no_overlap_at_render_resolution():
     End-to-end smoke test: pack on a coarse grid, render at the fine one,
     and no two instances share a voxel.
 
-    This does NOT by itself demonstrate why the ordering in
-    `_rotation_cache` matters -- the wrong order leaks on the order of one
-    voxel in 10^5, which a pack this size will usually not surface. The
-    guarantee itself is tested directly in
-    `test_rotation_cache_pools_after_rotating`.
+    `test_footprints_are_pooled_after_they_are_rotated` tests the property
+    behind it directly.
     """
     fine_voxel, factor = 1.0, 4
     coords_atoms = blob(n_atoms=3000, radius=14.0)
@@ -420,7 +387,7 @@ def test_coarse_packing_leaves_no_overlap_at_render_resolution():
     fine_grid = (96, 192, 192)
     coarse_grid = tuple(-(-n // factor) for n in fine_grid)
 
-    coords, rots, accepted, _ = pack_shapes_3d(
+    coords, rots, accepted, _ = pack_saturated_3d(
         [fine],
         torch.zeros(400, dtype=torch.long),
         coarse_grid,
@@ -428,7 +395,6 @@ def test_coarse_packing_leaves_no_overlap_at_render_resolution():
         pool_factor=factor,
         seed=0,
         n_orientations=64,
-        max_retries=200,
     )
     assert accepted.numel() > 20, f"only {accepted.numel()} placed; test is vacuous"
 
@@ -445,69 +411,49 @@ def test_coarse_packing_leaves_no_overlap_at_render_resolution():
     )
 
 
-def test_rotation_cache_pools_after_rotating():
-    """
-    The invariant behind coarse packing: a cached coarse footprint is the
-    fine rotation POOLED, not the pooled mask rotated.
+def test_footprints_are_pooled_after_they_are_rotated():
+    """A coarse footprint is the fine one rotated, then pooled, so it contains
+    what is rendered. The other order interpolates the coarse shape and leaks
+    about one voxel in 10^5, too few for a random pack to show."""
+    from specter.specimen.packing._saturate import _orient
 
-    Testing it directly rather than through a pack, because the two orders
-    differ rarely enough that a random pack is not a reliable detector of
-    the difference. Only the first order contains the shape that will
-    actually be rendered, so only it makes a coarse-grid collision
-    guarantee hold at render resolution.
-    """
-    from specter.specimen.packing._shape import _rotation_cache
-
-    factor, n_or = 4, 24
-    # In the cube the packer turns it in, so both tile from the same corner.
-    fine = cube_mask(build_species_mask(blob(n_atoms=3000, radius=14.0), 1.0))
-    cache, _, _, _, _, _, R = _rotation_cache(fine, n_or, "cpu", 0, pool_factor=factor)
-
-    def pool(x):
-        return (
-            torch.nn.functional.max_pool3d(
-                x[None, None].to(torch.float32),
-                kernel_size=factor,
-                stride=factor,
-                ceil_mode=True,
-            )[0, 0]
-            > 0
-        )
-
-    coarse_first = coarsen_mask(fine, factor)
-    differed = 0
-    for i in range(n_or):
-        theta = build_affine_matrix(R[i : i + 1])
-        rotate_then_pool = pool(
-            rotate_volume(fine.to(torch.float32), theta, padding_mode="zeros")[0] > 0.5
-        )
-        # The cache must be exactly this, up to the trim of empty margins.
-        assert int(rotate_then_pool.sum()) == int(cache[i].sum()), (
-            f"orientation {i}: cache holds {int(cache[i].sum())} voxels, "
-            f"rotate-then-pool gives {int(rotate_then_pool.sum())}"
-        )
-        pool_then_rotate = (
-            rotate_volume(coarse_first.to(torch.float32), theta, padding_mode="zeros")[
-                0
-            ]
-            > 0.5
-        )
-        if int(pool_then_rotate.sum()) != int(rotate_then_pool.sum()):
-            differed += 1
-
-    assert differed > 0, (
-        "the two orders produced identical footprints for every orientation, "
-        "so this test cannot tell them apart and the invariant is untested"
-    )
+    factor = 4
+    fine = build_species_mask(blob(n_atoms=3000, radius=14.0), 1.0)
+    o = _orient(fine, 0.0, 24, factor, torch.device("cpu"), 0, None)
+    volume = cube_mask(fine).to(torch.float32)
+    for i, R in enumerate(o.rotations):
+        turned = rotate_volume(volume, build_affine_matrix(R[None]))
+        pooled = torch.nn.functional.max_pool3d(
+            (turned > 0.5).float()[None], factor, factor, ceil_mode=True
+        )[0, 0]
+        body = o.body[int(o.body_start[i]) : int(o.body_start[i + 1])]
+        anchor = volume.shape[0] // 2 // factor
+        assert torch.equal(torch.nonzero(pooled), body.long() + anchor)
 
 
 def test_rotated_footprints_keep_the_ends_of_a_long_molecule():
     """A rod turned inside its own tight box used to lose its ends, which were
     then drawn over its neighbours untested (up to 1% of the occupied voxels of
     a mixed pack)."""
-    from specter.specimen.packing._shape import _rotation_cache
+    from specter.specimen.packing._saturate import _orient
 
     mask = build_species_mask(_rod(4000), 4.0)
-    footprints = _rotation_cache(mask, 32, "cpu", 0)[0]
-    kept = [f.sum() / int(mask.sum()) for f in footprints]
-    assert min(kept) > 0.8
+    o = _orient(mask, 0.0, 32, 1, torch.device("cpu"), 0, None)
+    kept = (o.body_start[1:] - o.body_start[:-1]) / int(mask.sum())
+    assert kept.min() > 0.8
+
+
+def test_template_box_holds_a_lopsided_molecule_in_every_orientation():
+    """The box is sized by the atom farthest from the origin. Sized by the
+    largest distance between two atoms, it cut the far tip of long lopsided
+    molecules (7PFT lost up to 6% of its density)."""
+    from specter.specimen.packing import estimate_protein_box_size
+
+    voxel = 4.0
+    atoms = torch.zeros(41, 3)
+    atoms[:40, 0] = -2.0
+    atoms[40, 0] = 80.0  # diameter 82 A, but 80 A from the origin on one side
+    n = estimate_protein_box_size(atoms, voxel)
+    assert n % 2 == 0
+    # The upper side of an even box ends n / 2 - 1 voxels from its centre.
+    assert (n // 2 - 1) * voxel >= 80.0 + 2.5

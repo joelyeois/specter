@@ -372,13 +372,11 @@ specter simulate micrograph [OPTIONS]
 | `--sigma_frac` | `FLOAT` | `0.05` | Gaussian width as a fraction of the local ice thickness, for the water_air_interface bias. Smaller pulls adsorbed particles into a tighter shell against each surface. water_air_interface=True only. |
 | `--peak_amplitude` | `FLOAT` | `1.0` | Amplitude of the two Gaussians centered on each ice surface, for the water_air_interface bias. water_air_interface=True only. |
 | `--baseline` | `FLOAT` | `0.1` | Minimum keep-probability in the bulk, away from either ice surface, for the water_air_interface bias: the fraction of particles left floating free in solution rather than adsorbed. water_air_interface=True only. |
-| `--packing_backend` | `poisson_disk` \| `shape` | `poisson_disk` | Crowding placement algorithm: 'poisson_disk' (default) is bounding-sphere-exclusion Poisson-disk sampling; 'shape' collides the real rotated molecular footprint against a running occupancy grid (the same packer TomogramSpecimenGenerator uses), reaching substantially higher crowding density. Both backends confine placement to a non-flat ice_profile's local slab and apply water_air_interface the same way. |
-| `--packing_gap` | `FLOAT` | `0.0` | Extra clearance baked into the shape backend's footprint mask, Angstrom. packing_backend='shape' only. |
-| `--n_orientations` | `INTEGER` | `256` | Size of the shape backend's per-instance rotation cache. packing_backend='shape' only. |
-| `--packing_max_retries` | `INTEGER` | `1500` | Shape backend's attempts-per-instance ceiling, which sets the achieved density. packing_backend='shape' only. |
-| `--packing_stall_patience` | `INTEGER` | `5000` | Shape backend's early-stop threshold (consecutive failed attempts before abandoning). packing_backend='shape' only. |
+| `--packing_backend` | `poisson_disk` \| `shape` | `poisson_disk` | Crowding placement algorithm: 'poisson_disk' (default) is bounding-sphere-exclusion Poisson-disk sampling; 'shape' packs the molecule's own rotated footprint until no further copy fits (the packer `specter build tomogram` uses), reaching substantially higher crowding density. Both backends confine placement to a non-flat ice_profile's local slab and apply water_air_interface the same way. |
+| `--packing_gap` | `FLOAT` | `0.0` | Clearance kept between copies, Angstrom. Larger values pack less densely. packing_backend='shape' only. |
+| `--n_orientations` | `INTEGER` | `256` | Orientations the shape backend draws. packing_backend='shape' only. |
 | `--packing_seed` | `INTEGER` | _none_ | Shape backend's RNG seed. With --seed, mixed into each micrograph's own packing seed. packing_backend='shape' only. |
-| `--n_candidates` | `INTEGER` | _none_ | Shape backend's candidate pool size. Unset: estimated from grid and footprint volume. packing_backend='shape' only. |
+| `--n_candidates` | `INTEGER` | _none_ | Most copies the shape backend places. Unset: as many as fit. packing_backend='shape' only. |
 
 **Advanced: numerics**{ #specter-simulate-micrograph-advanced-numerics }
 

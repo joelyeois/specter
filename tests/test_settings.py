@@ -38,7 +38,7 @@ def test_bundle_from_config_prefix_and_overrides():
         crowd_max_distance_z: float = 300.0
         water_air_interface: bool = True  # unprefixed on the config
         packing_backend: str = "shape"
-        packing_max_retries: int = 7
+        packing_seed: int = 7
         n_orientations: int = 12  # unprefixed on the config
 
     crowding = bundle_from_config(
@@ -54,7 +54,7 @@ def test_bundle_from_config_prefix_and_overrides():
         Packing, Config(), prefix="packing_", n_orientations=12
     )
     assert packing.backend == "shape"
-    assert packing.max_retries == 7
+    assert packing.seed == 7
     assert packing.n_orientations == 12
     assert packing.gap == 0.0
 
@@ -73,7 +73,7 @@ _BUNDLED_FIELDS = {
     ("MicrographConfig", "Envelopes", ""): ['cc', 'convergence_angle', 'deltaI_I', 'deltaV_V', 'dose_envelope', 'dose_envelope_target', 'energy_spread', 'temporal_coherence'],
     ("MicrographConfig", "Crowding", "crowd_"): ['chunk_size', 'max_distance_z', 'min_distance'],
     ("MicrographConfig", "Ice", "ice_"): ['cache_dir', 'model', 'motion_variance', 'profile', 'thickness'],
-    ("MicrographConfig", "Packing", "packing_"): ['backend', 'gap', 'max_retries', 'seed', 'stall_patience'],
+    ("MicrographConfig", "Packing", "packing_"): ['backend', 'gap', 'seed'],
     ("MicrographConfig", "Propagation", ""): ['absorption_model', 'alpha', 'inelastic_mfp_solvent', 'inelastic_mfp_specimen', 'klim', 'oversample', 'pad_fft', 'scattering_model'],
     ("TiltSeriesConfig", "Camera", ""): ['detector_model', 'detector_pixel_size', 'n_frames', 'noise_model'],
     ("TiltSeriesConfig", "Envelopes", ""): ['cc', 'convergence_angle', 'deltaI_I', 'deltaV_V', 'dose_envelope', 'dose_envelope_target', 'energy_spread', 'temporal_coherence'],
@@ -124,12 +124,12 @@ def test_specimen_generator_builds_its_crowd_from_the_bundles(small_volume):
         2.0,
         32,
         crowding=Crowding(min_distance=40.0, max_distance_z=50.0),
-        packing=Packing(backend="poisson_disk", max_retries=3),
+        packing=Packing(backend="poisson_disk", n_orientations=3),
         progressbars=False,
     )
     assert gen.crowd is not None
     assert gen.crowd.max_distance_z == 50.0
-    assert gen.crowd.packing_max_retries == 3
+    assert gen.crowd.n_orientations == 3
     assert gen.crowd.water_air_interface is False
 
 

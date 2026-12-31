@@ -400,8 +400,6 @@ _MICROGRAPH_GROUPS: list[tuple[str, list[str]]] = [
             "packing_backend",
             "packing_gap",
             "n_orientations",
-            "packing_max_retries",
-            "packing_stall_patience",
             "packing_seed",
             "n_candidates",
         ],

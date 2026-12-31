@@ -26,7 +26,7 @@ from specter.specimen.membrane import MembraneGenerator, TransmembraneSpec
 from specter.specimen.packing import (
     build_species_mask,
     pack_hard_spheres_3d,
-    pack_shapes_3d,
+    pack_saturated_3d,
 )
 from specter.specimen.tomogram import (
     MembraneInstance,
@@ -296,8 +296,6 @@ def test_shape_crowding_keeps_copies_inside_the_ice():
         particle_radius=10.0,
         packing_backend="shape",
         atom_coordinates=atoms,
-        packing_max_retries=300,
-        packing_stall_patience=3000,
         packing_seed=0,
         progressbars=False,
     )
@@ -396,7 +394,7 @@ def test_coarse_footprints_stay_inside_an_overhung_canvas(canvas_shape, factor):
     grid = tuple(-(-n // factor) for n in canvas_shape)
     mask = build_species_mask(blob(200, radius=6.0), voxel, gap=0.0)
     torch.manual_seed(0)
-    coords, rots, accepted, _ = pack_shapes_3d(
+    coords, rots, accepted, _ = pack_saturated_3d(
         [mask],
         torch.zeros(400, dtype=torch.long),
         grid,
@@ -405,8 +403,6 @@ def test_coarse_footprints_stay_inside_an_overhung_canvas(canvas_shape, factor):
         canvas_shape=canvas_shape,
         seed=1,
         n_orientations=16,
-        max_retries=200,
-        stall_patience=4000,
     )
     assert accepted.numel() > 20
     lost = 0

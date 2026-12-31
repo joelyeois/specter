@@ -109,8 +109,6 @@ def test_shape_backend_places_denser_than_poisson_disk() -> None:
         progressbars=False,
         packing_backend="shape",
         atom_coordinates=atoms,
-        packing_max_retries=300,
-        packing_stall_patience=2000,
         **geom,
     )
     n_shape.generate_coordinates()
@@ -126,7 +124,7 @@ def test_shape_backend_reuses_committed_rotations_for_render() -> None:
     """
     Shape-backend coordinates and rotations must round-trip together.
 
-    `pack_shapes_3d` commits to an orientation per instance as part of the
+    `pack_saturated_3d` commits to an orientation per instance as part of the
     collision test; `generate_affine_matrices` must reuse it rather than
     draw a fresh one, or the rendered volume would depict geometry that was
     never actually collision-tested (see that method's own docstring).
@@ -142,8 +140,6 @@ def test_shape_backend_reuses_committed_rotations_for_render() -> None:
         nz_out=48,
         packing_backend="shape",
         atom_coordinates=atoms,
-        packing_max_retries=300,
-        packing_stall_patience=2000,
         progressbars=False,
     )
     crowd.generate_coordinates()
@@ -176,8 +172,6 @@ def _shape_backend_geometry() -> dict:
         nz_out=64,
         packing_backend="shape",
         atom_coordinates=blob(300),
-        packing_max_retries=300,
-        packing_stall_patience=2000,
         water_air_interface=True,
         progressbars=False,
     )

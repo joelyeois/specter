@@ -1355,7 +1355,9 @@ class TomogramSpecimenGenerator(
         # Imported here: specter.imaging imports this package.
         from ...imaging import Structure
 
-        n = estimate_protein_box_size(pdb.max_diameter, voxel_size)
+        n = estimate_protein_box_size(
+            pdb.coordinates if coordinates is None else coordinates, voxel_size
+        )
         # A replacement `coordinates` is rotation-only, so species stay
         # aligned with coordinates.
         template = Structure(pdb, self.parameterization).render(

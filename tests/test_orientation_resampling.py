@@ -264,8 +264,6 @@ def test_run_particle_stack_rejects_orientation_distribution_path_with_a_dataset
             nz_out=48,
             packing_backend="shape",
             atom_coordinates=blob(300),
-            packing_max_retries=300,
-            packing_stall_patience=2000,
             packing_seed=5,
         ),
     ],

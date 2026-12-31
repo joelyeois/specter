@@ -5,7 +5,7 @@ Multi-species hard-sphere packing for specimen generation.
 vectorized across candidates, fast (sub-second to a few seconds at a few
 thousand instances). `specter build tomogram`
 (`specimen.tomogram.TomogramSpecimenGenerator`) places membrane instances
-and gold beads with it; proteins go through `pack_shapes_3d`.
+and gold beads with it; proteins go through `pack_saturated_3d`.
 
 RSA saturates well below random close packing: identical spheres in three
 dimensions reach 0.3841 at saturation [2]_ (0.38278 in [3]_). This packer
@@ -68,15 +68,19 @@ import torch.nn.functional as F
 ATOM_KERNEL_HALF_WIDTH_ANGSTROM = 2.5
 
 
-def estimate_protein_box_size(max_diameter: float, voxel_size: float) -> int:
+def estimate_protein_box_size(coordinates: torch.Tensor, voxel_size: float) -> int:
     """
-    Grid size (voxels, per axis) for a molecule with the given max diameter
-    (Å, from ``PDB.max_diameter``) at voxel size ``voxel_size``.
+    Grid size (voxels, per axis) that holds a molecule in every orientation.
+
+    A template turns about the centre of its box, so the box is sized by the
+    atom farthest from the origin. The largest distance between two atoms is
+    not enough: a lopsided molecule reaches farther than half of it on one
+    side.
 
     Parameters
     ----------
-    max_diameter : float
-        Maximum diameter of the molecule, Å.
+    coordinates : torch.Tensor
+        Atom positions as the template is rendered from them, Å, shape (N, 3).
     voxel_size : float
         Voxel size, Å.
 
@@ -85,10 +89,11 @@ def estimate_protein_box_size(max_diameter: float, voxel_size: float) -> int:
     int
         Even grid size in voxels.
     """
-    margin_angstrom = 2 * ATOM_KERNEL_HALF_WIDTH_ANGSTROM
-    n = int(np.ceil((max_diameter + 2 * margin_angstrom) / voxel_size))
-    n += n % 2
-    return n
+    reach = float(torch.as_tensor(coordinates).norm(dim=1).max())
+    reach += 2 * ATOM_KERNEL_HALF_WIDTH_ANGSTROM
+    # One voxel more: a copy is shifted by up to half a voxel as it is turned,
+    # and an even box holds one voxel less on its upper side.
+    return 2 * (int(np.ceil(reach / voxel_size)) + 1)
 
 
 def draw_species_pool(
@@ -127,7 +132,7 @@ def draw_species_pool(
         Real occupied volume per species, Å³, used instead of the bare
         sphere ``4/3 pi r^3`` when accumulating toward the target.
 
-        Required for `pack_shapes_3d`, whose candidates occupy their actual
+        Required for `pack_saturated_3d`, whose candidates occupy their actual
         molecular footprint rather than a bounding sphere. A molecule's
         envelope is only ~0.178 of that sphere, so sizing a shape packer's
         pool the default way under-supplies it by roughly 5.6x -- the packer

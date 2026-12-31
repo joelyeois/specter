@@ -225,7 +225,7 @@ The orientation of a particle does not depend on its depth. With
 `water_air_interface`, particles concentrate at the two surfaces, and all of
 them, at a surface or in the bulk, draw from the one distribution. With
 `packing_backend = "shape"`, each particle takes one of `n_orientations`
-cached draws.
+draws.
 
 ## Absorption, radiation damage and solvent motion
 

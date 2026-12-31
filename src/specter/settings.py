@@ -879,30 +879,23 @@ class Packing:
     backend : {"poisson_disk", "shape"}
         ``"poisson_disk"`` (default) rejects on bounding spheres;
         ``"shape"`` collides the template's real rotated footprint and packs
-        several times denser, see :func:`specter.specimen.packing.pack_shapes_3d`.
+        several times denser, see
+        :func:`specter.specimen.packing.pack_saturated_3d`.
     gap : float
-        Extra clearance between footprints in Angstrom (shape backend).
+        Clearance kept between copies in Angstrom (shape backend).
         Default 0.
     n_orientations : int
-        Rotations cached per template (shape backend). Default 256.
-    max_retries : int
-        Rejected attempts before the packing stops; sets the density reached
-        (shape backend). Default 1500.
-    stall_patience : int
-        Consecutive rejections tolerated before giving up (shape backend).
-        Default 5000.
+        Orientations drawn (shape backend). Default 256.
     seed : int, optional
         RNG seed for the packing (shape backend). In a seeded run it is mixed
         into each image's own packing seed. Default None.
     n_candidates : int, optional
-        Candidate positions drawn (shape backend). Default None, estimated.
+        Most copies placed (shape backend). Default None, as many as fit.
     """
 
     backend: Literal["poisson_disk", "shape"] = "poisson_disk"
     gap: float = 0.0
     n_orientations: int = 256
-    max_retries: int = 1500
-    stall_patience: int = 5000
     seed: int | None = None
     n_candidates: int | None = None
 

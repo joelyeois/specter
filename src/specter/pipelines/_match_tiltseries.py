@@ -338,9 +338,17 @@ def _thickness(
             slab = slab_thickness(mrc.data, voxel, device=str(device))
         if slab is not None:
             sources["thickness"] = "tomogram"
+            if law is not None and law.path * length > 2.5 * slab.thickness:
+                warnings.append(
+                    f"The tomogram gives {slab.thickness / 10:.0f} nm and the losses "
+                    f"with tilt {law.path * length / 10:.0f} nm. Ice and coating "
+                    "rarely explain so large a difference: check the faces of the "
+                    "specimen in the tomogram, and pass --thickness if they are "
+                    "further apart."
+                )
             return slab.thickness, slab
         warnings.append(
-            "No slab with empty space above and below was found in the tomogram, "
+            "No clear slab with empty space above and below was found in the tomogram, "
             "so its thickness was not measured from it."
         )
     if law is not None and law.path > 0:

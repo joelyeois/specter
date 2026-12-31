@@ -28,6 +28,10 @@ __all__ = [
 _SLAB_BAND_A = (400.0, 80.0)
 #: Tiles per side of the field over which the slab's faces are found.
 _SLAB_TILES = 6
+#: What a tile's box fit must reach to count: the variance inside over that
+#: outside, and the share of the profile's spread the box explains.
+_SLAB_STEP = 1.12
+_SLAB_EXPLAINED = 0.5
 #: Bands, as fractions of Nyquist, that read the noise and test its flatness.
 _NOISE_BAND = (0.65, 0.90)
 _FLATNESS_BAND = (0.45, 0.65)
@@ -273,9 +277,11 @@ def slab_thickness(
 
     The specimen has structure at 400 to 80 A and the vacuum around it has
     noise alone, so the variance of that band against z is a step up and a
-    step down. The two faces are found in each of 16 tiles, a plane through
-    their middles gives the slab's inclination, and the thickness is the
-    median distance between them along its normal.
+    step down. A box (one level inside, one outside) is fitted to its
+    logarithm in each of 16 tiles, a plane through the boxes' middles gives
+    the slab's inclination, and the thickness is their median width along its
+    normal. The whole profile sets the box, so neither a bright layer at one
+    surface nor a quiet layer inside is taken for the slab.
 
     Parameters
     ----------
@@ -290,7 +296,8 @@ def slab_thickness(
     Returns
     -------
     SlabThickness or None
-        None when fewer than four tiles show a slab inside empty space.
+        None when fewer than half the tiles show a slab inside empty space,
+        or when the tiles' quartiles differ by more than half the thickness.
     """
     from scipy.ndimage import gaussian_filter1d
 
@@ -309,24 +316,38 @@ def slab_thickness(
         profile[z] = power.mean((1, 3)).cpu().numpy()
     profile = gaussian_filter1d(profile, 1.5, axis=0)
 
-    edge = nz // 20  # a reconstruction's outermost slices are often blank
-    gap = max(1, int(250.0 / voxel_size))  # a quiet layer this thin is inside
+    edge = max(2, nz // 20)  # a reconstruction's outermost slices are often blank
+    logs = np.log(np.maximum(profile[edge : nz - edge], 1e-30))
+    n = len(logs)
+    empty = max(3, round(100.0 / voxel_size))  # slices needed outside each face
+    first, last = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
+    width = last - first
+    allowed = (first >= empty) & (last <= n - empty) & (width * voxel_size >= 200.0)
+    if not allowed.any():
+        return None
+    width = np.clip(width, 1, n - 1)
+    # Some reconstructions hold less noise just outside the specimen than far
+    # from it. Raised to the level of the outermost slices, it is one level.
+    end = max(3, n // 20)
+    floor = np.minimum(logs[:end].mean(0), logs[-end:].mean(0))
+    logs = np.maximum(logs, floor)
     faces = []
     for i in range(1, g - 1):
         for j in range(1, g - 1):
-            p = profile[edge : nz - edge, i, j]
-            outside, inside = np.percentile(p, 20), np.percentile(p, 97)
-            if not inside > 1.5 * outside > 0:
+            p = logs[:, i, j]
+            total = np.concatenate([[0.0], np.cumsum(p)])
+            within = total[last] - total[first]
+            step = within / width - (total[-1] - within) / (n - width)
+            # The sum of squares that a box from `first` to `last` explains.
+            explained = np.where(
+                allowed & (step > 0), step**2 * width * (n - width) / n, 0.0
+            )
+            lo, hi = np.unravel_index(int(explained.argmax()), explained.shape)
+            if step[lo, hi] < math.log(_SLAB_STEP):
                 continue
-            on = p > math.sqrt(outside * inside)
-            lo = hi = int(np.argmax(gaussian_filter1d(p, 6.0)))
-            while lo > 0 and on[max(0, lo - gap) : lo].any():
-                lo -= 1
-            while hi < len(p) - 1 and on[hi + 1 : hi + 1 + gap].any():
-                hi += 1
-            if lo > 0 and hi < len(p) - 1:
+            if explained[lo, hi] > _SLAB_EXPLAINED * ((p - p.mean()) ** 2).sum():
                 faces.append((i * ny / g, j * nx / g, lo, hi))
-    if len(faces) < 4:
+    if len(faces) < (g - 2) ** 2 // 2:
         return None
     f = np.array(faces, dtype=np.float64)
     design = np.column_stack([np.ones(len(f)), f[:, 0], f[:, 1]])
@@ -337,10 +358,13 @@ def slab_thickness(
     if keep.sum() >= 4:
         plane_fit = np.linalg.lstsq(design[keep], middle[keep], rcond=None)[0]
     cosine = 1.0 / math.sqrt(1.0 + plane_fit[1] ** 2 + plane_fit[2] ** 2)
-    depth = (f[:, 3] - f[:, 2] + 1.0) * voxel_size * cosine
+    depth = (f[:, 3] - f[:, 2]) * voxel_size * cosine
+    low, thickness, high = (float(q) for q in np.percentile(depth, [25, 50, 75]))
+    if high - low > 0.5 * thickness:
+        return None
     return SlabThickness(
-        thickness=float(np.median(depth)),
-        low=float(np.percentile(depth, 25)),
-        high=float(np.percentile(depth, 75)),
+        thickness=thickness,
+        low=low,
+        high=high,
         inclination=math.degrees(math.acos(cosine)),
     )

@@ -99,9 +99,13 @@ it and not used.
 
 **Thickness.** The specimen has structure at 400 to 80 Å and the space around
 it has noise alone, so the variance of that band against depth marks the two
-faces. They are found in 16 tiles of the field, and the thickness is the
-median distance between them along the specimen's normal. A lamella inclined
-to the reconstruction is therefore not overestimated.
+faces. A box, with one level inside and one outside, is fitted to that
+variance in 16 tiles of the field, and the thickness is the median width of
+the boxes along the specimen's normal. A lamella inclined to the
+reconstruction is therefore not overestimated. When fewer than half the tiles
+show a clear box, or the tiles disagree, the thickness is taken from the
+losses with tilt instead and the report says so. The report also warns when
+the losses give more than 2.5 times the thickness of the tomogram.
 
 **Tilts.** The angles are written in acquisition order, which sets how
 radiation damage accumulates.
@@ -119,11 +123,13 @@ Teresa-Trueba et al. 2023):
 | Quantity | Compared with | Agreement |
 | --- | --- | --- |
 | detected dose, from noise | detected dose, from counts | 0.93 to 0.97 of it in every series |
-| thickness, from the tomogram | extent of the deposited cytosol annotation along the normal | correlation 0.98; median ratio 0.96, range 0.90 to 1.29 |
+| thickness, from the tomogram | extent of the deposited cytosol annotation along the normal | correlation 0.98; median ratio 0.93, range 0.84 to 1.17 |
+| thickness, from the tomogram | thickness set in 15 simulations, 70 to 206 nm | median ratio 0.99, range 0.95 to 1.03 |
 
 The two largest ratios belong to the two thinnest lamellae, of 55 and 66 nm.
-In all 20 series the `.mdoc` recorded more than the dose the images show, by a
-factor of 1.3 to 1.9.
+Seven more simulations, 210 to 285 nm thick, had too little empty space around
+the specimen to be measured. In all 20 series the `.mdoc` recorded more than
+the dose the images show, by a factor of 1.3 to 1.9.
 
 One of the series, TS_029, was simulated from its matched configs. At zero
 tilt the simulated image holds 0.78 detected electrons per Å² and the recorded

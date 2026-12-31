@@ -118,6 +118,22 @@ def test_slab_thickness_is_along_the_normal(slope: float) -> None:
     assert slab.inclination == pytest.approx(np.degrees(np.arctan(slope)), abs=1.5)
 
 
+def test_a_bright_surface_layer_is_not_the_slab() -> None:
+    """A dilute specimen with particles gathered at one of its faces."""
+    from scipy.ndimage import gaussian_filter
+
+    voxel, depth = 10.0, 1100.0
+    rng = np.random.default_rng(4)
+    shape = (184, 288, 288)
+    z = np.arange(shape[0])[:, None, None] - 92.0
+    texture = gaussian_filter(rng.standard_normal(shape), 3.0)
+    strength = 0.4 * (np.abs(z) * voxel < depth / 2) + 0.8 * (np.abs(z + 45.0) < 8)
+    volume = rng.standard_normal(shape) + strength * texture / texture.std()
+    slab = slab_thickness(volume.astype(np.float32), voxel)
+    assert slab is not None
+    assert slab.thickness == pytest.approx(depth, rel=0.1)
+
+
 def test_noise_alone_is_not_a_slab() -> None:
     noise = np.random.default_rng(3).standard_normal((120, 144, 144))
     assert slab_thickness(noise.astype(np.float32), 13.0) is None

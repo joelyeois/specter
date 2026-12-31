@@ -351,12 +351,18 @@ def test_back_projection_puts_a_point_where_it_was() -> None:
 
 
 def test_filler_is_read_between_the_trials() -> None:
-    curve = [(0.0, 0.2), (0.1, 1.2), (1.0, 3.2)]
+    curve = [(0.0, 0.2), (0.1, 1.2), (0.3, 3.2), (1.0, 2.8)]
     assert filler_from_contrast(0.7, 1.2, curve, at=0.1) == pytest.approx(0.05)
     # Conditions that double every contrast leave the filler as it was.
     assert filler_from_contrast(1.4, 2.4, curve, at=0.1) == pytest.approx(0.05)
     assert filler_from_contrast(0.1, 1.2, curve, at=0.1) == 0.0
-    assert filler_from_contrast(9.0, 1.2, curve, at=0.1) == 1.0
+    assert filler_from_contrast(2.2, 1.2, curve, at=0.1) == pytest.approx(0.2)
+
+
+def test_filler_is_not_read_where_a_packed_specimen_looks_the_same() -> None:
+    curve = [(0.0, 0.2), (0.1, 1.2), (0.3, 3.2), (1.0, 2.8)]
+    for contrast in (2.7, 3.2, 9.0):
+        assert filler_from_contrast(contrast, 1.2, curve, at=0.1) is None
 
 
 def test_measured_crowding_reaches_the_configs(

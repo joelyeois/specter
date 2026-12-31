@@ -54,7 +54,7 @@ specter match tiltseries \
     --measure_crowding
 ```
 
-The measurement simulates the matched specimen at four filler fractions, which
+The measurement simulates the matched specimen at five filler fractions, which
 takes a few minutes each on a GPU. A dataset takes one more trial for every
 other series. In a dataset of more than ten series, ten that span the measured
 thicknesses are used. The trials are reconstructed by the command itself and
@@ -145,10 +145,17 @@ measured between 200 and 120 Å, where the reconstruction filter multiplies both
 variances and cancels, and is the median over 16 tiles, so that a vesicle or a
 carbon edge in a few of them does not set it. The contrast also depends on the
 defocus, the dose, the tilts and the thickness, which scale it alike at every
-filler. One series is therefore simulated at four filler fractions, which gives
+filler. One series is therefore simulated at five filler fractions, which gives
 the growth of the contrast with the filler, and every other series at one of
 them, which gives its scale. The filler written is the one at which the scaled
 curve reaches the contrast measured, interpolated between the trials.
+
+The contrast rises up to a filler of 0.2 to 0.3 and then falls, because
+molecules packed against one another fill the volume more evenly. A specimen
+packed until nothing more fits shows the contrast of a filler of about 0.17.
+The last trial is therefore a packed specimen. When the contrast measured
+reaches 85% of that trial's, the specimen is written as packed, at a filler of
+0.4, and the report states that its crowding was not resolved.
 
 **Tilts.** The angles are written in acquisition order, which sets how
 radiation damage accumulates.
@@ -170,7 +177,8 @@ Teresa-Trueba et al. 2023), and the filler on simulations:
 | thickness, from the tomogram | extent of the deposited cytosol annotation along the normal | correlation 0.98; median ratio 0.93, range 0.84 to 1.17 |
 | thickness, from the tomogram | thickness set in 15 simulations, 70 to 206 nm | median ratio 0.99, range 0.95 to 1.03 |
 | filler, from the tomogram | filler of 8 dilute simulations, 0.007 to 0.044, reconstructed with AreTomo3 | median ratio 1.26, range 0.9 to 1.4 |
-| filler, from the tomogram | 18 simulations packed to the limit, reconstructed with AreTomo3 or IMOD | 0.24 to 0.30, where 0.30 is the largest given |
+| filler, from the tomogram | simulations of two lamellae, 151 and 264 nm, at fillers of 0.03 and 0.1 | 0.027 to 0.037, and 0.080 to 0.147 |
+| filler, from the tomogram | the same lamellae at six fillers from 0.2 to packed | reported as packed in every case |
 
 The two largest ratios belong to the two thinnest lamellae, of 55 and 66 nm.
 Seven more simulations, 210 to 285 nm thick, had too little empty space around
@@ -194,8 +202,8 @@ image 0.77. At 50° they hold 0.59 and 0.48.
   that cross most of the field raise it. Programs weight the tilts of a
   reconstruction differently, which changes the contrast: AreTomo3 gives high
   tilts less weight than IMOD does, and the filler read from its tomograms is
-  about 25% too high. The trials stop at a filler of 0.3, which is therefore the
-  largest value the measurement gives, although the packer reaches about 0.4.
+  about 25% too high. Fillers above about 0.15 are not told apart from a packed
+  specimen. The 85% that separates them was set on the simulations in the table.
 - **Contents.** Neither the molecules around the targets nor the number of
   targets is measured. Membranes, organelles, filaments, microtubules, gold
   beads and carbon film are not detected and not added. The tomogram config

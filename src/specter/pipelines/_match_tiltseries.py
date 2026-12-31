@@ -56,9 +56,12 @@ from ._common import _tracked_output_dir
 _PACKED_FRACTION = 0.247
 #: The largest filler budget `specter build tomogram` takes.
 _FILLER_OCCUPANCY = 1.0
-#: Filler fractions simulated to calibrate the crowding, from none to the largest
-#: the measurement gives. The packer itself reaches about 0.4.
-_TRIAL_FILLERS = (0.0, 0.03, 0.1, 0.3)
+#: Filler fractions simulated to calibrate the crowding. The contrast peaks near
+#: 0.3; the last packs until nothing more fits.
+_TRIAL_FILLERS = (0.0, 0.03, 0.1, 0.3, _FILLER_OCCUPANCY)
+#: Written for a specimen no different from a packed one: about what the packer
+#: reaches. The budget itself would weigh a dataset's draws towards packed ones.
+_PACKED_FILLER = 0.4
 #: The one simulated for every series, and how many series at most.
 _TRIAL_SHARED = 0.1
 _TRIAL_SERIES = 10
@@ -463,13 +466,19 @@ def _match_crowding(
         contrast = contrasts[name]
         reference = shared if name == first else trial(name, _TRIAL_SHARED)
         report.contrast = contrast
-        report.filler = round(
-            filler_from_contrast(contrast, reference, curve, _TRIAL_SHARED), 4
-        )
+        filler = filler_from_contrast(contrast, reference, curve, _TRIAL_SHARED)
+        report.filler = _PACKED_FILLER if filler is None else round(filler, 4)
         report.sources["filler"] = (
             f"contrast {contrast:.2f} with the empty space; {reference:.2f} in a "
             f"simulation of filler {_TRIAL_SHARED:g}"
         )
+        if filler is None:
+            report.sources["filler"] += ", as much as in a packed specimen"
+            report.warnings.append(
+                "The specimen is crowded, but how crowded is not measured: its "
+                "contrast is that of a specimen packed until nothing more fits, "
+                "which a filler of about 0.15 to 0.2 shows as well. It is written as packed."
+            )
         top = max(c for _, c in curve) * reference / shared
         if contrast > 1.25 * top:
             report.warnings.append(

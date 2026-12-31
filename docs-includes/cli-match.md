@@ -147,7 +147,7 @@ specter match tiltseries [OPTIONS]
 | `--target_copies` | `INTEGER` | `100` | Copies in the field of view of each target that names no number. Not measured: the number in the data is what picking is meant to find. In a dataset it holds at the median thickness and scales with thickness. |
 | `--thickness` | `FLOAT` | _none_ | Specimen thickness in Angstrom, when it is known. Replaces the measurement. |
 | `--tomogram_voxel_size` | `FLOAT` | _none_ | Voxel size of --tomogram_path in Angstrom. Unset takes its header's, which must then be a plausible one. |
-| `--measure_crowding` | `True` \| `False` | `False` | Measure how crowded the specimen is, and set the filler to it. Compares the contrast of --tomogram_path with a few trial simulations of known crowding, which take minutes each on a GPU: 4 for one series, and one more for every other series of a dataset, up to 13. The tomogram must be a weighted back-projection, not denoised. Off: the filler packs as densely as it can, as in a cell's cytosol. |
+| `--measure_crowding` | `True` \| `False` | `False` | Measure how crowded the specimen is, and set the filler to it. Compares the contrast of --tomogram_path with a few trial simulations of known crowding, which take minutes each on a GPU: 5 for one series, and one more for every other series of a dataset, up to 14. The tomogram must be a weighted back-projection, not denoised. Off: the filler packs as densely as it can, as in a cell's cytosol. |
 
 **Simulation**{ #specter-match-tiltseries-simulation }
 

@@ -25,6 +25,9 @@ _CROWDING_BAND_A = (200.0, 120.0)
 _FACE_BAND_A = (400.0, 80.0)
 #: Slices this close to a face, in Angstrom, are neither inside nor outside.
 _FACE_MARGIN_A = 60.0
+#: A contrast above this share of a packed simulation's may be a packed
+#: specimen's: the trials that give the scale and the curve scatter by about 10%.
+_PACKED_MARGIN = 0.85
 
 
 def back_project(
@@ -149,13 +152,17 @@ def specimen_contrast(
 
 def filler_from_contrast(
     contrast: float, reference: float, curve: list[tuple[float, float]], at: float
-) -> float:
+) -> float | None:
     """
     The filler fraction whose simulation would show a measured contrast.
 
     Defocus, dose, tilts and thickness scale the contrast of every filler
     alike, so one simulation under a tomogram's own conditions turns a curve
     simulated under others into its own.
+
+    The contrast rises with the filler, and falls again as the molecules jam,
+    because a full volume is more even than a half-full one. A contrast that a
+    packed specimen also shows therefore does not give the filler.
 
     Parameters
     ----------
@@ -165,18 +172,21 @@ def filler_from_contrast(
         Of a simulation of that tomogram holding the filler `at`.
     curve : list of tuple of float
         ``(filler, contrast)`` of simulations that differ in filler alone, one
-        of them at the filler `at`.
+        of them at the filler `at`. The largest filler is a packed specimen's.
     at : float
         The filler both have in common.
 
     Returns
     -------
-    float
-        Linear in contrast between the points of the curve. A contrast outside
-        them gives the smallest or the largest filler simulated.
+    float or None
+        Linear in contrast between the points of the curve, and never below
+        the smallest filler simulated. None when a packed specimen would show
+        the contrast as well.
     """
     fillers, contrasts = np.array(sorted(curve)).T
-    # More filler cannot show less contrast; noise between two trials can.
-    contrasts = np.maximum.accumulate(contrasts)
-    scale = float(np.interp(at, fillers, contrasts)) / reference
-    return float(np.interp(contrast * scale, contrasts, fillers))
+    scaled = contrast * float(contrasts[fillers == at][0]) / reference
+    if scaled >= _PACKED_MARGIN * contrasts[-1]:
+        return None
+    # More filler shows more contrast here; noise between two trials can hide it.
+    rising = np.maximum.accumulate(contrasts[:-1])
+    return float(np.interp(scaled, rising, fillers[:-1]))

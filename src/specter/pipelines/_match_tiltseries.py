@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import shlex
+import shutil
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +24,7 @@ from specter.config import (
     TiltSeriesConfig,
     TiltSeriesMatchConfig,
     TomogramConfig,
+    load_config,
     validate_config,
 )
 from specter.detectors import dqe0_for_detector
@@ -31,13 +33,16 @@ from specter.match import (
     LossLaw,
     Mdoc,
     SlabThickness,
+    back_project,
     detected_dose_from_noise,
     dumps_toml,
+    filler_from_contrast,
     fit_loss_law,
     mean_counts,
     read_defocus,
     read_mdoc,
     slab_thickness,
+    specimen_contrast,
 )
 from specter.potential import INELASTIC_MFP_PROTEIN_A, ice_inelastic_mfp
 from specter.progress import console, section
@@ -51,6 +56,17 @@ from ._common import _tracked_output_dir
 _PACKED_FRACTION = 0.205
 #: The largest filler budget `specter build tomogram` takes.
 _FILLER_OCCUPANCY = 1.0
+#: Filler fractions simulated to calibrate the crowding, from none to one that
+#: packs so densely that the contrast of a larger one is no different.
+_TRIAL_FILLERS = (0.0, 0.03, 0.1, 0.3)
+#: The one simulated for every series, and how many series at most.
+_TRIAL_SHARED = 0.1
+_TRIAL_SERIES = 10
+#: Voxels across a trial's field at most, and the voxel its tomogram has (A).
+_TRIAL_FIELD = 768
+_TRIAL_VOXEL_A = 10.0
+#: Empty space on each side of a trial's specimen, Angstrom.
+_TRIAL_MARGIN_A = 500.0
 #: Agreement asked of two readings of the dose, and of the recorded one.
 _DOSE_TOLERANCE = 0.25
 #: Range of `detected_dose_from_noise`'s flatness that shot noise falls in.
@@ -69,6 +85,13 @@ _NOT_MEASURED = (
     "The reconstruction. Reconstruct the simulated series with the software, filter and voxel size of the real one.",
 )
 
+#: What it says as well when the crowding was not measured.
+_CROWDING_ASSUMED = (
+    "How crowded the specimen is. The filler packs as densely as it can, as in a "
+    "cell's cytosol, which is far too dense for a purified or dilute sample. Pass "
+    "--measure_crowding with a tomogram."
+)
+
 
 @dataclass
 class TiltSeriesMatchReport:
@@ -77,6 +100,8 @@ class TiltSeriesMatchReport:
     Lengths are in Angstrom, doses in electrons per square Angstrom per tilt
     and angles in degrees. ``angles``, ``detected`` and ``noise_dose`` follow
     the acquisition order; ``noise_dose`` is NaN for tilts it was not read at.
+    ``filler`` is the ``filler_occupancy_fraction`` written and ``contrast``
+    the specimen's measured contrast, None when it was not measured.
     ``sources`` says where each written value came from.
     """
 
@@ -94,6 +119,8 @@ class TiltSeriesMatchReport:
     voltage: float
     protein_mfp: float
     frames: float | None = None
+    filler: float = _FILLER_OCCUPANCY
+    contrast: float | None = None
     excluded_filler: list[str] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
@@ -124,11 +151,14 @@ def run_match_tiltseries(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport
         neither the dose, the thickness nor the defocus can be found.
     """
     validate_config(config)
+    _require_tomogram(config)
     specter.set_verbosity(logging.INFO)
     with _tracked_output_dir(config, "match_tiltseries") as out_dir:
         os.makedirs(out_dir, exist_ok=True)
         report = _measure(config)
         report.excluded_filler = _excluded_filler(config, report.warnings)
+        if config.measure_crowding:
+            _match_crowding(config, {"": report}, out_dir)
         _write_configs(config, report, out_dir)
         _write_report(report, out_dir)
         _print_summary(report)
@@ -164,6 +194,7 @@ def _measure(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport:
         law = fit_loss_law(np.array(angles), np.array(detected))
     section("Measuring the specimen")
     thickness, slab = _thickness(config, law, length, sources, warnings)
+    contrast = _contrast(config, slab, warnings) if config.measure_crowding else None
     dose = _incident_dose(config, angles, detected, thickness, length, sources)
     recorded = mdoc.value("ExposureDose")
     if recorded and abs(recorded / dose - 1.0) > _DOSE_TOLERANCE:
@@ -187,9 +218,16 @@ def _measure(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport:
         voltage=voltage,
         protein_mfp=protein,
         frames=mdoc.value("NumSubFrames"),
+        contrast=contrast,
         sources=sources,
         warnings=warnings,
     )
+
+
+def _require_tomogram(config: TiltSeriesMatchConfig) -> None:
+    """The crowding is read from a tomogram; say so before measuring anything."""
+    if config.measure_crowding and not config.tomogram_path:
+        raise ValueError("--measure_crowding needs --tomogram_path")
 
 
 def _require_files(config: TiltSeriesMatchConfig) -> None:
@@ -329,12 +367,7 @@ def _thickness(
 
         device = parse_device(resolve_available_device(config.device)).primary
         with mrcfile.mmap(config.tomogram_path, mode="r", permissive=True) as mrc:
-            voxel = config.tomogram_voxel_size or float(mrc.voxel_size.x)
-            if not 2.0 < voxel < 100.0:
-                raise ValueError(
-                    f"the tomogram's header gives a voxel size of {voxel:g} A: "
-                    "pass --tomogram_voxel_size"
-                )
+            voxel = _tomogram_voxel(config, float(mrc.voxel_size.x))
             slab = slab_thickness(mrc.data, voxel, device=str(device))
         if slab is not None:
             sources["thickness"] = "tomogram"
@@ -360,6 +393,147 @@ def _thickness(
         )
         return law.path * length, None
     raise ValueError("no thickness: pass --tomogram_path or --thickness")
+
+
+def _tomogram_voxel(config: TiltSeriesMatchConfig, header: float) -> float:
+    """The real tomogram's voxel size, from the setting or its header."""
+    voxel = config.tomogram_voxel_size or header
+    if not 2.0 < voxel < 100.0:
+        raise ValueError(
+            f"the tomogram's header gives a voxel size of {voxel:g} A: "
+            "pass --tomogram_voxel_size"
+        )
+    return voxel
+
+
+def _contrast(
+    config: TiltSeriesMatchConfig, slab: SlabThickness | None, warnings: list[str]
+) -> float | None:
+    """The recorded specimen's contrast with the empty space around it."""
+    import mrcfile
+
+    assert config.tomogram_path is not None  # _require_tomogram
+    device = str(parse_device(resolve_available_device(config.device)).primary)
+    with mrcfile.mmap(config.tomogram_path, mode="r", permissive=True) as mrc:
+        voxel = _tomogram_voxel(config, float(mrc.voxel_size.x))
+        if voxel > 60.0:
+            raise ValueError(
+                "--measure_crowding needs a tomogram of 60 A voxels or finer"
+            )
+        contrast = specimen_contrast(mrc.data, voxel, slab, device)
+    if contrast is None:
+        warnings.append(
+            "The crowding was not measured: the tomogram shows no specimen with "
+            "empty space above and below it."
+        )
+    return contrast
+
+
+def _match_crowding(
+    config: TiltSeriesMatchConfig,
+    reports: dict[str, TiltSeriesMatchReport],
+    out_dir: str,
+) -> None:
+    """Set each report's filler from its contrast and trial simulations."""
+    measured = {n: r for n, r in reports.items() if r.contrast is not None}
+    if not measured:
+        return
+    contrasts = {n: r.contrast for n, r in measured.items() if r.contrast is not None}
+    names = sorted(measured, key=lambda n: measured[n].thickness)
+    if len(names) > _TRIAL_SERIES:
+        picks = np.linspace(0, len(names) - 1, _TRIAL_SERIES).round().astype(int)
+        names = [names[i] for i in picks]
+    median = float(np.median([measured[n].thickness for n in names]))
+    trials: list[tuple[str, float, float]] = []
+
+    def trial(name: str, filler: float) -> float:
+        section(f"Trial: {name} filler {filler:g}".replace(":  ", ": "))
+        contrast = _trial_contrast(config, measured[name], filler, median, out_dir)
+        trials.append((name, filler, contrast))
+        return contrast
+
+    # One series is simulated at every filler, for how the contrast grows. The
+    # others are simulated once, for what their defocus, dose, tilts and
+    # thickness make of it.
+    first = names[len(names) // 2]
+    curve = [(filler, trial(first, filler)) for filler in _TRIAL_FILLERS]
+    shared = dict(curve)[_TRIAL_SHARED]
+    for name in names:
+        report = measured[name]
+        contrast = contrasts[name]
+        reference = shared if name == first else trial(name, _TRIAL_SHARED)
+        report.contrast = contrast
+        report.filler = round(
+            filler_from_contrast(contrast, reference, curve, _TRIAL_SHARED), 4
+        )
+        report.sources["filler"] = (
+            f"contrast {contrast:.2f} with the empty space; {reference:.2f} in a "
+            f"simulation of filler {_TRIAL_SHARED:g}"
+        )
+        top = max(c for _, c in curve) * reference / shared
+        if contrast > 1.25 * top:
+            report.warnings.append(
+                f"The specimen's contrast ({contrast:.2f}) is beyond that of the "
+                f"densest filler ({top:.2f}). Something other than crowding raises "
+                "it: membranes, a denoised or iterative reconstruction, or stronger "
+                "particles."
+            )
+    with open(os.path.join(out_dir, "crowding_trials.csv"), "w") as fh:
+        fh.write("series,filler_occupancy_fraction,contrast\n")
+        for name, filler, contrast in trials:
+            fh.write(f"{name},{filler:g},{contrast:.4f}\n")
+
+
+def _trial_contrast(
+    config: TiltSeriesMatchConfig,
+    base: TiltSeriesMatchReport,
+    filler: float,
+    median_thickness: float,
+    out_dir: str,
+) -> float:
+    """Contrast of a simulation of `base` holding `filler`, reconstructed here."""
+    import mrcfile
+
+    from ._tiltseries import run_tilt_series
+
+    if filler == 0.0 and not config.targets:
+        return 0.0  # ice alone
+    where = os.path.join(out_dir, "trial")
+    os.makedirs(where, exist_ok=True)
+    field_size = min(config.field_size, _TRIAL_FIELD)
+    trial = dataclasses.replace(base, filler=filler, sources={}, warnings=[])
+    copies = base.thickness / median_thickness * (field_size / config.field_size) ** 2
+    small = dataclasses.replace(config, field_size=field_size)
+    _write_configs(small, trial, where, copies, build_dir=where)
+    tomogram = load_config(trial.tomogram_config, TomogramConfig)
+    series = dataclasses.replace(
+        load_config(trial.tiltseries_config, TiltSeriesConfig),
+        output_dir=where,
+        device=config.device,
+        seed=derive_seed(config.seed or 0, round(filler * 1000)) % 2**31,
+    )
+    run_tilt_series(series, tomogram_config=tomogram)
+    stack = mrcfile.read(os.path.join(where, f"{series.filename}.mrcs"))
+    shutil.rmtree(where)
+    device = str(parse_device(resolve_available_device(config.device)).primary)
+    assert series.voxel_size is not None
+    voxel = max(_TRIAL_VOXEL_A, series.voxel_size)
+    volume = back_project(
+        stack,
+        np.array(base.angles),
+        series.voxel_size,
+        voxel,
+        base.thickness + 2 * _TRIAL_MARGIN_A,
+        device,
+    )
+    middle = volume.shape[0] / 2.0
+    flat = SlabThickness(
+        base.thickness, base.thickness, base.thickness, 0.0, (middle, 0.0, 0.0)
+    )
+    contrast = specimen_contrast(volume, voxel, flat, device)
+    assert contrast is not None
+    console.print(f"  contrast {contrast:.2f}")
+    return contrast
 
 
 def _incident_dose(
@@ -453,6 +627,7 @@ def _write_configs(
         ["Written by `specter match tiltseries`."]
         + [f"{name}: {source}" for name, source in report.sources.items()]
     )
+    packed = report.filler > 0
     tomogram: dict[str, dict[str, Any]] = {
         "specimen": {
             "target_shape": [nz, config.field_size, config.field_size],
@@ -460,7 +635,7 @@ def _write_configs(
             "clip_axes": [True, True, True],
             "max_tilt_angle": steepest,
             "tilt_axis": "y",
-            "filler_occupancy_fraction": _FILLER_OCCUPANCY,
+            "filler_occupancy_fraction": report.filler if packed else None,
         },
         "targets": {
             "targets": [
@@ -469,8 +644,10 @@ def _write_configs(
             ]
         },
         "filler": {
-            "filler_from_cryoetsim": True,
-            "filler_table_exclude": report.excluded_filler or None,
+            "filler_from_cryoetsim": packed,
+            "filler_table_exclude": (report.excluded_filler or None)
+            if packed
+            else None,
         },
         "output": {"output_dir": build_dir},
     }
@@ -552,6 +729,8 @@ def _summary_rows(report: TiltSeriesMatchReport) -> list[tuple[str, str, str]]:
                 "tomogram, quartiles",
             ),
         )
+    if "filler" in s:
+        rows.append(("Filler", f"{report.filler:.3f} of the budget", s["filler"]))
     if report.law is not None:
         rows.append(
             (
@@ -576,7 +755,10 @@ def _write_report(report: TiltSeriesMatchReport, out_dir: str) -> None:
     lines += [f"| {q} | {v} | {s} |" for q, v, s in _summary_rows(report)]
     if report.warnings:
         lines += ["", "## Warnings", ""] + [f"- {w}" for w in report.warnings]
-    lines += ["", "## Not measured", ""] + [f"- {item}" for item in _NOT_MEASURED]
+    missing = _NOT_MEASURED + (
+        () if "filler" in report.sources else (_CROWDING_ASSUMED,)
+    )
+    lines += ["", "## Not measured", ""] + [f"- {item}" for item in missing]
     lines += [
         "",
         "Matching these settings does not guarantee that a particle picker which "
@@ -685,6 +867,7 @@ def run_match_tilt_dataset(config: TiltSeriesMatchConfig) -> TiltDatasetMatchRep
         If the paths name no series, or none could be measured.
     """
     validate_config(config)
+    _require_tomogram(config)
     specter.set_verbosity(logging.INFO)
     singles = _series_configs(config)
     with _tracked_output_dir(config, "match_tiltseries") as out_dir:
@@ -703,15 +886,18 @@ def run_match_tilt_dataset(config: TiltSeriesMatchConfig) -> TiltDatasetMatchRep
                 continue
             series[name] = report
             report.excluded_filler = excluded
-            where = os.path.join(out_dir, "series", name)
-            os.makedirs(where, exist_ok=True)
-            _write_configs(single, report, where)
-            _write_report(report, where)
         if not series:
             raise ValueError(
                 "no series could be measured: "
                 + "; ".join(f"{n}: {e}" for n, e in failed.items())
             )
+        if config.measure_crowding:
+            _match_crowding(config, series, out_dir)
+        for name, report in series.items():
+            where = os.path.join(out_dir, "series", name)
+            os.makedirs(where, exist_ok=True)
+            _write_configs(singles[name], report, where)
+            _write_report(report, where)
         result = TiltDatasetMatchReport(series, failed, [])
         _write_draws(config, result, out_dir)
         _write_dataset_report(result, shared, out_dir)
@@ -731,6 +917,7 @@ def _write_draws(
     names = sorted(result.series)
     thick = np.array([result.series[n].thickness for n in names])
     defocus = np.array([result.series[n].defocus for n in names])
+    fillers = [r.filler for r in result.series.values() if "filler" in r.sources]
     commands = []
     turn: list[str] = []
     for i in range(config.n_tomograms):
@@ -739,13 +926,19 @@ def _write_draws(
         source = turn.pop()
         t = float(rng.uniform(thick.min(), thick.max()))
         d = float(rng.uniform(defocus.min(), defocus.max()))
+        drawn = "thickness and defocus"
+        filler = _FILLER_OCCUPANCY
+        if fillers:
+            drawn = "thickness, defocus and filler"
+            filler = round(float(rng.uniform(min(fillers), max(fillers))), 4)
         draw = dataclasses.replace(
             result.series[source],
             thickness=t,
             defocus=d,
+            filler=filler,
             sources={
                 "tilts and dose": f"measured on {source}",
-                "thickness and defocus": f"drawn from what {len(names)} series span",
+                drawn: f"drawn from what {len(names)} series span",
             },
         )
         name = f"{i + 1:04d}"
@@ -780,14 +973,16 @@ def _write_dataset_report(
         "# Tilt series dataset match",
         "",
         "| Series | Thickness (nm) | Dose per tilt (e-/A^2) | Recorded dose | "
-        "Defocus (um) | Tilts |",
-        "|---|---|---|---|---|---|",
+        "Defocus (um) | Filler | Tilts |",
+        "|---|---|---|---|---|---|---|",
     ]
     for name, r in sorted(reports.items()):
         recorded = f"{r.recorded_dose:.2f}" if r.recorded_dose else "-"
         lines.append(
             f"| {name} | {r.thickness / 10:.0f} | {r.dose:.2f} | {recorded} | "
-            f"{r.defocus / 1e4:.2f} | {len(r.angles)}, {min(r.angles):.0f} to "
+            f"{r.defocus / 1e4:.2f} | "
+            f"{f'{r.filler:.3f}' if 'filler' in r.sources else 'not measured'} | "
+            f"{len(r.angles)}, {min(r.angles):.0f} to "
             f"{max(r.angles):.0f} |"
         )
     thick = [r.thickness / 10 for r in reports.values()]
@@ -799,6 +994,12 @@ def _write_dataset_report(
         f"{min(thick):.0f} to {max(thick):.0f} nm and defocus from {min(focus):.2f} to "
         f"{max(focus):.2f} um.",
     ]
+    fillers = [r.filler for r in reports.values() if "filler" in r.sources]
+    if fillers:
+        lines[-1] += (
+            f" The filler is drawn from {min(fillers):.3f} to {max(fillers):.3f} of "
+            "the budget; `crowding_trials.csv` holds the trials it was read from."
+        )
     if len(reports) < 5:
         shared.append(
             f"Only {len(reports)} series were measured. The simulations span no more "
@@ -811,6 +1012,7 @@ def _write_dataset_report(
     notes.update({f"{n} was left out: {why}": None for n, why in result.failed.items()})
     if notes:
         lines += ["", "## Warnings", ""] + [f"- {n}" for n in notes]
-    lines += ["", "## Not measured", ""] + [f"- {item}" for item in _NOT_MEASURED]
+    missing = _NOT_MEASURED + (() if fillers else (_CROWDING_ASSUMED,))
+    lines += ["", "## Not measured", ""] + [f"- {item}" for item in missing]
     with open(os.path.join(out_dir, "dataset_report.md"), "w") as fh:
         fh.write("\n".join(lines) + "\n")

@@ -58,7 +58,13 @@ _MATCH_TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
     ),
     (
         "Specimen",
-        ["targets", "target_copies", "thickness", "tomogram_voxel_size"],
+        [
+            "targets",
+            "target_copies",
+            "thickness",
+            "tomogram_voxel_size",
+            "measure_crowding",
+        ],
     ),
     ("Simulation", ["voxel_size", "field_size", "n_tomograms"]),
     ("Compute", ["device", "seed"]),
@@ -130,7 +136,7 @@ def build_match_group() -> click.RichGroup:
             help="Measures a recorded tilt series: the dose each image detected, "
             "from its counts and its noise, the acquisition order and tilt range, "
             "and the specimen's thickness from a reconstruction. Uses no particle "
-            "positions and runs no simulation.\n\n"
+            "positions, and runs simulations only for --measure_crowding.\n\n"
             "Writes a matched_tomogram.toml for `specter build tomogram` and a "
             "matched_tiltseries.toml for `specter simulate tiltseries`, with a "
             "report of where each value came from and what was not measured.\n\n"

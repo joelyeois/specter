@@ -305,7 +305,8 @@ class TiltSeriesMatchConfig:
     scheme and the specimen's thickness of a recorded tilt series, and writes
     a ``matched_tomogram.toml`` for ``specter build tomogram`` and a
     ``matched_tiltseries.toml`` for ``specter simulate tiltseries``. It uses
-    no particle positions and runs no simulation.
+    no particle positions, and runs simulations only to measure the crowding
+    (``measure_crowding``).
 
     A ``{name}`` in ``stack_path`` stands for the name of a series, and the
     command then measures every series it finds and writes ``n_tomograms``
@@ -427,6 +428,18 @@ class TiltSeriesMatchConfig:
         ),
         check="positive",
     )  # Å
+    measure_crowding: bool = setting(
+        False,
+        help=(
+            "Measure how crowded the specimen is, and set the filler to it. "
+            "Compares the contrast of --tomogram_path with a few trial "
+            "simulations of known crowding, which take minutes each on a GPU: 4 "
+            "for one series, and one more for every other series of a dataset, up "
+            "to 13. The tomogram must be a weighted "
+            "back-projection, not denoised. Off: the filler packs as densely as "
+            "it can, as in a cell's cytosol."
+        ),
+    )
     targets: str | list[str] | None = setting(
         None,
         help=(

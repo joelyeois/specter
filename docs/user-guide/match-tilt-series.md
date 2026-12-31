@@ -1,11 +1,13 @@
 # Match a recorded tilt series
 
 `specter match tiltseries` derives a tomogram and a tilt-series simulation
-from a recorded tilt series. It matches how the series was recorded and how
-thick the specimen is, not what the specimen contains. It measures the dose each image detected, the
+from a recorded tilt series. It matches how the series was recorded, how thick
+the specimen is and, when asked, how crowded it is. It does not identify what
+the specimen contains. It measures the dose each image detected, the
 acquisition order and the thickness of the specimen, and writes the two
 configs that `specter build tomogram` and `specter simulate tiltseries` run.
-It uses no particle positions and runs no simulation.
+It uses no particle positions, and runs simulations only to measure the
+crowding.
 
 ## Running it
 
@@ -33,6 +35,34 @@ From that directory, one command builds the specimen and images it:
 specter simulate tiltseries --config matched_tiltseries.toml \
     --tomogram_config matched_tomogram.toml
 ```
+
+## Crowding
+
+By default the space around the targets is filled as densely as the packer
+allows, which suits the cytosol of a cell. A purified, reconstituted or lysate
+sample is far more dilute. `--measure_crowding` measures the crowding from the
+tomogram and sets the filler to it:
+
+```bash
+specter match tiltseries \
+    --stack_path TS_5_4.st \
+    --mdoc_path TS_5_4.mdoc \
+    --tomogram_path TS_5_4.mrc \
+    --detector_model falcon4i_300kv \
+    --defocus 22000 \
+    --targets 6QZP:60,1AEW:60 \
+    --measure_crowding
+```
+
+The measurement simulates the matched specimen at four filler fractions, which
+takes a few minutes each on a GPU. A dataset takes one more trial for every
+other series. In a dataset of more than ten series, ten that span the measured
+thicknesses are used. The trials are reconstructed by the command itself and
+deleted. Their contrasts are kept in `crowding_trials.csv`.
+
+The tomogram must be a weighted back-projection. A denoised, deconvolved or
+iterative reconstruction does not hold the same noise inside and outside the
+specimen, and its contrast cannot be compared with the trials.
 
 ## A whole dataset
 
@@ -65,7 +95,8 @@ The run writes:
 The simulated tomograms span the recorded ones and copy none of them. Each
 takes its tilt angles and its dose from one series, with the series used in
 turn. Its thickness and its defocus are drawn uniformly between the smallest
-and the largest value measured. The number of copies of each target holds at
+and the largest value measured, and so is its filler when the crowding is
+measured. The number of copies of each target holds at
 the median thickness and scales with the thickness drawn. The same `--seed`
 gives the same configs.
 
@@ -76,7 +107,7 @@ gives the same configs.
 | tilt series | `--stack_path` | the detected dose, from the counts and the noise |
 | SerialEM metadata | `--mdoc_path` | acquisition order, tilt angles, pixel size, voltage, counts per electron |
 | the stack's own angles | `--tilt_path` | which recorded tilts the stack holds, and in what order |
-| reconstruction | `--tomogram_path` | the specimen's thickness |
+| reconstruction | `--tomogram_path` | the specimen's thickness and crowding |
 | detector | `--detector_model` | MTF and DQE(0) |
 | defocus | `--defocus` or `--defocus_path` | a CTF fit of the series: a value, or an IMOD `.defocus`, AreTomo3 `_CTF.txt` or CTFFIND `.txt` file |
 | particles to pick | `--targets` | the structures written to the pick files, each with its number of copies after a colon if wanted |
@@ -107,24 +138,39 @@ show a clear box, or the tiles disagree, the thickness is taken from the
 losses with tilt instead and the report says so. The report also warns when
 the losses give more than 2.5 times the thickness of the tomogram.
 
+**Crowding.** The noise of a tomogram is the same inside the specimen and in
+the empty space around it. The variance inside over the variance outside, less
+one, is therefore the signal of the specimen in units of the noise. It is
+measured between 200 and 120 Å, where the reconstruction filter multiplies both
+variances and cancels, and is the median over 16 tiles, so that a vesicle or a
+carbon edge in a few of them does not set it. The contrast also depends on the
+defocus, the dose, the tilts and the thickness, which scale it alike at every
+filler. One series is therefore simulated at four filler fractions, which gives
+the growth of the contrast with the filler, and every other series at one of
+them, which gives its scale. The filler written is the one at which the scaled
+curve reaches the contrast measured, interpolated between the trials.
+
 **Tilts.** The angles are written in acquisition order, which sets how
 radiation damage accumulates.
 
-**Filler.** The background is the CryoETSim table of cytosolic species. When a
+**Filler.** The background is the CryoETSim table of cytosolic species, packed
+until it jams unless the crowding is measured. When a
 target is a ribosome, the table's 15 ribosomes and ribosomal subunits are left
 out, because they would be unlabelled copies of the target.
 
 ## Accuracy
 
-The measurements were tested on the 20 tilt series of EMPIAR-10988, cryo-FIB
-lamellae of *Schizosaccharomyces pombe* recorded on a K2 detector (de
-Teresa-Trueba et al. 2023):
+The dose and the thickness were tested on the 20 tilt series of EMPIAR-10988,
+cryo-FIB lamellae of *Schizosaccharomyces pombe* recorded on a K2 detector (de
+Teresa-Trueba et al. 2023), and the filler on simulations:
 
 | Quantity | Compared with | Agreement |
 | --- | --- | --- |
 | detected dose, from noise | detected dose, from counts | 0.93 to 0.97 of it in every series |
 | thickness, from the tomogram | extent of the deposited cytosol annotation along the normal | correlation 0.98; median ratio 0.93, range 0.84 to 1.17 |
 | thickness, from the tomogram | thickness set in 15 simulations, 70 to 206 nm | median ratio 0.99, range 0.95 to 1.03 |
+| filler, from the tomogram | filler of 8 dilute simulations, 0.007 to 0.044, reconstructed with AreTomo3 | median ratio 1.26, range 0.9 to 1.4 |
+| filler, from the tomogram | 18 simulations packed to the limit, reconstructed with AreTomo3 or IMOD | 0.24 to 0.30, where 0.30 is the largest given |
 
 The two largest ratios belong to the two thinnest lamellae, of 55 and 66 nm.
 Seven more simulations, 210 to 285 nm thick, had too little empty space around
@@ -142,6 +188,14 @@ image 0.77. At 50° they hold 0.59 and 0.48.
   the lamella absorb as well. The matched dose accounts for them near zero
   tilt only, so the simulated images at high tilt are too bright. The report
   gives the thickness of everything that absorbs beside the measured one.
+- **Crowding.** The measured filler assumes the numbers of the targets given,
+  which contribute to the contrast, and the species of the filler table. It is
+  an amount of generic protein, not a concentration of the real one. Membranes
+  that cross most of the field raise it. Programs weight the tilts of a
+  reconstruction differently, which changes the contrast: AreTomo3 gives high
+  tilts less weight than IMOD does, and the filler read from its tomograms is
+  about 25% too high. A filler above 0.3 packs little denser and shows the same
+  contrast, so 0.3 is the largest value the measurement gives.
 - **Contents.** Neither the molecules around the targets nor the number of
   targets is measured. Membranes, organelles, filaments, microtubules, gold
   beads and carbon film are not detected and not added. The tomogram config

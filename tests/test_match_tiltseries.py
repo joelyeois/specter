@@ -17,11 +17,14 @@ from specter.config import (
     validate_config,
 )
 from specter.match import (
+    back_project,
     detected_dose_from_noise,
+    filler_from_contrast,
     fit_loss_law,
     read_defocus,
     read_mdoc,
     slab_thickness,
+    specimen_contrast,
 )
 from specter.pipelines import run_match_tilt_dataset, run_match_tiltseries
 
@@ -293,3 +296,94 @@ def test_every_path_of_a_dataset_needs_the_name(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="mdoc_path needs {name} too"):
         run_match_tilt_dataset(config)
+
+
+def _textured_slab(slope: float, strength: float) -> np.ndarray:
+    """Noise everywhere, and band-limited texture inside a slab, at 10 A voxels."""
+    rng = np.random.default_rng(6)
+    shape = (200, 240, 240)
+    ky, kx = np.fft.fftfreq(240, 10.0)[:, None], np.fft.rfftfreq(240, 10.0)[None]
+    k = np.hypot(ky, kx)
+    band = (k > 1 / 200.0) & (k < 1 / 120.0)
+
+    def in_band(x: np.ndarray) -> np.ndarray:
+        return np.fft.irfft2(np.fft.rfft2(x) * band, s=shape[1:])
+
+    noise, texture = rng.standard_normal(shape), in_band(rng.standard_normal(shape))
+    texture *= in_band(noise).std() / texture.std()
+    z = np.arange(shape[0])[:, None, None] - 100.0
+    x = np.arange(shape[2])[None, None, :] - 120.0
+    inside = np.abs(z - slope * x) < 50.0 * np.sqrt(1 + slope**2)
+    return (noise + np.sqrt(strength) * inside * texture).astype(np.float32)
+
+
+@pytest.mark.parametrize("slope", [0.0, 0.12])
+def test_contrast_is_the_specimens_variance_in_units_of_the_noise(slope: float) -> None:
+    volume = _textured_slab(slope, strength=2.0)
+    slab = slab_thickness(volume, 10.0)
+    assert slab is not None
+    contrast = specimen_contrast(volume, 10.0, slab)
+    assert contrast == pytest.approx(2.0, rel=0.12)
+    # One number whatever the filter, since it multiplies noise and specimen alike.
+    k = np.hypot(np.fft.fftfreq(240)[:, None], np.fft.rfftfreq(240)[None])
+    ramped = np.fft.irfft2(np.fft.rfft2(volume) * k, s=(240, 240)).astype(np.float32)
+    assert specimen_contrast(ramped, 10.0, slab) == pytest.approx(contrast, rel=0.05)
+
+
+def test_contrast_without_a_slab() -> None:
+    assert specimen_contrast(_textured_slab(0.0, 2.0), 10.0) == pytest.approx(
+        2.0, rel=0.12
+    )
+    assert specimen_contrast(np.zeros((20, 60, 60), np.float32), 10.0) is None
+
+
+def test_back_projection_puts_a_point_where_it_was() -> None:
+    n, x0, z0 = 64, 9, -6
+    angles = np.arange(-60.0, 61.0, 3.0)
+    stack = np.ones((len(angles), n, n), np.float32)
+    for image, a in zip(stack, np.radians(angles), strict=True):
+        u = n / 2 + x0 * np.cos(a) + z0 * np.sin(a)
+        image[20] += np.exp(-((np.arange(n) - u) ** 2) / 2)
+    volume = back_project(stack, angles, 5.0, 5.0, 200.0).numpy()
+    z, y, x = np.unravel_index(volume.argmax(), volume.shape)
+    assert (y, x) == (20, n // 2 + x0)
+    assert abs(z - (volume.shape[0] // 2 + z0)) <= 1
+
+
+def test_filler_is_read_between_the_trials() -> None:
+    curve = [(0.0, 0.2), (0.1, 1.2), (1.0, 3.2)]
+    assert filler_from_contrast(0.7, 1.2, curve, at=0.1) == pytest.approx(0.05)
+    # Conditions that double every contrast leave the filler as it was.
+    assert filler_from_contrast(1.4, 2.4, curve, at=0.1) == pytest.approx(0.05)
+    assert filler_from_contrast(0.1, 1.2, curve, at=0.1) == 0.0
+    assert filler_from_contrast(9.0, 1.2, curve, at=0.1) == 1.0
+
+
+def test_measured_crowding_reaches_the_configs(
+    series: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trials are stood in for by a line; everything around them is real."""
+    from specter.pipelines import _match_tiltseries as pipeline
+
+    monkeypatch.setattr(
+        pipeline, "_trial_contrast", lambda c, base, filler, *_: 100.0 * filler
+    )
+    series["tomogram_path"] = _write(tmp_path / "s.mrc", _textured_slab(0.0, 2.0), 10.0)
+    config = TiltSeriesMatchConfig(
+        **series, detector_model="k2_300kv", measure_crowding=True, device="cpu"
+    )
+    report = run_match_tiltseries(config)
+    assert report.contrast is not None
+    assert report.filler == pytest.approx(report.contrast / 100.0, abs=1e-3)
+    tomogram = load_config(report.tomogram_config, TomogramConfig)
+    assert tomogram.filler_occupancy_fraction == report.filler
+    assert (
+        "--measure_crowding"
+        not in Path(report.tomogram_config).with_name("match_report.md").read_text()
+    )
+
+
+def test_crowding_needs_a_tomogram(series: dict[str, str]) -> None:
+    config = TiltSeriesMatchConfig(**series, measure_crowding=True, device="cpu")
+    with pytest.raises(ValueError, match="needs --tomogram_path"):
+        run_match_tiltseries(config)

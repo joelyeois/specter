@@ -22,6 +22,7 @@ __all__ = [
     "read_defocus",
     "read_mdoc",
     "slab_thickness",
+    "variance_profiles",
 ]
 
 #: Resolution band, in Angstrom, whose variance marks the specimen in z.
@@ -261,12 +262,112 @@ def fit_loss_law(angles_deg: np.ndarray, counts: np.ndarray) -> LossLaw:
 @dataclass
 class SlabThickness:
     """A slab's thickness along its normal, with its quartiles over the field
-    (Angstrom), and its inclination to the reconstruction's xy plane (degrees)."""
+    (Angstrom), and its inclination to the reconstruction's xy plane (degrees).
+
+    `plane` holds the slab's middle as ``z = plane[0] + plane[1] * y + plane[2]
+    * x``, in voxels.
+    """
 
     thickness: float
     low: float
     high: float
     inclination: float
+    plane: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+def variance_profiles(
+    volume: np.ndarray | torch.Tensor,
+    voxel_size: float,
+    bands: list[tuple[float, float]],
+    device: str = "cpu",
+) -> np.ndarray:
+    """
+    Variance of each slice, by resolution band and by tile of the field.
+
+    Parameters
+    ----------
+    volume : np.ndarray or torch.Tensor
+        ``(Z, Y, X)``. May be a memory map: it is read a slice at a time.
+    voxel_size : float
+        Angstrom.
+    bands : list of tuple of float
+        Coarsest and finest resolution of each band, Angstrom.
+    device : str, optional
+        Where the slices are filtered.
+
+    Returns
+    -------
+    np.ndarray
+        ``(bands, Z, tiles, tiles)``.
+    """
+    nz, ny, nx = volume.shape
+    g = _SLAB_TILES
+    fy = torch.fft.fftfreq(ny, voxel_size, device=device)[:, None]
+    fx = torch.fft.rfftfreq(nx, voxel_size, device=device)[None]
+    k = torch.hypot(fy, fx)
+    masks = [((k > 1.0 / a) & (k < 1.0 / b)).float() for a, b in bands]
+    profiles = np.zeros((len(bands), nz, g, g))
+    for z in range(nz):
+        plane = volume[z]
+        if not isinstance(plane, torch.Tensor):
+            plane = torch.as_tensor(np.nan_to_num(np.asarray(plane, dtype=np.float32)))
+        spectrum = torch.fft.rfft2(plane.to(device))
+        for i, mask in enumerate(masks):
+            power = torch.fft.irfft2(spectrum * mask, s=(ny, nx)).square()
+            power = power[: ny // g * g, : nx // g * g]
+            power = power.reshape(g, ny // g, g, nx // g).mean((1, 3))
+            profiles[i, z] = power.cpu().numpy()
+    return profiles
+
+
+def _fit_boxes(
+    profile: np.ndarray, voxel_size: float
+) -> list[tuple[int, int, float, float] | None]:
+    """
+    The box that best explains each column of ``(Z, columns)`` variances.
+
+    Returns its first and one-past-last slice, its height as a logarithm and
+    the share of the column's spread it explains. None where the volume is too
+    shallow to hold a box between empty slices.
+    """
+    from scipy.ndimage import gaussian_filter1d
+
+    nz = len(profile)
+    edge = max(2, nz // 20)  # a reconstruction's outermost slices are often blank
+    smooth = gaussian_filter1d(profile, 1.5, axis=0)[edge : nz - edge]
+    logs = np.log(np.maximum(smooth, 1e-30))
+    n = len(logs)
+    empty = max(3, round(100.0 / voxel_size))  # slices needed outside each face
+    first, last = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
+    width = last - first
+    allowed = (first >= empty) & (last <= n - empty) & (width * voxel_size >= 200.0)
+    if not allowed.any():
+        return [None] * profile.shape[1]
+    width = np.clip(width, 1, n - 1)
+    # Some reconstructions hold less noise just outside the specimen than far
+    # from it. Raised to the level of the outermost slices, it is one level.
+    end = max(3, n // 20)
+    logs = np.maximum(logs, np.minimum(logs[:end].mean(0), logs[-end:].mean(0)))
+    boxes: list[tuple[int, int, float, float] | None] = []
+    for p in logs.T:
+        total = np.concatenate([[0.0], np.cumsum(p)])
+        within = total[last] - total[first]
+        step = within / width - (total[-1] - within) / (n - width)
+        # The sum of squares that a box from `first` to `last` explains.
+        explained = np.where(
+            allowed & (step > 0), step**2 * width * (n - width) / n, 0.0
+        )
+        lo, hi = np.unravel_index(int(explained.argmax()), explained.shape)
+        spread = max(float(((p - p.mean()) ** 2).sum()), 1e-30)
+        boxes.append(
+            (
+                int(lo) + edge,
+                int(hi) + edge,
+                float(step[lo, hi]),
+                float(explained[lo, hi]) / spread,
+            )
+        )
+    return boxes
 
 
 def slab_thickness(
@@ -299,54 +400,16 @@ def slab_thickness(
         None when fewer than half the tiles show a slab inside empty space,
         or when the tiles' quartiles differ by more than half the thickness.
     """
-    from scipy.ndimage import gaussian_filter1d
-
-    nz, ny, nx = volume.shape
+    _, ny, nx = volume.shape
     g = _SLAB_TILES
-    fy = torch.fft.fftfreq(ny, voxel_size, device=device)[:, None]
-    fx = torch.fft.rfftfreq(nx, voxel_size, device=device)[None]
-    k = torch.hypot(fy, fx)
-    band = ((k > 1.0 / _SLAB_BAND_A[0]) & (k < 1.0 / _SLAB_BAND_A[1])).float()
-    profile = np.zeros((nz, g, g))
-    for z in range(nz):
-        plane = np.nan_to_num(np.asarray(volume[z], dtype=np.float32))
-        spectrum = torch.fft.rfft2(torch.as_tensor(plane, device=device))
-        power = torch.fft.irfft2(spectrum * band, s=(ny, nx)).square()
-        power = power[: ny // g * g, : nx // g * g].reshape(g, ny // g, g, nx // g)
-        profile[z] = power.mean((1, 3)).cpu().numpy()
-    profile = gaussian_filter1d(profile, 1.5, axis=0)
-
-    edge = max(2, nz // 20)  # a reconstruction's outermost slices are often blank
-    logs = np.log(np.maximum(profile[edge : nz - edge], 1e-30))
-    n = len(logs)
-    empty = max(3, round(100.0 / voxel_size))  # slices needed outside each face
-    first, last = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
-    width = last - first
-    allowed = (first >= empty) & (last <= n - empty) & (width * voxel_size >= 200.0)
-    if not allowed.any():
-        return None
-    width = np.clip(width, 1, n - 1)
-    # Some reconstructions hold less noise just outside the specimen than far
-    # from it. Raised to the level of the outermost slices, it is one level.
-    end = max(3, n // 20)
-    floor = np.minimum(logs[:end].mean(0), logs[-end:].mean(0))
-    logs = np.maximum(logs, floor)
+    profile = variance_profiles(volume, voxel_size, [_SLAB_BAND_A], device)[0]
+    boxes = _fit_boxes(profile.reshape(len(profile), -1), voxel_size)
     faces = []
     for i in range(1, g - 1):
         for j in range(1, g - 1):
-            p = logs[:, i, j]
-            total = np.concatenate([[0.0], np.cumsum(p)])
-            within = total[last] - total[first]
-            step = within / width - (total[-1] - within) / (n - width)
-            # The sum of squares that a box from `first` to `last` explains.
-            explained = np.where(
-                allowed & (step > 0), step**2 * width * (n - width) / n, 0.0
-            )
-            lo, hi = np.unravel_index(int(explained.argmax()), explained.shape)
-            if step[lo, hi] < math.log(_SLAB_STEP):
-                continue
-            if explained[lo, hi] > _SLAB_EXPLAINED * ((p - p.mean()) ** 2).sum():
-                faces.append((i * ny / g, j * nx / g, lo, hi))
+            box = boxes[i * g + j]
+            if box and box[2] >= math.log(_SLAB_STEP) and box[3] > _SLAB_EXPLAINED:
+                faces.append(((i + 0.5) * ny / g, (j + 0.5) * nx / g, box[0], box[1]))
     if len(faces) < (g - 2) ** 2 // 2:
         return None
     f = np.array(faces, dtype=np.float64)
@@ -367,4 +430,5 @@ def slab_thickness(
         low=low,
         high=high,
         inclination=math.degrees(math.acos(cosine)),
+        plane=(float(plane_fit[0]), float(plane_fit[1]), float(plane_fit[2])),
     )

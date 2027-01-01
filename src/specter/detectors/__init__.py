@@ -2,7 +2,7 @@
 Direct electron detectors: the `Detector` that records an image, and the
 catalogue it draws on -- the bundled MTF curves (K2, K3, Falcon 3EC,
 Falcon 4i, perfect), their DQE(0), and the coincidence-loss geometry per
-camera.
+camera -- or a `DetectorResponse` for a camera it does not hold.
 """
 
 from ._catalogue import (
@@ -24,9 +24,11 @@ from ._catalogue import (
     TYPICAL_DOSE_RATE_E_PX_S,
 )
 from ._detector import Detector
+from ._response import DetectorResponse
 
 __all__ = [
     "Detector",
+    "DetectorResponse",
     "k3_200kv",
     "k3_300kv",
     "perfect_detector",

@@ -13,6 +13,8 @@ import torch
 from scipy.interpolate import interp1d as scipy_interp1d
 from torchinterp1d import interp1d
 
+from ._response import DetectorResponse
+
 # Shared K3 frequency axis (RELION inverse-pixel units, 0 to ~0.508 Nyquist).
 # Identical for both 200 kV and 300 kV K3 datasheets.
 _K3_FREQ = [
@@ -583,15 +585,25 @@ MTF_PRESETS: dict[
 }
 
 
+def _check_known(detector_model: str) -> None:
+    """Refuse a name the catalogue does not hold."""
+    if detector_model not in MTF_PRESETS:
+        raise ValueError(
+            f"unknown detector {detector_model!r}: the bundled models are "
+            f"{', '.join(sorted(MTF_PRESETS))}. A DetectorResponse describes any "
+            "other camera"
+        )
+
+
 def detector_mtf(
-    detector_model: str | None,
+    detector_model: str | DetectorResponse | None,
     n: int,
     pixel_size: float,
     physical_pixel_size: float | None = None,
     device: str | torch.device = "cpu",
 ) -> torch.Tensor | None:
     """
-    The 2D MTF of a bundled detector on an image's Fourier grid.
+    The 2D MTF of a detector on an image's Fourier grid.
 
     An MTF is a property of the detector's physical pixel. An image that was
     resampled after recording -- a particle stack Fourier-cropped or binned
@@ -603,8 +615,9 @@ def detector_mtf(
 
     Parameters
     ----------
-    detector_model : str or None
-        A key of `MTF_PRESETS`. None, ``"none"`` or an unknown name returns None.
+    detector_model : str, DetectorResponse or None
+        A key of `MTF_PRESETS`, or a detector of your own. None or ``"none"``
+        returns None; an unknown name raises ``ValueError``.
     n : int
         Image size in pixels along each axis.
     pixel_size : float
@@ -619,11 +632,15 @@ def detector_mtf(
     Returns
     -------
     torch.Tensor or None
-        ``(n, n)`` MTF in unshifted FFT order, or None for no detector.
+        ``(n, n)`` MTF in unshifted FFT order, or None for no detector or one
+        without an MTF.
     """
-    fn = MTF_PRESETS.get(detector_model) if detector_model is not None else None
-    if fn is None:
+    if isinstance(detector_model, DetectorResponse):
+        return detector_model.on_grid(n, pixel_size, physical_pixel_size, device)
+    if detector_model is None or detector_model == "none":
         return None
+    _check_known(detector_model)
+    fn = MTF_PRESETS[detector_model]
     if physical_pixel_size is None or physical_pixel_size == pixel_size:
         return _as_tensor(fn(n, pixel_size, device))
     # The curve on the physical pixel, finely sampled, then interpolated at the
@@ -693,15 +710,16 @@ DQE0: dict[str, float] = {
 }
 
 
-def dqe0_for_detector(detector_model: str | None) -> float:
+def dqe0_for_detector(detector_model: str | DetectorResponse | None) -> float:
     """
     Return the zero-frequency DQE (counting efficiency) for a detector model.
 
     Parameters
     ----------
-    detector_model : str or None
-        Detector model name, e.g. ``"falcon4i_300kv"``. ``None`` or an unknown
-        name returns 1.0.
+    detector_model : str, DetectorResponse or None
+        Detector model name, e.g. ``"falcon4i_300kv"``, or a detector of your
+        own. None or ``"none"`` returns 1.0; an unknown name raises
+        ``ValueError``.
 
     Returns
     -------
@@ -731,8 +749,11 @@ def dqe0_for_detector(detector_model: str | None) -> float:
        detectors for use in low dose electron microscopy. *Ultramicroscopy*,
        147, 156–163. https://doi.org/10.1016/j.ultramic.2014.08.002
     """
-    if detector_model is None:
+    if isinstance(detector_model, DetectorResponse):
+        return detector_model.dqe0
+    if detector_model is None or detector_model == "none":
         return 1.0
+    _check_known(detector_model)
     return DQE0.get(detector_model, 1.0)
 
 

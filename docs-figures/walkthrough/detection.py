@@ -120,6 +120,22 @@ ax2.set(
 fig.tight_layout()
 save(fig, "detection-detectors")
 
+transcript.start("custom")
+# --8<-- [start:custom]
+from specter.detectors import DetectorResponse
+
+# A measured curve: the DQE at a few frequencies, in cycles per physical pixel.
+frequencies = torch.tensor([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+dqe = torch.tensor([0.85, 0.82, 0.74, 0.62, 0.48, 0.34])
+
+camera = DetectorResponse.from_table(
+    frequencies, mtf=torch.sqrt(dqe / dqe[0]), dqe0=float(dqe[0])
+)
+counts = image.detect(Exposure(dose=20.0), detector=camera, seed=0)
+
+print(f"mean {counts.array.mean():.2f} counts/px of 20 e⁻/px incident")
+# --8<-- [end:custom]
+
 transcript.start("coincidence")
 # --8<-- [start:coincidence]
 from specter.detectors import (

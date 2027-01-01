@@ -18,7 +18,7 @@ from ..aberrations import FocalSpread
 from ..aberrations import cc_envelope, resolve_phase_plate
 from ..constants import energy_to_wavelength
 from ..detectors import detector_mtf, dqe0_for_detector
-from ..detectors import Detector
+from ..detectors import Detector, DetectorResponse
 from ..options import AberrationModel, NoiseModel, PhasePlate, TemporalCoherence
 from ..random_seed import derive_seeds
 from . import _stages as stages
@@ -335,7 +335,7 @@ class Image:
         self,
         exposure: Exposure,
         *,
-        detector: str | None = None,
+        detector: str | DetectorResponse | None = None,
         noise: NoiseModel | None = "poisson",
         coincidence_radius: float | torch.Tensor = 0.0,
         anisomag: torch.Tensor | None = None,
@@ -349,8 +349,10 @@ class Image:
         ----------
         exposure : Exposure
             Dose per image, and its frames.
-        detector : str, optional
-            A bundled detector model, for its MTF and DQE(0).
+        detector : str or DetectorResponse, optional
+            A bundled detector model, for its MTF and DQE(0), or a
+            :class:`~specter.detectors.DetectorResponse` giving your own.
+            Default None, an ideal counter with no blur.
         noise : {"poisson"} or None, optional
             Default "poisson".
         coincidence_radius : float or torch.Tensor, optional

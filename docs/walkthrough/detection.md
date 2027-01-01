@@ -49,7 +49,7 @@ noise:
 ```
 
 The mean is the dose times the pixel area, 20 counts per 1 Å pixel. The
-variance of a Poisson count equals its mean, and the 1.7 counts² above that
+variance of a Poisson count equals its mean, and the 2.1 counts² above that
 are the particle's own contrast. The result is an `Image` on the
 256-pixel grid, with `detected=True`; a detected image refuses to be detected
 again.
@@ -77,7 +77,7 @@ the expected image over the variance of the noise:
 ![The expected image of one 6BDF particle and Poisson draws at 5, 20, 60 and 200 e⁻/Å².](../assets/images/walkthrough/detection-dose.png){ width="900" style="display:block;margin:1.2em auto;" }
 ///caption
 The expected counts (left) and one Poisson draw at each of four doses. The
-SNR rises in proportion to the dose, from 0.024 at 5 e⁻/Å² to 0.955 at
+SNR rises in proportion to the dose, from 0.029 at 5 e⁻/Å² to 1.161 at
 200 e⁻/Å².
 ///
 
@@ -125,6 +125,30 @@ lands in one pixel. The SNR relative to an ideal counter is therefore
 \(\mathrm{DQE}(0)\,\mathrm{MTF}(k)^2\), the detector's DQE (McMullan et al.
 2009), and the measured curves follow it. Folding \(\mathrm{DQE}(0)\) into the MTF instead would get
 the noise wrong, which is why the two are kept apart.
+
+### A detector of your own
+
+`detector=` also takes a `DetectorResponse`, which describes a camera by the
+same two quantities. `from_table` builds one from a measured curve, here an
+illustrative DQE rather than that of a real camera:
+
+```python
+--8<-- "docs-figures/walkthrough/detection.py:custom"
+```
+
+```{ .text .output }
+--8<-- "docs-includes/walkthrough/detection-custom.txt"
+```
+
+Frequencies are in cycles per physical pixel, so Nyquist is 0.5, and the MTF
+must be 1 at zero frequency. `DetectorResponse(mtf=f, dqe0=0.85)` takes a
+function of frequency instead of a table. A function written in PyTorch passes
+gradients to its own parameters, which allows an MTF to be fitted. The noise
+remains that of a counting camera. A detector with different statistics is
+applied to the intensity directly, which `image.pixels()` returns on the pixel
+grid, before the FFT padding is cropped.
+
+### Camera geometry
 
 Two further `detect` arguments describe the camera geometry.
 `detector_pixel_size` names the physical pixel when the images were binned or

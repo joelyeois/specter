@@ -19,7 +19,7 @@ from ..arrays import padded_nxy
 from ..aberrations import defocus_midplane_shift
 from ..constants import energy_to_wavelength
 from ..detectors import detector_mtf, dqe0_for_detector
-from ..detectors import Detector
+from ..detectors import Detector, DetectorResponse
 from ..aberrations import resolve_phase_plate
 from ..options import EwaldSphereSign, NoiseModel, PhasePlate
 from ..scattering import IterativeScattering
@@ -80,7 +80,7 @@ def simulate_frozen(
     energy_spread: float = ENERGY_SPREAD_EV,
     deltaV_V: float = DELTA_V_V,
     deltaI_I: float = DELTA_I_I,
-    detector: str | None = None,
+    detector: str | DetectorResponse | None = None,
     noise: NoiseModel | None = "poisson",
     coincidence_radius: float = 0.0,
     anisomag: torch.Tensor | None = None,

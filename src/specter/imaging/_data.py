@@ -23,10 +23,14 @@ import torch
 
 from .. import rotations
 from .._scalar_range import ScalarOrRange, parse_scalar_or_range
+from ..aberrations._aberration import _CTF_PARAM_NAMES
 
 __all__ = ["CTF", "Exposure", "Poses"]
 
 _Group = TypeVar("_Group")
+
+#: Every key a transfer-function engine reads out of `CTF.params`.
+_CTF_KEYS = _CTF_PARAM_NAMES | {"bfactor", "pre_exposure"}
 
 
 def settings_group(
@@ -252,7 +256,11 @@ class CTF:
     Attributes
     ----------
     params : dict of str to torch.Tensor
-        One value per image for each term.
+        One value per image for each term: ``dfu``, ``dfv``, ``dfang``,
+        ``cs``, ``phaseshift``, ``tiltx``, ``tilty``, ``trefoil1`` and
+        ``trefoil2``, ``tetrafoil1`` to ``tetrafoil4``, ``bfactor``, ``dose``
+        and ``pre_exposure``. Any other key raises ``ValueError``, since no
+        engine would apply it.
     ids : torch.Tensor, optional
         The images the terms belong to, when they were read from a dataset;
         :meth:`~specter.imaging.ExitWave.apply_ctf` refuses a wave whose ids
@@ -261,6 +269,15 @@ class CTF:
 
     params: dict[str, torch.Tensor]
     ids: torch.Tensor | None = None
+
+    def __post_init__(self) -> None:
+        unknown = sorted(self.params.keys() - _CTF_KEYS)
+        if unknown:
+            raise ValueError(
+                f"unknown CTF terms {unknown}: the terms are "
+                f"{', '.join(sorted(_CTF_KEYS))}. An aberration outside them is "
+                "applied to ExitWave.array"
+            )
 
     @classmethod
     def from_values(

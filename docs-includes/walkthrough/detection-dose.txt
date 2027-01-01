@@ -1,4 +1,4 @@
-    5 e⁻/Å²   mean    5.0 counts/px   SNR 0.024
-   20 e⁻/Å²   mean   20.0 counts/px   SNR 0.095
-   60 e⁻/Å²   mean   60.0 counts/px   SNR 0.285
-  200 e⁻/Å²   mean  199.9 counts/px   SNR 0.955
+    5 e⁻/Å²   mean    5.0 counts/px   SNR 0.029
+   20 e⁻/Å²   mean   20.0 counts/px   SNR 0.116
+   60 e⁻/Å²   mean   60.0 counts/px   SNR 0.348
+  200 e⁻/Å²   mean  199.9 counts/px   SNR 1.161

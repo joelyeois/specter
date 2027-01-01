@@ -236,7 +236,7 @@ def test_named_detector_carries_its_dqe0() -> None:
 
     assert dqe0_for_detector("falcon4i_300kv") == 0.92
     assert dqe0_for_detector(None) == 1.0
-    assert dqe0_for_detector("not_a_detector") == 1.0
+    assert dqe0_for_detector("none") == 1.0
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])

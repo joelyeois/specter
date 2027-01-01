@@ -190,7 +190,12 @@ def _measure(config: TiltSeriesMatchConfig) -> TiltSeriesMatchReport:
 
     voltage = config.voltage or mdoc.value("Voltage") or 300.0
     ice = ice_inelastic_mfp(voltage)
-    protein = ice * INELASTIC_MFP_PROTEIN_A / ice_inelastic_mfp(300.0)
+    if config.inelastic_mfp_specimen:
+        protein = float(config.inelastic_mfp_specimen)
+        sources["protein_mfp"] = "--inelastic_mfp_specimen"
+    else:
+        protein = ice * INELASTIC_MFP_PROTEIN_A / ice_inelastic_mfp(300.0)
+        sources["protein_mfp"] = "derived from composition, not measured"
     length = 1.0 / ((1 - _PACKED_FRACTION) / ice + _PACKED_FRACTION / protein)
     law = None
     if len(angles) >= 7 and np.ptp(angles) >= 30.0:
@@ -722,6 +727,11 @@ def _summary_rows(report: TiltSeriesMatchReport) -> list[tuple[str, str, str]]:
             "acquisition order",
         ),
         ("Recorded pixel", f"{report.pixel_size:.3f} A", s["pixel_size"]),
+        (
+            "Mean free path of protein",
+            f"{report.protein_mfp:.0f} A",
+            s["protein_mfp"],
+        ),
     ]
     if report.recorded_dose:
         rows.insert(

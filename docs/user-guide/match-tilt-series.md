@@ -110,6 +110,7 @@ gives the same configs.
 | reconstruction | `--tomogram_path` | the specimen's thickness and crowding |
 | detector | `--detector_model` | MTF and DQE(0) |
 | defocus | `--defocus` or `--defocus_path` | a CTF fit of the series: a value, or an IMOD `.defocus`, AreTomo3 `_CTF.txt` or CTFFIND `.txt` file |
+| absorption by protein | `--inelastic_mfp_specimen` | its inelastic mean free path, when the default does not suit |
 | particles to pick | `--targets` | the structures written to the pick files, each with its number of copies after a colon if wanted |
 
 The stack must hold sums of counted frames at the recorded pixel. A stack
@@ -159,6 +160,15 @@ reaches 85% of that trial's, the specimen is written as packed, at a filler of
 
 **Tilts.** The angles are written in acquisition order, which sets how
 radiation damage accumulates.
+
+**Absorption.** Protein absorbs more electrons than the ice it displaces, which
+gives particles much of their contrast at 400 to 200 Å. The strength is set by
+the inelastic mean free path of protein, which is not measured here. The
+default, 2460 Å at 300 kV, is derived from the composition of protein, and
+other estimates run from 1915 to 3170 Å. `--inelastic_mfp_specimen` sets it: a
+shorter path gives particles more contrast at coarse detail. When simulated
+particles are weaker than the recorded ones at that detail while the dose and
+the defocus agree, a shorter path is the setting to try.
 
 **Filler.** The background is the CryoETSim table of cytosolic species, packed
 until it jams unless the crowding is measured. When a

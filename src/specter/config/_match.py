@@ -428,6 +428,17 @@ class TiltSeriesMatchConfig:
         ),
         check="positive",
     )  # Å
+    inelastic_mfp_specimen: float | None = setting(
+        None,
+        help=(
+            "Inelastic mean free path of protein written to the simulation, in "
+            "Angstrom. A shorter one absorbs more and gives particles more "
+            "contrast at coarse detail (400-200 A). Not a measured constant: "
+            "estimates at 300 kV run from 1915 to 3170. Unset: 2460 at 300 kV, "
+            "scaled as ice's at other voltages."
+        ),
+        check="positive",
+    )  # Å
     measure_crowding: bool = setting(
         False,
         help=(

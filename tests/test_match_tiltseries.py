@@ -393,3 +393,16 @@ def test_crowding_needs_a_tomogram(series: dict[str, str]) -> None:
     config = TiltSeriesMatchConfig(**series, measure_crowding=True, device="cpu")
     with pytest.raises(ValueError, match="needs --tomogram_path"):
         run_match_tiltseries(config)
+
+
+def test_the_protein_mean_free_path_can_be_set(series: dict[str, str]) -> None:
+    default = run_match_tiltseries(TiltSeriesMatchConfig(**series, device="cpu"))
+    config = TiltSeriesMatchConfig(
+        **series, device="cpu", inelastic_mfp_specimen=2050.0
+    )
+    report = run_match_tiltseries(config)
+    written = load_config(report.tiltseries_config, TiltSeriesConfig)
+    assert written.inelastic_mfp_specimen == report.protein_mfp == 2050.0
+    assert default.protein_mfp == pytest.approx(2460.0)
+    # A specimen that absorbs more needs less of itself to explain the losses.
+    assert report.thickness < default.thickness

@@ -63,6 +63,7 @@ _MATCH_TILT_SERIES_GROUPS: list[tuple[str, list[str]]] = [
             "target_copies",
             "thickness",
             "tomogram_voxel_size",
+            "inelastic_mfp_specimen",
             "measure_crowding",
         ],
     ),

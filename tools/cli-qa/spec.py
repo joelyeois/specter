@@ -467,11 +467,7 @@ MICROGRAPH = CommandSpec(
         # The shape packer and its knobs; each knob only acts under it.
         Flag("packing_backend", "shape"),
         Flag("packing_gap", "20.0", context=SHAPE),
-        # A retry ceiling only binds once placements start failing, which a
-        # large candidate pool forces in this small field.
-        Flag("packing_max_retries", "1", context=[*SHAPE, "--n_candidates", "400"]),
         Flag("packing_seed", "7", context=SHAPE),
-        Flag("packing_stall_patience", "1", context=SHAPE),
         Flag("n_orientations", "4", context=SHAPE),
         Flag("n_candidates", "8", context=SHAPE),
         # The water-air interface bias, on by default.
@@ -707,9 +703,8 @@ TOMOGRAM = CommandSpec(
             expect="unchanged",
             note="placement knob: where the accumulator lives",
         ),
-        # One trial position per instance instead of the 1500 default: at 20
-        # every instance of this sparse baseline still found a place.
-        Flag("packing_max_retries", "1"),
+        # Clearance around every protein, several voxels of the baseline's grid.
+        Flag("packing_gap", "60.0"),
         # The occupancy grid the shape packer collides on, coarser than its
         # auto-estimated size: a different grid admits different placements.
         Flag("packing_voxel_size", "40.0"),

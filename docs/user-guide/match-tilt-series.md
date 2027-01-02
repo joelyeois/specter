@@ -169,6 +169,8 @@ other estimates run from 1915 to 3170 Å. `--inelastic_mfp_specimen` sets it: a
 shorter path gives particles more contrast at coarse detail. When simulated
 particles are weaker than the recorded ones at that detail while the dose and
 the defocus agree, a shorter path is the setting to try.
+It raises the contrast the crowding is measured from as well, so a filler
+measured at one value does not hold at another.
 
 **Filler.** The background is the CryoETSim table of cytosolic species, packed
 until it jams unless the crowding is measured. When a
